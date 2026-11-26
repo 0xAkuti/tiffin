@@ -1,0 +1,383 @@
+# SPDX-License-Identifier: Apache-2.0
+"""End-to-end tests for bridge/gate against a fake board on a pty.
+
+The gate runs as a subprocess exactly as sshd would run it (verb in
+SSH_ORIGINAL_COMMAND), and uploads go through the vendored, unmodified
+uf2send.py. Covers the acceptance list in docs/bridge-acceptance.md.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent))
+from fake_board import FakeBoard, make_uf2  # noqa: E402
+
+REPO = Path(__file__).resolve().parents[2]
+GATE = REPO / "bridge" / "gate"
+VENDOR = REPO / "bridge" / "vendor"
+PY = sys.executable
+
+
+class PortWatcher(threading.Thread):
+    """Simulates the hub port's sysfs 'disable' file power-cycling the board."""
+
+    def __init__(self, path, board):
+        super().__init__(daemon=True)
+        self.path, self.board = path, board
+        self.stop = threading.Event()
+        self.cycles = 0
+
+    def run(self):
+        last = "0"
+        while not self.stop.is_set():
+            try:
+                v = Path(self.path).read_text().strip()
+            except OSError:
+                v = last
+            if v != last:
+                if v == "1":
+                    self.board.unplug()
+                else:
+                    self.cycles += 1
+                    self.board.reenumerate("bootloader")
+                last = v
+            time.sleep(0.02)
+
+
+@pytest.fixture
+def env(tmp_path):
+    def make(mode="bootloader", reset=False, reboot_cmd="", **conf):
+        board = FakeBoard(str(tmp_path), mode=mode, reenum_delay=conf.pop("reenum_delay", 0.3))
+        state = tmp_path / "state"
+        spool = state / "spool"
+        spool.mkdir(parents=True)
+        port_file = tmp_path / "port-disable"
+        port_file.write_text("0")
+        watcher = None
+        if reset:
+            watcher = PortWatcher(str(port_file), board)
+            watcher.start()
+        settings = {
+            "device": board.dev_link,
+            "state_dir": str(state),
+            "spool_dir": str(spool),
+            "log_file": str(tmp_path / "gate.log"),
+            "sysfs_root": board.sysfs,
+            "python": PY,
+            "uf2send": str(VENDOR / "uf2send.py"),
+            "bio_loader": str(VENDOR / "bio_loader.py"),
+            "lock_timeout": "1",
+            "boot_timeout": "5",
+            "console_timeout": "3",
+            "console_idle": "0.5",
+            "upload_timeout": "60",
+            "max_uf2_bytes": str(64 * 1024),
+            "xous_reboot_cmd": reboot_cmd,
+        }
+        settings.update({k: str(v) for k, v in conf.items()})
+        text = "[gate]\n" + "".join(f"{k} = {v}\n" for k, v in settings.items())
+        if reset:
+            text += f"[reset]\nport_disable_path = {port_file}\noff_seconds = 0.2\n"
+        cfg = tmp_path / "gate.conf"
+        cfg.write_text(text)
+        e = type("Env", (), {})()
+        e.board, e.cfg, e.state, e.spool, e.watcher, e.tmp = board, cfg, state, spool, watcher, tmp_path
+        e.made = True
+        made.append(e)
+        return e
+
+    made = []
+    yield make
+    for e in made:
+        if e.watcher:
+            e.watcher.stop.set()
+        e.board.close()
+
+
+def gate(e, command, stdin=b"", timeout=90):
+    envv = {"PATH": "/usr/bin:/bin", "SSH_CLIENT": "100.64.0.1 5555 22"}
+    if command is not None:
+        envv["SSH_ORIGINAL_COMMAND"] = command
+    p = subprocess.run(
+        [PY, "-I", str(GATE), "--config", str(e.cfg)],
+        input=stdin, capture_output=True, env=envv, timeout=timeout,
+    )
+    text = p.stdout.decode()
+    last = text.strip().split("\n")[-1] if text.strip() else ""
+    return p.returncode, last, text
+
+
+# -- A8: status ------------------------------------------------------------
+
+
+def test_status_reports_board(env):
+    e = env()
+    rc, last, text = gate(e, "status")
+    assert rc == 0, text
+    assert "device=present" in text and "mode=bootloader" in text and "usb_pid=6196" in text
+
+
+def test_status_absent(env):
+    e = env()
+    e.board.unplug()
+    rc, last, text = gate(e, "status")
+    assert rc == 0 and "device=absent" in text
+
+
+# -- A8: flash -------------------------------------------------------------
+
+
+def test_flash_writes_and_boots_without_button(env):
+    e = env()
+    img = make_uf2(8)
+    rc, last, text = gate(e, "flash hello.uf2", img)
+    assert rc == 0, text
+    assert last.startswith("OK flash name=hello.uf2 blocks=8")
+    assert len(e.board.written) == 8
+    assert e.board.mode == "xous"
+    assert "boot" in e.board.lines
+    # status works again after re-enumeration
+    rc, last, text = gate(e, "status")
+    assert "mode=xous" in text and "flashes_today=1/" in text
+    assert list(e.spool.iterdir()) == []  # spool cleaned up
+
+
+def test_concatenated_uf2_is_accepted(env):
+    e = env()
+    img = make_uf2(2, base=0x6006_0000) + make_uf2(2, base=0x6010_0000) + make_uf2(2)
+    rc, last, text = gate(e, "flash all.uf2", img)
+    assert rc == 0, text
+    assert len(e.board.written) == 6
+
+
+@pytest.mark.parametrize(
+    "payload,code",
+    [
+        (b"", "EMPTY"),
+        (b"\x00" * 100, "BAD_UF2"),
+        (b"\x00" * 512, "BAD_UF2"),
+        (make_uf2(1, magic=0x12345678), "BAD_UF2"),
+        (make_uf2(1, family=0xE48BFF56), "BAD_UF2"),  # RP2040 family
+        (make_uf2(1, base=0x6000_0000), "BAD_UF2"),  # boot0/boot1 region
+        (make_uf2(1, base=0x603D_9F80), "BAD_UF2"),  # runs past storage end
+        (make_uf2(200), "TOO_LARGE"),  # > 64 KiB test cap
+    ],
+)
+def test_bad_payload_rejected_before_board(env, payload, code):
+    e = env()
+    rc, last, text = gate(e, "flash x.uf2", payload)
+    assert rc == 1 and last.startswith(f"ERR {code}"), text
+    assert e.board.lines == []
+    assert json.loads((e.state / "state.json").read_text())["flashes_total"] == 0
+
+
+def test_upload_failure_reported(env):
+    e = env()
+    e.board.drop_acks = True
+    rc, last, text = gate(e, "flash x.uf2", make_uf2(2))
+    assert rc == 1 and last.startswith("ERR UPLOAD_FAILED"), text
+    assert e.board.mode == "bootloader"  # not booted after a failed upload
+
+
+def test_rate_limit(env):
+    e = env(max_flash_per_day=1)
+    assert gate(e, "flash a.uf2", make_uf2(1))[0] == 0
+    # board is now in Xous; limit check comes before any reset attempt
+    rc, last, _ = gate(e, "flash a.uf2", make_uf2(1))
+    assert last.startswith("ERR RATE_LIMIT")
+
+
+def test_flash_from_xous_without_reset_path(env):
+    e = env(mode="xous")
+    rc, last, _ = gate(e, "flash a.uf2", make_uf2(1))
+    assert rc == 1 and last.startswith("ERR WRONG_MODE")
+    assert e.board.written == {}
+
+
+def test_flash_from_xous_with_reboot_cmd(env):
+    e = env(mode="xous", reboot_cmd="reboot")
+    rc, last, text = gate(e, "flash a.uf2", make_uf2(2))
+    assert rc == 0, text
+    assert "reboot" in e.board.lines and e.board.mode == "xous"
+
+
+def test_flash_from_xous_with_power_cycle(env):
+    e = env(mode="xous", reset=True)
+    rc, last, text = gate(e, "flash a.uf2", make_uf2(2))
+    assert rc == 0, text
+    assert e.watcher.cycles == 1
+
+
+# -- A8: console -----------------------------------------------------------
+
+
+def test_console_returns_output(env):
+    e = env()
+    rc, last, text = gate(e, "console echo hello world")
+    assert rc == 0, text
+    assert "hello world" in text and last.startswith("OK console mode=bootloader")
+
+
+def test_console_xous_passthrough(env):
+    e = env(mode="xous")
+    rc, last, text = gate(e, "console help")
+    assert rc == 0 and "xous: help" in text
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "lockdown",
+        "YES",
+        "bootwait disable",
+        "bootwait toggle",
+        "paranoid enable",
+        "require-pq confirm",
+        "self_destruct void_my_warrantee",
+        "boardtype dabao",
+        "uf2 AAAA",
+        "rand_collateral",
+    ],
+)
+def test_console_boot1_denylist(env, line):
+    e = env()
+    rc, last, _ = gate(e, f"console {line}")
+    assert rc == 1 and last.startswith("ERR DENIED")
+    assert e.board.lines == []
+
+
+def test_console_boot1_allowed_queries(env):
+    e = env()
+    for line in ("bootwait check", "audit", "paranoid check"):
+        rc, last, text = gate(e, f"console {line}")
+        assert rc == 0, text
+
+
+def test_console_limits(env):
+    e = env(mode="xous")
+    assert gate(e, "console " + "a" * 300)[1].startswith("ERR TOO_LARGE")
+    assert gate(e, "console a\tb")[1].startswith("ERR BAD_INPUT")
+    assert gate(e, "console")[1].startswith("ERR USAGE")
+
+
+def test_console_boot_disconnect_is_ok(env):
+    e = env()
+    rc, last, text = gate(e, "console boot")
+    assert rc == 0, text
+
+
+# -- A8: rejection of anything else -----------------------------------------
+
+
+@pytest.mark.parametrize(
+    "command,code",
+    [
+        (None, "NO_COMMAND"),
+        ("", "NO_COMMAND"),
+        ("ls /", "UNKNOWN_VERB"),
+        ("/bin/sh -c id", "UNKNOWN_VERB"),
+        ("status; id", "UNKNOWN_VERB"),
+        ("flash ../x.uf2", "USAGE"),
+        ("flash /etc/passwd", "USAGE"),
+        ("flash X.UF2", "USAGE"),
+        ("flash a.uf2 b.uf2", "USAGE"),
+        ("status extra", "USAGE"),
+        ("log -1", "USAGE"),
+        ("log $(id)", "USAGE"),
+        ("internal-sftp", "UNKNOWN_VERB"),
+        ("scp -t /tmp", "UNKNOWN_VERB"),
+        ("status\nid", "BAD_INPUT"),
+        ("bio-load --port /dev/sda", "USAGE"),
+        ("bio-load --pads ;rm", "USAGE"),
+    ],
+)
+def test_rejected_commands(env, command, code):
+    e = env()
+    rc, last, _ = gate(e, command)
+    assert rc == 1 and last.startswith(f"ERR {code}"), last
+    assert e.board.lines == []
+
+
+def test_gate_rejects_argv(env):
+    e = env()
+    p = subprocess.run([PY, "-I", str(GATE), "status"], capture_output=True)
+    assert p.returncode == 1 and b"ERR USAGE" in p.stdout
+
+
+# -- A8: unplug, concurrency -------------------------------------------------
+
+
+def test_unplugged_gives_no_device_quickly(env):
+    e = env()
+    e.board.unplug()
+    t = time.monotonic()
+    rc, last, _ = gate(e, "flash a.uf2", make_uf2(1))
+    assert last.startswith("ERR NO_DEVICE")
+    rc, last, _ = gate(e, "console audit")
+    assert last.startswith("ERR NO_DEVICE")
+    assert time.monotonic() - t < 5
+
+
+def test_concurrent_flash_second_fails_cleanly(env):
+    e = env()
+    e.board.block_delay = 0.05
+    img = make_uf2(60)  # ~3 s of upload
+    results = {}
+
+    def first():
+        results["a"] = gate(e, "flash a.uf2", img)
+
+    t = threading.Thread(target=first)
+    t.start()
+    time.sleep(1.0)
+    results["b"] = gate(e, "flash b.uf2", img)
+    t.join()
+    assert results["a"][0] == 0, results["a"][2]
+    assert results["b"][1].startswith("ERR BUSY")
+
+
+# -- reset, log, bio ---------------------------------------------------------
+
+
+def test_reset_not_configured(env):
+    e = env()
+    rc, last, _ = gate(e, "reset")
+    assert last.startswith("ERR NOT_CONFIGURED")
+
+
+def test_reset_power_cycles(env):
+    e = env(mode="xous", reset=True)
+    rc, last, text = gate(e, "reset")
+    assert rc == 0, text
+    assert last == "OK reset mode=bootloader"
+
+
+def test_log_records_calls(env):
+    e = env()
+    gate(e, "status")
+    gate(e, "flash ../x.uf2")
+    gate(e, "flash a.uf2", make_uf2(1))
+    rc, last, text = gate(e, "log 3")
+    assert rc == 0 and last == "OK log lines=3"
+    recs = [json.loads(l) for l in text.strip().split("\n")[:-1]]
+    assert [r["result"] for r in recs] == ["OK", "ERR USAGE", "OK"]
+    assert recs[2]["sha256"] and recs[2]["bytes"] == 512 and recs[0]["client"] == "100.64.0.1"
+
+
+def test_bio_load_needs_xous(env):
+    e = env()
+    rc, last, _ = gate(e, "bio-load", b"\x00" * 16)
+    assert last.startswith("ERR WRONG_MODE")
+
+
+def test_bio_load_size_cap(env):
+    e = env(mode="xous")
+    rc, last, _ = gate(e, "bio-load", b"\x00" * 0xF01)
+    assert last.startswith("ERR TOO_LARGE")
