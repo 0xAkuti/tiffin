@@ -1,0 +1,17 @@
+# dabao-bridge (optional): let group "dabao" power-cycle exactly ONE hub port.
+#
+# Disabled by default: every line below is a comment. To enable it:
+#  1. Plug the Dabao into a hub with real per-port power switching (see the
+#     uhubctl compatibility list); on ganged hubs "disable" only logically
+#     disconnects the port and does not reset the chip.
+#  2. Find the hub interface and port: with the board in, run
+#       readlink -f /sys/class/tty/ttyACM0/device     (e.g. .../1-1/1-1.3/1-1.3:1.0)
+#     The board is device 1-1.3, i.e. hub "1-1", port 3, so the control file is
+#       /sys/bus/usb/devices/1-1:1.0/1-1-port3/disable
+#  3. Replace HUB (here 1-1) and PORT (here 3) below, uncomment, and set
+#     port_disable_path in /etc/dabao-bridge/gate.conf to the same file.
+#
+# This grants write access to that single file only, not to the hub's device
+# node (which uhubctl would need, and which controls every port).
+
+#ACTION=="add", SUBSYSTEM=="usb", KERNEL=="1-1:1.0", RUN+="/bin/chgrp dabao /sys%p/1-1-port3/disable", RUN+="/bin/chmod 0660 /sys%p/1-1-port3/disable"
