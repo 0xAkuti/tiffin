@@ -20,7 +20,7 @@ No compiler is needed on the host, only Docker:
 tools/xous-build dabao dabao-console --no-timestamp --kernel-feature debug-proc
 ```
 
-The first run builds the image `bao-xous-build:1.98.1-1` from
+The first run builds the image `bao-xous-build:1.98.1-2` from
 `docker/xous-build.Dockerfile`. Cargo's registry is cached in the volume
 `bao-xous-cargo-home`. Artifacts land in `../xous-core/target/riscv32imac-unknown-xous-elf/release/`.
 

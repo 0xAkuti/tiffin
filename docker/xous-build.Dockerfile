@@ -4,8 +4,9 @@
 # Pins: see docs/BUILD.md. Update all three together.
 FROM rust:1.98.1-slim-trixie@sha256:4cd829461bd5c4d511c32e269da9cb8929223b666519d8004e35fc8d1d771ab7
 
+# git: image signing derives the version with `git describe`.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends unzip \
+ && apt-get install -y --no-install-recommends unzip git \
  && rm -rf /var/lib/apt/lists/*
 
 # Loader and baremetal crates build for the stock bare-metal target.

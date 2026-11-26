@@ -10,7 +10,7 @@
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 XOUS_CORE=$(cd "${XOUS_CORE:-$ROOT/../xous-core}" && pwd)
-IMAGE=bao-xous-build:1.98.1-1
+IMAGE=bao-xous-build:1.98.1-2
 JOBS=${JOBS:-4}
 
 if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
