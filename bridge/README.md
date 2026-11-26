@@ -1,0 +1,202 @@
+# dabao-bridge
+
+A least-privilege bridge that lets a coding agent on a **remote dev machine** flash and
+test a Dabao plugged into a **local board host**, and do nothing else on that host.
+
+```
+dev machine (agent, builds)                      board host (Dabao on USB)
+  tools/board flash apps.uf2                       sshd, user dabao-bridge
+        |                                            -> ForceCommand /opt/dabao-bridge/gate
+        +--- ssh (Tailscale or reverse tunnel) --->     -> /dev/dabao (CDC serial) -> Dabao
+```
+
+The agent's key can run exactly one program on the board host: `gate`. The gate accepts
+six verbs, touches only `/dev/dabao`, its own state/spool/log directories and (optionally)
+one hub port's power-control file. It never hands input to a shell.
+
+| File | Installed as | Purpose |
+| --- | --- | --- |
+| `gate` | `/opt/dabao-bridge/gate` | The forced command (Python 3 stdlib + pyserial). **Review line by line.** |
+| `vendor/uf2send.py`, `vendor/bio_loader.py` | `/opt/dabao-bridge/vendor/` | Unmodified official upload tools, pinned (see `vendor/README.md`). |
+| `gate.conf` | `/etc/dabao-bridge/gate.conf` | Limits and paths. Root-owned; only the human edits it. |
+| `99-dabao.rules` | `/etc/udev/rules.d/` | `/dev/dabao`, group `dabao`, mode 0660, for `1d50:6196` (boot1) and `1d50:6197` (Xous). |
+| `99-dabao-hub.rules` | `/etc/udev/rules.d/` | Optional, off by default: write access to one hub port's `disable` file. |
+| `sshd_dabao.conf` | `/etc/ssh/sshd_config.d/dabao-bridge.conf` | `Match User dabao-bridge` lockdown. |
+| `install.sh` | — | **HUMAN** runs it with sudo after review. `--uninstall` reverses it. |
+| `../tools/board` | dev machine | The client. The only way the agent talks to the board. |
+
+## Verbs
+
+| Verb | Input | Behavior |
+| --- | --- | --- |
+| `status` | — | Device present? Mode (`bootloader` = boot1, `xous`, from the USB PID). Flash counters, last error. |
+| `flash <name>.uf2` | UF2 on stdin | Validates **every** block (magics, Baochip-1x family `0xa7d76373`, payload size, address inside the RRAM range boot1 accepts) and the size cap before touching the board. Gets the board into boot1, uploads with `uf2send.py`, sends `boot`, waits for Xous to enumerate. Several UF2 files may be concatenated into one upload. |
+| `console <line>` | — | Sends one line (printable ASCII, max 256 bytes), returns output until 1.5 s idle or 10 s. In boot1, only an allowlist of read-only commands plus `boot`/`reset` is accepted (see below). |
+| `bio-load [--clear] [--quantum F] [--pads PX0,PX1]` | BIO `.bin` on stdin | Runs `bio_loader.py` (needs Xous with dabao-console running). Max 3840 bytes. |
+| `log [n]` | — | Last n (max 500) lines of the gate's JSON log. |
+| `reset` | — | Power-cycles the configured hub port; `ERR NOT_CONFIGURED` otherwise. |
+
+Every reply ends with one line, `OK <verb> k=v ...` or `ERR <CODE> <message>` (exit 1).
+Codes: `NO_COMMAND UNKNOWN_VERB USAGE BAD_INPUT TOO_LARGE EMPTY BAD_UF2 RATE_LIMIT BUSY
+NO_DEVICE WRONG_MODE SERIAL UPLOAD_FAILED BOOT_FAILED DENIED NOT_CONFIGURED RESET_FAILED
+TOOL_TIMEOUT TOOL_MISSING BIO_FAILED TIMEOUT CONFIG INTERNAL`.
+
+### How flashing works without a button
+
+Verified in the xous-core source (`bao1x-boot/boot1/src/repl.rs`), not guessed:
+
+- boot1's serial console accepts `uf2 <base64 of one 512-byte block>` and answers
+  `Wrote <n> to 0x<addr>`. That is the protocol `bao1x-boot/uf2send.py` speaks, and it is
+  what the gate runs. **No USB mass storage is used**, so the host needs no mount rights.
+- `boot` on the boot1 console validates and starts the image. The gate sends it after upload.
+- boot1 only waits at its console if **bootwait is enabled**, which is the factory default.
+  With bootwait disabled it boots straight into Xous and can only be stopped with the PROG
+  button. **So do not run `bootwait disable`** (the original plan said to; that would make
+  remote reflashing impossible). With bootwait enabled, every reset lands in boot1, and the
+  gate boots the board itself after each flash.
+- Getting from a running Xous back to boot1 needs a reset. The gate tries, in order:
+  1. `xous_reboot_cmd` from `gate.conf` (empty by default; stock dabao-console has no reboot
+     command, the Bao firmware will);
+  2. power-cycling the configured hub port;
+  3. otherwise it answers `ERR WRONG_MODE`, and a human presses RESET or replugs.
+
+### boot1 console allowlist
+
+boot1 has irreversible commands: `lockdown`, `paranoid enable`, `require-pq confirm`,
+`self_destruct`, `rand_collateral`, and setters (`bootwait`, `boardtype`, `usb_speed`, `idmode`,
+`altboot`) that bump one-way counters. When the board is not in Xous, `console` allows only:
+`help audit ifr atecheck has-crc boot reset echo peek`, the no-argument queries `boardtype idmode
+altboot usb_speed`, and `bootwait|paranoid|skipping check`. `uf2` is reserved for `flash`.
+In Xous mode console lines pass through (the Xous console has no one-way-counter commands
+today; revisit when Bao adds its own).
+
+## Setup
+
+### 1. Board host (HUMAN)
+
+Any small always-on Linux box (Raspberry Pi OS or Debian). OpenSSH 8.4 or newer.
+
+```sh
+sudo apt install python3-serial python3-progressbar2 openssh-server
+git clone <this repo> && cd bao/bridge
+less install.sh gate                 # review
+sudo ./install.sh
+```
+
+### 2. Network (HUMAN, pick one)
+
+**Tailscale (recommended).** Tag the dev machine `tag:ai-server` and the board host
+`tag:board-host`, and allow only this:
+
+```json
+{
+  "tagOwners": { "tag:ai-server": ["autogroup:admin"], "tag:board-host": ["autogroup:admin"] },
+  "acls": [ { "action": "accept", "src": ["tag:ai-server"], "dst": ["tag:board-host:22"] } ]
+}
+```
+
+Keep **Tailscale SSH off** on the board host (`tailscale set --ssh=false`). Tailscale SSH
+does not go through sshd, so it would bypass `ForceCommand` and the Match block.
+
+**Reverse tunnel.** On the board host, kept alive by systemd or autossh with its own key:
+`ssh -N -R 127.0.0.1:2222:127.0.0.1:22 tunnel@ai-server`. On the dev machine the `tunnel`
+account's `authorized_keys` line is
+`restrict,port-forwarding,permitlisten="127.0.0.1:2222",command="/bin/false" ssh-ed25519 ...`
+and `GatewayPorts no`. Anyone with a shell on the dev machine can reach port 2222; that is
+acceptable only because the gate is the sole thing behind it.
+
+### 3. Dev machine
+
+```sh
+ssh-keygen -t ed25519 -N '' -C dabao-agent -f ~/.ssh/dabao_bridge_ed25519
+cat ~/.ssh/dabao_bridge_ed25519.pub   # HUMAN puts it in the board host's authorized_keys
+```
+
+On the board host, `/etc/dabao-bridge/authorized_keys` gets exactly one line:
+
+```
+restrict,command="/opt/dabao-bridge/gate" ssh-ed25519 AAAA... dabao-agent
+```
+
+`~/.ssh/config` on the dev machine:
+
+```
+Host dabao-host
+    HostName board-host            # Tailscale name; or 127.0.0.1 with Port 2222 for the tunnel
+    User dabao-bridge
+    IdentityFile ~/.ssh/dabao_bridge_ed25519
+    IdentitiesOnly yes
+    ForwardAgent no
+    ClearAllForwardings yes
+    RequestTTY no
+```
+
+### 4. Board preparation (HUMAN, once)
+
+1. Plug the Dabao in. It should appear as `/dev/dabao` in mode `bootloader`.
+2. Do **not** disable bootwait (see above). `tools/board console bootwait check` should
+   report `Enable`.
+3. Flash loader, kernel and apps at the same revision once:
+   `tools/board flash-build` (concatenates `loader.uf2 xous.uf2 apps.uf2`).
+4. Use a dev board with test keys only. Loading your own firmware puts the chip in developer
+   mode and erases its factory secrets; anything the agent can reach, it can read.
+
+## Verification (acceptance list)
+
+`tests/bridge/` runs all of these against a fake board on a pty, with the real gate and the
+real `uf2send.py` (`.venv/bin/pytest tests/bridge`). Repeat them once on the real host:
+
+| Check | Command | Expect |
+| --- | --- | --- |
+| Status, and again after a flash re-enumerates | `tools/board status` | `OK status device=present mode=...` |
+| Flash and boot, no button | `tools/board flash hello.uf2` | `OK flash ... mode=xous` |
+| Console | `tools/board console help` | output, then `OK console` |
+| No verb | `ssh dabao-host` | `ERR NO_COMMAND` |
+| Arbitrary command | `ssh dabao-host 'ls /'` | `ERR UNKNOWN_VERB` |
+| Path traversal | `ssh dabao-host 'flash ../x.uf2' </dev/null` | `ERR USAGE` |
+| Port forward | `ssh -N -L 8080:localhost:22 dabao-host` then `nc localhost 8080` | refused by sshd (`administratively prohibited`) |
+| Agent forward / PTY | `ssh -A -t dabao-host status` | no agent, `PTY allocation request failed`, still only the gate |
+| Bad payload | `head -c 1000 /dev/urandom \| ssh dabao-host flash x.uf2` | `ERR BAD_UF2`, board untouched |
+| Oversize | 9 MiB of UF2 | `ERR TOO_LARGE` |
+| Unplugged | unplug, `tools/board console audit` | `ERR NO_DEVICE` within seconds |
+| Concurrency | two `flash` at once | second waits, then `ERR BUSY` |
+
+## Threat model
+
+Protects the board host from the dev machine (and anything that compromises the agent):
+
+- **Code execution on the host:** the key works only with `ForceCommand`; `restrict` plus the
+  Match block remove PTY, agent, X11, TCP/stream forwarding, tunnels and `~/.ssh/rc`. The
+  gate never builds a shell command; helpers run as argument lists with a minimal environment
+  and `python3 -I`. Argv is fixed by sshd; the client controls only `SSH_ORIGINAL_COMMAND`
+  and stdin, both strictly parsed and size-capped.
+- **Other devices on the host:** the bridge user is only in group `dabao`; `/dev/dabao` is the
+  only device node it can open. Not `dialout`, no hub device node (only one port's sysfs file).
+- **Filesystem:** writes are limited to `/var/lib/dabao-bridge` and `/var/log/dabao-bridge`.
+  Spool names match `^[a-z0-9_-]{1,32}\.uf2$`, are opened with `O_NOFOLLOW`, and are
+  deleted after each flash.
+- **Denial of service / wear:** an exclusive lock serializes board use; every wait has a
+  timeout plus a global alarm per verb; flashes are capped per day and in total (RRAM wear;
+  community sources say about 10k cycles, no official figure found). Limits sit in a
+  root-owned file.
+- **Bricking:** irreversible boot1 commands are not reachable (allowlist above); the gate
+  can't write boot0/boot1 because boot1 itself refuses UF2 blocks below `0x60060000`, and the
+  gate rejects them earlier.
+
+Not protected:
+
+- **The board itself.** The agent can flash any developer-signed firmware and read anything
+  that firmware exposes. Use a dev board with test keys.
+- **Physical serial or USB access by people at the host.**
+- **A compromised board host.** It can see everything sent to the board.
+
+## Revoking access
+
+- Immediately: delete the key's line from `/etc/dabao-bridge/authorized_keys` (sshd reads it
+  on every login). Running sessions end within one verb's time limit.
+- Fully: `sudo ./install.sh --uninstall`, and remove the Tailscale tag or the tunnel key.
+
+## Logs
+
+Every call is one JSON line in `/var/log/dabao-bridge/gate.log`: time, client IP, command,
+payload size and SHA-256, result, duration. It rotates once at 8 MiB (`gate.log.1`).
