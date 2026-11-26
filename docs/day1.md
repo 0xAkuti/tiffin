@@ -6,7 +6,7 @@ confirmed on hardware through the bridge. Nothing here has been confirmed on the
 
 | # | Check | Status | Answer so far |
 | --- | --- | --- | --- |
-| 1 | Build and flash OS + detached apps | build: in progress; flash: needs the bridge | Pinned builder image, see `BUILD.md` |
+| 1 | Build and flash OS + detached apps | build: **done**; flash: needs the bridge | `dabao dabao-console` builds in the pinned image; simulated flash of all 3 images passes |
 | 2 | `MapMemory` of claimed regions | source: refused | First come, first served; claimed → `MemoryInUse` |
 | 3 | BIO / DMA reach other memory | source: **likely hole** | hal-service sets BIO DMA windows for any caller |
 | 4 | Key store from a Xous process | source: done | Stock keystore has no caller auth; COREUSER gates key slots to PID 3 in hardware |
@@ -19,7 +19,21 @@ confirmed on hardware through the bridge. Nothing here has been confirmed on the
   is too old for current `dev` (`AtomicUsize::try_update`, rust-lang/rust#135894).
 - `tools/xous-build` runs `cargo xtask` in `docker/xous-build.Dockerfile`:
   `rust:1.98.1-slim-trixie` by digest plus the `betrusted-io/rust` `1.98.1.2` Xous sysroot,
-  sha256-pinned.
+  sha256-pinned. The image also needs `git`, because signing derives the version with
+  `git describe` (here `v0.10.2-229-g96ea02190`).
+- `tools/xous-build dabao dabao-console --no-timestamp --kernel-feature debug-proc` succeeds:
+  about 5 minutes cold, under a minute incremental.
+
+  | Artifact | Blocks | Address range |
+  | --- | --- | --- |
+  | `loader.uf2` | 489 | `0x60060000`–`0x6007e800` |
+  | `xous.uf2` | 4419 | `0x6009fd00`–`0x601b3f00` |
+  | `apps.uf2` | 1155 | `0x602ffd00`–`0x60347f00` |
+
+  All blocks carry family `0xa7d76373` and pass the gate's checks. Through the gate and the
+  real `uf2send.py` against the simulated board, the concatenated 6063-block bundle uploads
+  and boots in 63 s. Real USB timing is still to be measured.
+- Detached apps: the image holds one detached app (dabao-console); a second app is next.
 
 ## 2. Mapping someone else's physical memory
 
