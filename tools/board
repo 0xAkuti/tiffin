@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# tools/board: the only way the dev machine (and the coding agent) talks to the Dabao.
+# Every call becomes one verb for the forced-command gate on the board host.
+#
+#   tools/board status
+#   tools/board flash FILE.uf2 [MORE.uf2 ...]   # several files are concatenated (UF2 allows it)
+#   tools/board flash-build [XOUS_TARGET_DIR]   # loader.uf2 + xous.uf2 + apps.uf2 in one go
+#   tools/board console LINE...
+#   tools/board bio-load FILE.bin [--quantum 350MHz] [--pads PC0,PC2]
+#   tools/board bio-load --clear
+#   tools/board log [N]
+#   tools/board reset
+#
+# The SSH host is the alias "dabao-host" in ~/.ssh/config (override with DABAO_HOST).
+set -euo pipefail
+
+HOST="${DABAO_HOST:-dabao-host}"
+SSH_OPTS=(-T -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15
+          -o ServerAliveCountMax=4 -o ForwardAgent=no -o ClearAllForwardings=yes)
+
+usage() { sed -n '3,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+gate() { ssh "${SSH_OPTS[@]}" "$HOST" -- "$@"; }
+
+check_uf2() {
+    local f=$1
+    [[ -f $f ]] || { echo "board: no such file: $f" >&2; exit 2; }
+    local magic
+    magic=$(od -An -tx4 -N4 "$f" | tr -d ' \n')
+    [[ $magic == 0a324655 ]] || { echo "board: not a UF2 file: $f" >&2; exit 2; }
+}
+
+uf2_name() {
+    # gate wants ^[a-z0-9_-]{1,32}\.uf2$
+    local n
+    n=$(basename "$1" .uf2 | tr 'A-Z' 'a-z' | tr -c 'a-z0-9_\n-' '-' | cut -c1-32)
+    echo "${n:-image}.uf2"
+}
+
+[[ $# -ge 1 ]] || usage
+verb=$1; shift
+
+case $verb in
+    status|reset)
+        [[ $# -eq 0 ]] || usage
+        gate "$verb" </dev/null ;;
+    log)
+        gate log "$@" </dev/null ;;
+    console)
+        [[ $# -ge 1 ]] || usage
+        gate console "$*" </dev/null ;;
+    flash)
+        [[ $# -ge 1 ]] || usage
+        for f in "$@"; do check_uf2 "$f"; done
+        if [[ $# -eq 1 ]]; then name=$(uf2_name "$1"); else name=bundle.uf2; fi
+        cat "$@" | gate flash "$name" ;;
+    flash-build)
+        dir=${1:-../xous-core/target/riscv32imac-unknown-xous-elf/release}
+        files=()
+        for n in loader xous apps; do
+            [[ -f $dir/$n.uf2 ]] && files+=("$dir/$n.uf2")
+        done
+        [[ ${#files[@]} -gt 0 ]] || { echo "board: no loader/xous/apps .uf2 in $dir" >&2; exit 2; }
+        echo "board: flashing ${files[*]}" >&2
+        exec "$0" flash "${files[@]}" ;;
+    bio-load)
+        if [[ ${1:-} == --clear ]]; then
+            gate bio-load --clear </dev/null
+        else
+            [[ $# -ge 1 && -f $1 ]] || usage
+            f=$1; shift
+            gate bio-load "$@" <"$f"
+        fi ;;
+    -h|--help|help) usage ;;
+    *) echo "board: unknown verb '$verb'" >&2; usage ;;
+esac
