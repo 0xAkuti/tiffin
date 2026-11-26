@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Build xous-core inside the pinned builder image (docker/xous-build.Dockerfile).
+# No host compiler needed; artifacts land in $XOUS_CORE/target as usual.
+#
+#   tools/xous-build dabao dabao-console --no-timestamp
+#   tools/xous-build <any cargo xtask arguments>
+#
+# XOUS_CORE defaults to ../xous-core next to this repo. JOBS defaults to 4.
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+XOUS_CORE=$(cd "${XOUS_CORE:-$ROOT/../xous-core}" && pwd)
+IMAGE=bao-xous-build:1.98.1-1
+JOBS=${JOBS:-4}
+
+if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
+    docker build -t "$IMAGE" --build-arg UID="$(id -u)" --build-arg GID="$(id -g)" \
+        -f "$ROOT/docker/xous-build.Dockerfile" "$ROOT/docker"
+fi
+
+exec docker run --rm --init \
+    -v "$XOUS_CORE:/work" \
+    -v bao-xous-cargo-home:/home/builder/.cargo \
+    -e CARGO_BUILD_JOBS="$JOBS" \
+    "$IMAGE" cargo xtask "$@"
