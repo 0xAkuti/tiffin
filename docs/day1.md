@@ -1,0 +1,117 @@
+# Day-1 checks
+
+Status of the six checks in HANDOFF B5 that decide the plan. "Source" means read in
+xous-core at `96ea02190b47568068e36793f96078f8274b035a` (dev, 2026-11-23); "board" means
+confirmed on hardware through the bridge. Nothing here has been confirmed on the board yet.
+
+| # | Check | Status | Answer so far |
+| --- | --- | --- | --- |
+| 1 | Build and flash OS + detached apps | build: in progress; flash: needs the bridge | Pinned builder image, see `BUILD.md` |
+| 2 | `MapMemory` of claimed regions | source: refused | First come, first served; claimed → `MemoryInUse` |
+| 3 | BIO / DMA reach other memory | source: **likely hole** | hal-service sets BIO DMA windows for any caller |
+| 4 | Key store from a Xous process | source: done | Stock keystore has no caller auth; COREUSER gates key slots to PID 3 in hardware |
+| 5 | USB CDC from an app, sharing | source: one port, one listener | Needs the USB router; usb service also lets any app inject keystrokes |
+| 6 | SRAM budget | not started (needs boot log / `test freemem`) | |
+
+## 1. Build
+
+- The dev machine has no C compiler, and xous-core's own Dockerfile pins Rust 1.93.0, which
+  is too old for current `dev` (`AtomicUsize::try_update`, rust-lang/rust#135894).
+- `tools/xous-build` runs `cargo xtask` in `docker/xous-build.Dockerfile`:
+  `rust:1.98.1-slim-trixie` by digest plus the `betrusted-io/rust` `1.98.1.2` Xous sysroot,
+  sha256-pinned.
+
+## 2. Mapping someone else's physical memory
+
+`kernel/src/mem.rs` `claim_release_move()`: every page of main RAM and of each "extra
+region" (the MMIO list the loader passes in) has one owner PID.
+
+- A page owned by another PID → `MemoryInUse`. Aliasing is allowed only within the same PID.
+- A free RAM page is zeroed before it's handed over (`syscall.rs`, MapMemory).
+- Addresses outside the tracked regions → `BadAddress`.
+- There is **no per-process policy**: any process may claim any *unclaimed* MMIO page.
+  Isolation of a peripheral therefore depends on a trusted service claiming it first.
+  The key service must claim everything it relies on at startup, before apps run.
+
+**Board test (malicious app):** map `HW_COREUSER_BASE`, the RRAM key/data slot area,
+`HW_BIO_BDMA_BASE` and a page another app owns; expect `MemoryInUse` for all four.
+
+## 3. BIO and DMA
+
+- `bao1x-hal-service` maps the BIO control page (`HW_BIO_BDMA_BASE`) and the four IMEMs at
+  startup (`services/bao1x-hal-service/src/servers/bio.rs`), so apps can't map them directly.
+  Apps get only FIFO pages, through core handles.
+- But the hal-service is a **confused deputy**: its BIO server loads code from any client,
+  and `BioOp::DmaWindows` writes any caller-supplied physical base/bounds into
+  `SFR_FILTER_BASE_n` / `SFR_FILTER_BOUNDS_n` with no check of the caller or the range
+  (`libs/bao1x-hal/src/bio_hw.rs:609`).
+- So an app can likely load a BIO program and point BIO DMA at the keystore's RAM pages.
+  This is the biggest isolation hole found so far.
+
+**Board test:** a malicious app loads a BIO program that DMA-reads a page owned by another
+process into a FIFO. If it works, the fix is a policy in the hal-service's BIO server (only
+an allowlisted PID may set DMA windows, or windows are clamped to the caller's own pages).
+That's an upstreamable fix, and smaller than a kernel change.
+
+Not yet checked: UDMA. It is also owned by the hal-service and appears to target IFRAM only.
+
+## 4. Key store
+
+Hardware:
+
+- Baochip-1x has a **COREUSER** block: a LUT from the CPU's current ASID (= Xous PID) to one
+  of four hardware users (Boot0, Boot1, Fw0, Fw1). Key/data slot ACLs in RRAM are checked
+  against that user in hardware.
+- On silicon, boot1's `seal_boot1_keys()` (`bao1x-boot/boot1/src/secboot.rs`) maps
+  **PID 3 → Fw0 (trusted)** and everything else → Fw1, inverts privilege so even the kernel
+  is untrusted, and sets the one-way `PROTECT` bit.
+- `TRUSTED_PID = 3` is meant to be the `keystore` service. So key-slot secrecy against other
+  processes is enforced by silicon, not just by the MMU. Only an ASID-forging exploit in
+  machine mode (kernel or bootloader) gets around it.
+- (`loader/src/platform/bao1x/bao1x.rs` has a different table, but it is compiled only for
+  `verilator-only` simulation, not for the board.)
+
+Software (`services/keystore`, the baosec platform is used for dabao too):
+
+- Opcodes: `AesOracle`, `AesKwp`, `Ephemeral`, `Get/SetFlags`, `Bootwait`, `IsDeveloper`,
+  `Inc/GetOneWayCounter`, `AppKeyOp` (feature `app-keys`), `EnsureSwapEncryption`.
+- **No caller authentication.** `AppKeyOp` reads and writes raw 32-byte app keys by index for
+  any process; the "guard" is a constant. Any process can toggle bootwait.
+- Xous gives servers an unforgeable caller identity: the kernel puts the sender PID in every
+  message envelope (`kernel/src/syscall.rs:268`, `MessageSender::pid()`), and the kernel
+  tracks process names from the image.
+
+**Consequence for the design:** the Bao key service should live *in* the PID-3 trusted
+process (extend or replace the keystore) rather than be another client of it. Then:
+
+1. Hardware: only PID 3 can read slots (COREUSER).
+2. Software: PID 3 derives per-app keys and answers each caller only for its own namespace,
+   keyed on `msg.sender.pid()`. The PID → app id table comes from the signed app bundle.
+3. Apps get handles and operations, never raw keys; the raw-key `AppKeyOp` is not exposed to apps.
+
+**Board test:** read the boot log line `keystore: my PID is N` and confirm N == 3 on the
+dabao image. If not, slot ACLs are protecting the wrong process.
+
+## 5. USB CDC from an app
+
+Source: done; board test pending.
+
+- `usb-bao1x` presents one composite device (CDC serial + HID keyboard + FIDO/U2F) for all
+  of Xous. There is **one CDC port and one serial listener at a time**: `SerialHookAscii`,
+  `SerialHookBinary` or `SerialHookConsole`; a second hook is rejected ("Double-listener").
+  By default dabao-console holds the console hook.
+- So apps can't share the port directly. Bao needs the **USB router** from the plan: one
+  process holds `SerialHookBinary`, speaks a framed protocol to the host CLI, and forwards
+  each frame to the target app by IPC.
+- **Same confused-deputy pattern:** `usb-bao1x` registers its name with unlimited
+  connections and doesn't check callers. Any app can hook serial, or call
+  `SendString`/`SendKeyCode` and **type keystrokes into the host**. Xous's standard
+  defence is a connection limit at name registration (`register_name(name, Some(n))`) so
+  that only boot-time services get a connection. Bao should do this for usb, keystore and
+  hal-service, and give apps access only through the router and the key service.
+- FIDO (`U2fTx`, `U2fRxDeferred`) and HIDv2 report ops exist, which helps the FIDO2 stretch.
+
+## 6. Memory budget
+
+Not started. Needs the boot log, `test freemem` on dabao-console, and the per-process sizes
+from the build.
