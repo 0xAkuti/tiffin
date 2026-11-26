@@ -1,0 +1,744 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: Apache-2.0
+"""dabao-bridge gate: the SSH forced command for the board host.
+
+Security-critical: review line by line before installing.
+
+The gate is the only thing the remote dev machine can run on the board host.
+It reads the requested verb from SSH_ORIGINAL_COMMAND, accepts a fixed list of
+verbs and rejects everything else. It never passes input to a shell; helper
+tools run as argument lists with timeouts.
+
+Output: diagnostic lines, then exactly one final line:
+    OK <verb> key=value ...
+    ERR <CODE> <message>          (exit status 1)
+
+Argv is fixed by sshd (ForceCommand), so the SSH client cannot influence it.
+`--config PATH` exists only for the test suite and for the human.
+"""
+
+import collections
+import configparser
+import datetime
+import fcntl
+import hashlib
+import json
+import os
+import re
+import signal
+import struct
+import subprocess
+import sys
+import time
+
+DEFAULT_CONFIG = "/etc/dabao-bridge/gate.conf"
+
+# USB identity. boot1: bao1x-boot/boot1/src/platform/bao1x/usb/mod.rs
+# Xous (board-dabao): services/usb-bao1x/src/hw.rs
+USB_VID = "1d50"
+PID_MODES = {"6196": "bootloader", "6197": "xous"}
+
+# UF2 format, as accepted by boot1 (bao1x-boot/boot1/src/repl.rs, "uf2").
+UF2_BLOCK = 512
+UF2_MAGIC_START0 = 0x0A324655
+UF2_MAGIC_START1 = 0x9E5D5157
+UF2_MAGIC_END = 0x0AB16F30
+UF2_MAX_PAYLOAD = 476
+BAOCHIP_1X_UF2_FAMILY = 0xA7D76373  # libs/bao1x-api/src/lib.rs
+RRAM_WRITE_LOW = 0x6006_0000  # BAREMETAL_START == LOADER_START
+RRAM_WRITE_HIGH = 0x6000_0000 + 0x3D_A000  # HW_RERAM_MEM + RRAM_STORAGE_LEN
+
+NAME_RE = re.compile(r"^[a-z0-9_-]{1,32}\.uf2$")
+QUANTUM_RE = re.compile(r"^[0-9]{1,9}(\.[0-9]{1,6})?([kKmM]?[hH][zZ])?$")
+PADS_RE = re.compile(r"^P[A-F][0-9]{1,2}(,P[A-F][0-9]{1,2}){0,31}$")
+
+MAX_COMMAND_BYTES = 1024
+CONSOLE_MAX_LINE = 256
+CONSOLE_MAX_OUTPUT = 64 * 1024
+LOG_MAX_LINES = 500
+LOG_ROTATE_BYTES = 8 * 1024 * 1024
+
+# boot1 console allowlist. boot1 has irreversible commands (lockdown, paranoid,
+# require-pq, self_destruct, bootwait/boardtype/usb_speed/idmode/altboot setters
+# that bump one-way counters, rand_collateral, ...). Only read-only forms and
+# reboot/boot are allowed. "uf2" is reserved for the flash verb.
+#   None        -> any arguments allowed
+#   tuple(...)  -> the set of exact argument lists allowed
+BOOT1_ALLOW = {
+    "help": ((),),
+    "audit": ((),),
+    "ifr": ((),),
+    "atecheck": ((),),
+    "has-crc": ((),),
+    "boot": ((),),
+    "reset": ((),),
+    "echo": None,
+    "peek": None,  # read-only; boot1 bounds-checks the address
+    "bootwait": (("check",),),
+    "paranoid": (("check",),),
+    "skipping": (("check",),),
+    "boardtype": ((),),
+    "idmode": ((),),
+    "altboot": ((),),
+    "usb_speed": ((),),
+}
+
+
+class GateError(Exception):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+class Timeout(GateError):
+    def __init__(self):
+        super().__init__("TIMEOUT", "gate time limit exceeded")
+
+
+# --------------------------------------------------------------------------
+# configuration
+
+
+class Config:
+    def __init__(self, path):
+        cp = configparser.ConfigParser(interpolation=None)
+        if not cp.read(path):
+            raise GateError("CONFIG", "cannot read config")
+        g = cp["gate"] if cp.has_section("gate") else {}
+        r = cp["reset"] if cp.has_section("reset") else {}
+
+        def s(sec, key, default):
+            return sec.get(key, default).strip() if sec else default
+
+        def i(sec, key, default):
+            return int(s(sec, key, str(default)))
+
+        def f(sec, key, default):
+            return float(s(sec, key, str(default)))
+
+        self.device = s(g, "device", "/dev/dabao")
+        self.state_dir = s(g, "state_dir", "/var/lib/dabao-bridge")
+        self.spool_dir = s(g, "spool_dir", "/var/lib/dabao-bridge/spool")
+        self.log_file = s(g, "log_file", "/var/log/dabao-bridge/gate.log")
+        self.sysfs_root = s(g, "sysfs_root", "/sys")
+        self.baud = i(g, "baud", 1_000_000)
+        self.python = s(g, "python", "/usr/bin/python3")
+        self.uf2send = s(g, "uf2send", "/opt/dabao-bridge/vendor/uf2send.py")
+        self.bio_loader = s(g, "bio_loader", "/opt/dabao-bridge/vendor/bio_loader.py")
+        self.max_uf2_bytes = i(g, "max_uf2_bytes", 8 * 1024 * 1024)
+        self.max_bio_bytes = i(g, "max_bio_bytes", 0xF00)
+        self.max_flash_per_day = i(g, "max_flash_per_day", 100)
+        self.max_flash_total = i(g, "max_flash_total", 3000)
+        self.console_timeout = f(g, "console_timeout", 10.0)
+        self.console_idle = f(g, "console_idle", 1.5)
+        self.lock_timeout = f(g, "lock_timeout", 30.0)
+        self.boot_timeout = f(g, "boot_timeout", 30.0)
+        self.upload_timeout = f(g, "upload_timeout", 900.0)
+        self.bio_timeout = f(g, "bio_timeout", 120.0)
+        # Optional Xous console command that reboots into boot1 (needs our
+        # firmware; stock dabao-console has none). Empty = not available.
+        self.xous_reboot_cmd = s(g, "xous_reboot_cmd", "")
+        # Power cycle: sysfs "disable" file of the single hub port the board is on.
+        self.port_disable_path = s(r, "port_disable_path", "")
+        self.off_seconds = f(r, "off_seconds", 2.0)
+
+
+# --------------------------------------------------------------------------
+# helpers
+
+
+def today():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+
+
+def out(line=""):
+    try:
+        sys.stdout.write(line + "\n")
+        sys.stdout.flush()
+    except BrokenPipeError:
+        pass
+
+
+def printable(text):
+    """Drop control characters except newline and tab."""
+    return "".join(c for c in text if c in "\n\t" or (ord(c) >= 0x20 and ord(c) != 0x7F))
+
+
+def tail_lines(text, n=8):
+    lines = [l for l in printable(text.replace("\r", "\n")).split("\n") if l.strip()]
+    return lines[-n:]
+
+
+def read_stdin(limit):
+    data = sys.stdin.buffer.read(limit + 1)
+    if len(data) > limit:
+        raise GateError("TOO_LARGE", f"payload exceeds {limit} bytes")
+    if not data:
+        raise GateError("EMPTY", "no payload on stdin")
+    return data
+
+
+def validate_uf2(data):
+    """Check every block before anything touches the board. Returns block count."""
+    if len(data) % UF2_BLOCK != 0:
+        raise GateError("BAD_UF2", "size is not a multiple of 512")
+    n = len(data) // UF2_BLOCK
+    for idx in range(n):
+        b = data[idx * UF2_BLOCK:(idx + 1) * UF2_BLOCK]
+        m0, m1, _flags, addr, size, _num, _total, family = struct.unpack_from("<8I", b, 0)
+        (mend,) = struct.unpack_from("<I", b, UF2_BLOCK - 4)
+        if m0 != UF2_MAGIC_START0 or m1 != UF2_MAGIC_START1 or mend != UF2_MAGIC_END:
+            raise GateError("BAD_UF2", f"bad magic in block {idx}")
+        if family != BAOCHIP_1X_UF2_FAMILY:
+            raise GateError("BAD_UF2", f"wrong family 0x{family:08x} in block {idx}")
+        if size == 0 or size > UF2_MAX_PAYLOAD:
+            raise GateError("BAD_UF2", f"bad payload size {size} in block {idx}")
+        if addr < RRAM_WRITE_LOW or addr + size > RRAM_WRITE_HIGH:
+            raise GateError("BAD_UF2", f"address 0x{addr:08x} out of range in block {idx}")
+    return n
+
+
+# --------------------------------------------------------------------------
+# state, log, lock
+
+
+class State:
+    """Flash counters and last error, in state_dir/state.json."""
+
+    def __init__(self, cfg):
+        self.path = os.path.join(cfg.state_dir, "state.json")
+        self.lock_path = os.path.join(cfg.state_dir, "state.lock")
+
+    def _load(self):
+        try:
+            with open(self.path) as fh:
+                st = json.load(fh)
+        except (OSError, ValueError):
+            st = {}
+        st.setdefault("day", today())
+        st.setdefault("flashes_today", 0)
+        st.setdefault("flashes_total", 0)
+        st.setdefault("last_error", "")
+        if st["day"] != today():
+            st["day"] = today()
+            st["flashes_today"] = 0
+        return st
+
+    def read(self):
+        return self._load()
+
+    def update(self, fn):
+        fd = os.open(self.lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            st = self._load()
+            fn(st)
+            tmp = self.path + ".tmp"
+            with open(tmp, "w") as fh:
+                json.dump(st, fh)
+            os.replace(tmp, self.path)
+            return st
+        finally:
+            os.close(fd)
+
+
+def log_event(cfg, record):
+    try:
+        if os.path.exists(cfg.log_file) and os.path.getsize(cfg.log_file) > LOG_ROTATE_BYTES:
+            os.replace(cfg.log_file, cfg.log_file + ".1")
+        fd = os.open(cfg.log_file, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o640)
+        with os.fdopen(fd, "a") as fh:
+            fh.write(json.dumps(record, sort_keys=True) + "\n")
+    except OSError:
+        pass  # logging must never break the gate
+
+
+class BoardLock:
+    """Exclusive use of the board across SSH sessions."""
+
+    def __init__(self, cfg):
+        self.path = os.path.join(cfg.state_dir, "board.lock")
+        self.timeout = cfg.lock_timeout
+        self.fd = None
+
+    def __enter__(self):
+        self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
+        deadline = time.monotonic() + self.timeout
+        while True:
+            try:
+                fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return self
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    os.close(self.fd)
+                    raise GateError("BUSY", "board is in use by another session")
+                time.sleep(0.2)
+
+    def __exit__(self, *exc):
+        os.close(self.fd)  # releases the flock
+
+
+# --------------------------------------------------------------------------
+# board access
+
+
+def device_info(cfg):
+    """Return None if absent, else dict(path, mode, pid)."""
+    if not os.path.exists(cfg.device):
+        return None
+    real = os.path.realpath(cfg.device)
+    name = os.path.basename(real)
+    mode, pid = "unknown", ""
+    try:
+        iface = os.path.realpath(os.path.join(cfg.sysfs_root, "class", "tty", name, "device"))
+        usbdev = os.path.dirname(iface)
+        with open(os.path.join(usbdev, "idVendor")) as fh:
+            vid = fh.read().strip().lower()
+        with open(os.path.join(usbdev, "idProduct")) as fh:
+            pid = fh.read().strip().lower()
+        if vid == USB_VID:
+            mode = PID_MODES.get(pid, "unknown")
+    except OSError:
+        pass
+    return {"path": real, "mode": mode, "pid": pid}
+
+
+def require_device(cfg):
+    info = device_info(cfg)
+    if info is None:
+        raise GateError("NO_DEVICE", f"{cfg.device} not present")
+    return info
+
+
+def wait_for_mode(cfg, want, timeout):
+    """Poll until the board enumerates in mode `want` (or any mode if None)."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        info = device_info(cfg)
+        if info is not None and (want is None or info["mode"] == want):
+            time.sleep(0.3)  # let udev finish permissions
+            return info
+        time.sleep(0.2)
+    return None
+
+
+def open_serial(cfg, info):
+    import serial  # pyserial; imported late so `status`/`log` work without it
+
+    try:
+        ser = serial.Serial(info["path"], cfg.baud, timeout=0.1, write_timeout=2.0, exclusive=True)
+    except (serial.SerialException, OSError) as e:
+        raise GateError("SERIAL", f"cannot open serial port: {e.__class__.__name__}")
+    try:
+        ser.reset_input_buffer()
+    except Exception:
+        pass
+    return ser
+
+
+def send_line(cfg, info, line):
+    ser = open_serial(cfg, info)
+    try:
+        ser.write(line.encode("ascii") + b"\r")
+        ser.flush()
+        time.sleep(0.1)
+    finally:
+        ser.close()
+
+
+def converse(cfg, info, line):
+    """Send one line, collect output until idle or timeout."""
+    ser = open_serial(cfg, info)
+    buf = bytearray()
+    try:
+        ser.write(line.encode("ascii") + b"\r")
+        ser.flush()
+        start = time.monotonic()
+        last_rx = None
+        while True:
+            now = time.monotonic()
+            if now - start >= cfg.console_timeout:
+                break
+            if last_rx is not None and now - last_rx >= cfg.console_idle:
+                break
+            try:
+                chunk = ser.read(4096)
+            except Exception:
+                # expected after "boot"/"reset": the board drops off USB
+                buf += b"\n[device disconnected]\n"
+                break
+            if chunk:
+                buf += chunk
+                last_rx = time.monotonic()
+                if len(buf) >= CONSOLE_MAX_OUTPUT:
+                    break
+    except GateError:
+        raise
+    except Exception as e:
+        raise GateError("SERIAL", f"serial error: {e.__class__.__name__}")
+    finally:
+        try:
+            ser.close()
+        except Exception:
+            pass
+    return printable(bytes(buf[:CONSOLE_MAX_OUTPUT]).decode("utf-8", "replace").replace("\r", ""))
+
+
+def power_cycle(cfg):
+    if not cfg.port_disable_path:
+        raise GateError("NOT_CONFIGURED", "reset is not configured")
+    try:
+        with open(cfg.port_disable_path, "w") as fh:
+            fh.write("1")
+        time.sleep(cfg.off_seconds)
+        with open(cfg.port_disable_path, "w") as fh:
+            fh.write("0")
+    except OSError as e:
+        raise GateError("RESET_FAILED", f"cannot write port control: {e.strerror}")
+
+
+def ensure_bootloader(cfg):
+    info = require_device(cfg)
+    if info["mode"] == "bootloader":
+        return info
+    if info["mode"] == "xous" and cfg.xous_reboot_cmd:
+        out("# board is in Xous; sending reboot command")
+        send_line(cfg, info, cfg.xous_reboot_cmd)
+        got = wait_for_mode(cfg, "bootloader", cfg.boot_timeout)
+        if got:
+            return got
+        out("# reboot command did not reach boot1")
+    if cfg.port_disable_path:
+        out(f"# board is in mode '{info['mode']}'; power cycling")
+        power_cycle(cfg)
+        got = wait_for_mode(cfg, "bootloader", cfg.boot_timeout)
+        if got:
+            return got
+        info = device_info(cfg) or {"mode": "absent"}
+        raise GateError("WRONG_MODE", f"after power cycle board is '{info['mode']}', not bootloader")
+    raise GateError(
+        "WRONG_MODE",
+        f"board is '{info['mode']}', not bootloader, and no reset path is configured",
+    )
+
+
+def run_tool(argv, timeout):
+    try:
+        p = subprocess.run(
+            argv,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=timeout,
+            env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "PYTHONIOENCODING": "utf-8"},
+            close_fds=True,
+        )
+    except subprocess.TimeoutExpired:
+        raise GateError("TOOL_TIMEOUT", f"{os.path.basename(argv[2])} exceeded {timeout:.0f}s")
+    except OSError as e:
+        raise GateError("TOOL_MISSING", f"cannot run {os.path.basename(argv[2])}: {e.strerror}")
+    return p.returncode, p.stdout.decode("utf-8", "replace")
+
+
+def spool_write(cfg, name, data):
+    path = os.path.join(cfg.spool_dir, name)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(data)
+    return path
+
+
+def spool_remove(path):
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
+# --------------------------------------------------------------------------
+# verbs
+
+
+def verb_status(cfg, args, ctx):
+    if args:
+        raise GateError("USAGE", "status takes no arguments")
+    st = State(cfg).read()
+    info = device_info(cfg)
+    out(f"device={'present' if info else 'absent'}")
+    out(f"mode={info['mode'] if info else 'absent'}")
+    out(f"usb_pid={info['pid'] if info and info['pid'] else '-'}")
+    out(f"flashes_today={st['flashes_today']}/{cfg.max_flash_per_day}")
+    out(f"flashes_total={st['flashes_total']}/{cfg.max_flash_total}")
+    out(f"reset={'configured' if cfg.port_disable_path else 'not-configured'}")
+    out(f"xous_reboot={'configured' if cfg.xous_reboot_cmd else 'not-configured'}")
+    out(f"last_error={st['last_error'] or '-'}")
+    return f"device={'present' if info else 'absent'} mode={info['mode'] if info else 'absent'}"
+
+
+def verb_flash(cfg, args, ctx):
+    if len(args) != 1 or not NAME_RE.match(args[0]):
+        raise GateError("USAGE", "flash <name>.uf2  (name: [a-z0-9_-]{1,32})")
+    name = args[0]
+    data = read_stdin(cfg.max_uf2_bytes)
+    ctx["bytes"] = len(data)
+    ctx["sha256"] = hashlib.sha256(data).hexdigest()
+    blocks = validate_uf2(data)
+
+    state = State(cfg)
+    with BoardLock(cfg):
+        st = state.read()
+        if st["flashes_today"] >= cfg.max_flash_per_day:
+            raise GateError("RATE_LIMIT", f"daily flash limit {cfg.max_flash_per_day} reached")
+        if st["flashes_total"] >= cfg.max_flash_total:
+            raise GateError("RATE_LIMIT", f"lifetime flash limit {cfg.max_flash_total} reached")
+        info = ensure_bootloader(cfg)
+        path = spool_write(cfg, name, data)
+        try:
+            # Count the attempt before writing: a partial upload still wears RRAM.
+            def bump(s):
+                s["flashes_today"] += 1
+                s["flashes_total"] += 1
+                s["last_flash"] = {"name": name, "sha256": ctx["sha256"], "day": today()}
+
+            state.update(bump)
+            out(f"# uploading {name}: {blocks} blocks, sha256 {ctx['sha256']}")
+            argv = [
+                cfg.python, "-I", cfg.uf2send, path,
+                "-p", info["path"], "-b", str(cfg.baud),
+                "-r", "3", "-f", "1", "-t", "1.0",
+            ]
+            rc, text = run_tool(argv, cfg.upload_timeout)
+        finally:
+            spool_remove(path)
+        if rc != 0 or "[SUCCESS]" not in text:
+            for l in tail_lines(text):
+                out("# " + l)
+            raise GateError("UPLOAD_FAILED", f"uf2send exit {rc}")
+
+        info = require_device(cfg)
+        send_line(cfg, info, "boot")
+        got = wait_for_mode(cfg, "xous", cfg.boot_timeout)
+        if got is None:
+            now = device_info(cfg)
+            raise GateError(
+                "BOOT_FAILED",
+                f"image written but board is '{now['mode'] if now else 'absent'}' after boot",
+            )
+    return f"name={name} blocks={blocks} sha256={ctx['sha256']} mode=xous"
+
+
+def verb_console(cfg, args, ctx, raw):
+    line = raw
+    if not line:
+        raise GateError("USAGE", "console <command line>")
+    if len(line.encode("utf-8")) > CONSOLE_MAX_LINE:
+        raise GateError("TOO_LARGE", f"console line exceeds {CONSOLE_MAX_LINE} bytes")
+    if any(ord(c) < 0x20 or ord(c) > 0x7E for c in line):
+        raise GateError("BAD_INPUT", "control or non-ASCII characters are not allowed")
+    with BoardLock(cfg):
+        info = require_device(cfg)
+        if info["mode"] != "xous":
+            words = line.split()
+            rule = BOOT1_ALLOW.get(words[0]) if words else ((),)
+            allowed = words and words[0] in BOOT1_ALLOW and (
+                rule is None or tuple(words[1:]) in rule
+            )
+            if not allowed:
+                raise GateError(
+                    "DENIED",
+                    f"'{words[0] if words else ''}' is not on the boot1 allowlist (mode {info['mode']})",
+                )
+        text = converse(cfg, info, line)
+    ctx["bytes"] = len(text)
+    for l in text.split("\n"):
+        out(l)
+    return f"mode={info['mode']} bytes={len(text)}"
+
+
+def verb_bio_load(cfg, args, ctx):
+    argv_extra = []
+    clear = False
+    it = iter(args)
+    for a in it:
+        if a == "--clear":
+            clear = True
+        elif a in ("--quantum", "--pads"):
+            v = next(it, None)
+            if v is None:
+                raise GateError("USAGE", f"{a} needs a value")
+            if a == "--quantum" and not QUANTUM_RE.match(v):
+                raise GateError("USAGE", "bad --quantum (e.g. 350MHz, 48KHz, 1000)")
+            if a == "--pads" and not PADS_RE.match(v):
+                raise GateError("USAGE", "bad --pads (e.g. PC0,PC2)")
+            argv_extra += [a, v]
+        else:
+            raise GateError("USAGE", "bio-load [--clear] [--quantum FREQ] [--pads PX0,PX1]")
+
+    data = None
+    if not clear:
+        data = read_stdin(cfg.max_bio_bytes)
+        ctx["bytes"] = len(data)
+        ctx["sha256"] = hashlib.sha256(data).hexdigest()
+
+    with BoardLock(cfg):
+        info = require_device(cfg)
+        if info["mode"] != "xous":
+            raise GateError("WRONG_MODE", f"bio-load needs Xous running, board is '{info['mode']}'")
+        argv = [cfg.python, "-I", cfg.bio_loader, "--port", info["path"]]
+        path = None
+        try:
+            if clear:
+                argv.append("--clear")
+            else:
+                path = spool_write(cfg, "bio.bin", data)
+                argv += ["--code", path] + argv_extra
+            rc, text = run_tool(argv, cfg.bio_timeout)
+        finally:
+            if path:
+                spool_remove(path)
+    for l in tail_lines(text, 20):
+        out("# " + l)
+    if rc != 0:
+        raise GateError("BIO_FAILED", f"bio_loader exit {rc}")
+    return "cleared" if clear else f"bytes={len(data)} sha256={ctx['sha256']}"
+
+
+def verb_log(cfg, args, ctx):
+    n = 50
+    if len(args) > 1:
+        raise GateError("USAGE", "log [n]")
+    if args:
+        if not re.fullmatch(r"[0-9]{1,4}", args[0]):
+            raise GateError("USAGE", "log [n]  (n: 1..500)")
+        n = int(args[0])
+    n = max(1, min(n, LOG_MAX_LINES))
+    try:
+        with open(cfg.log_file, errors="replace") as fh:
+            lines = collections.deque(fh, maxlen=n)
+    except OSError:
+        lines = []
+    for l in lines:
+        out(printable(l.rstrip("\n")))
+    return f"lines={len(lines)}"
+
+
+def verb_reset(cfg, args, ctx):
+    if args:
+        raise GateError("USAGE", "reset takes no arguments")
+    with BoardLock(cfg):
+        power_cycle(cfg)
+        got = wait_for_mode(cfg, None, cfg.boot_timeout)
+    if got is None:
+        raise GateError("NO_DEVICE", "board did not come back after power cycle")
+    return f"mode={got['mode']}"
+
+
+VERBS = {
+    "status": (verb_status, 30),
+    "flash": (verb_flash, None),  # computed from config
+    "console": (verb_console, None),
+    "bio-load": (verb_bio_load, None),
+    "log": (verb_log, 30),
+    "reset": (verb_reset, None),
+}
+
+
+def time_budget(cfg, verb):
+    base = cfg.lock_timeout + 30
+    return {
+        "status": 30,
+        "log": 30,
+        "flash": base + 60 + cfg.upload_timeout + 3 * cfg.boot_timeout + cfg.off_seconds,
+        "console": base + cfg.console_timeout,
+        "bio-load": base + 60 + cfg.bio_timeout,
+        "reset": base + cfg.off_seconds + cfg.boot_timeout,
+    }[verb]
+
+
+# --------------------------------------------------------------------------
+# main
+
+
+def parse_command(raw):
+    if raw is None:
+        raise GateError("NO_COMMAND", "interactive sessions are not allowed; send a verb")
+    if len(raw.encode("utf-8", "replace")) > MAX_COMMAND_BYTES:
+        raise GateError("TOO_LARGE", "command too long")
+    if any(ord(c) < 0x20 or ord(c) > 0x7E for c in raw):
+        raise GateError("BAD_INPUT", "control or non-ASCII characters are not allowed")
+    raw = raw.strip()
+    if not raw:
+        raise GateError("NO_COMMAND", "empty command")
+    verb, _, rest = raw.partition(" ")
+    if verb not in VERBS:
+        raise GateError("UNKNOWN_VERB", f"allowed: {' '.join(sorted(VERBS))}")
+    return verb, rest.strip()
+
+
+def main(argv):
+    config_path = DEFAULT_CONFIG
+    if len(argv) == 3 and argv[1] == "--config":
+        config_path = argv[2]
+    elif len(argv) != 1:
+        out("ERR USAGE gate takes no arguments")
+        return 1
+
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)  # finish a flash even if the client drops
+    os.umask(0o077)
+
+    started = time.monotonic()
+    raw = os.environ.get("SSH_ORIGINAL_COMMAND")
+    ctx = {"bytes": 0, "sha256": ""}
+    record = {
+        "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+        "client": (os.environ.get("SSH_CLIENT") or "local").split(" ")[0],
+        "cmd": printable(raw or "")[:300],
+    }
+    cfg = None
+    try:
+        cfg = Config(config_path)
+        verb, rest = parse_command(raw)
+        record["verb"] = verb
+
+        def on_alarm(signum, frame):
+            raise Timeout()
+
+        signal.signal(signal.SIGALRM, on_alarm)
+        signal.alarm(int(time_budget(cfg, verb)) + 1)
+
+        fn = VERBS[verb][0]
+        if verb == "console":
+            summary = fn(cfg, [], ctx, rest)
+        else:
+            summary = fn(cfg, rest.split(), ctx)
+        signal.alarm(0)
+        out(f"OK {verb} {summary}".rstrip())
+        record["result"] = "OK"
+        return 0
+    except GateError as e:
+        signal.alarm(0)
+        msg = printable(e.message).replace("\n", " ")
+        out(f"ERR {e.code} {msg}")
+        record["result"] = f"ERR {e.code}"
+        if cfg is not None and e.code not in ("USAGE", "UNKNOWN_VERB", "NO_COMMAND"):
+            try:
+                State(cfg).update(lambda s: s.__setitem__("last_error", f"{e.code} {msg}"[:200]))
+            except OSError:
+                pass
+        return 1
+    except Exception as e:  # never leak a traceback to the client
+        signal.alarm(0)
+        out(f"ERR INTERNAL {e.__class__.__name__}")
+        record["result"] = f"ERR INTERNAL {e.__class__.__name__}"
+        return 1
+    finally:
+        record["bytes"] = ctx["bytes"]
+        record["sha256"] = ctx["sha256"]
+        record["ms"] = int((time.monotonic() - started) * 1000)
+        if cfg is not None:
+            log_event(cfg, record)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
