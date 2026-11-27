@@ -18,8 +18,17 @@ if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
         -f "$ROOT/docker/xous-build.Dockerfile" "$ROOT/docker"
 fi
 
+# Optional: sign apps that have a bao.app description (docs/app-identity.md). The key
+# directory is mounted read-only and only when the key exists.
+KEY_ARGS=()
+BAO_DEV_KEY_FILE=${BAO_DEV_KEY_FILE:-$ROOT/.keys/bao-dev.key}
+if [ -f "$BAO_DEV_KEY_FILE" ]; then
+    KEY_ARGS=(-v "$(dirname "$BAO_DEV_KEY_FILE"):/keys:ro" -e "BAO_DEV_KEY=/keys/$(basename "$BAO_DEV_KEY_FILE")")
+fi
+
 exec docker run --rm --init \
     -v "$XOUS_CORE:/work" \
+    "${KEY_ARGS[@]}" \
     -v bao-xous-cargo-home:/home/builder/.cargo \
     -e CARGO_BUILD_JOBS="$JOBS" \
     "$IMAGE" cargo xtask "$@"
