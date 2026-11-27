@@ -157,3 +157,21 @@ so this lives in the key service's own storage under the master secret.
   but still needs the owner to put it into a signed bundle.
 - **No display.** The owner approves bundles on the host; the board can't show what it is
   being asked to approve.
+
+## Board tests (2026-11-27)
+
+Normal image: `probe keys` → `whoami: org.bao.probe v1 (verified), identity bb22afce5c9944a4..,
+perms 0x1`, equal to the identity computed on the host from the dev public key.
+
+`tools/apps-variant <variant> <out.uf2>` builds apps images with a broken probe manifest
+(re-signed as a bundle, app code untouched; checked by decoding the UF2s). Results on the board:
+
+| Variant | What it does | Result |
+| --- | --- | --- |
+| `tamper` | flips `app_version` after signing | no identity (status 3: bad signature) |
+| `foreign-key` | attacker key signs a manifest claiming `org.bao.probe` | verified, identity `dfb1a39aefb9b466..`: a different namespace, no access to the real app's keys |
+| `wrong-code` | correctly signed manifest for dabao-console's code, attached to the probe | no identity (status 3: code hash) |
+| `duplicate` | two valid manifests for the probe | no identity (status 3) |
+
+Because the same `app_id` under another developer key is a different app, the `bao` CLI must
+show the developer key fingerprint next to the app id.

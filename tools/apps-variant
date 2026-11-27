@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Build apps images with broken Bao manifests, to test that the key service refuses them
+(docs/app-identity.md). Test tool; the images it makes are signed with the dev bundle key.
+
+    tools/apps-variant <variant> <out.uf2>
+
+Variants (all act on the bao-probe manifest, app index 1):
+  tamper       flip the app version after signing: the signature must fail
+  foreign-key  re-sign "org.bao.probe" with another key: verifies, but must get a
+               different identity (no access to the real app's keys)
+  wrong-code   a correctly signed manifest for dabao-console's code: code hash must fail
+  duplicate    two valid manifests for the probe: both must be rejected
+
+Needs a normal build first (tools/xous-build dabao dabao-console bao-probe ...): it starts
+from target/.../app-presign.img and the built ELFs, and runs the signing tools in the
+builder image.
+"""
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+XOUS = os.path.abspath(os.environ.get("XOUS_CORE", os.path.join(ROOT, "..", "xous-core")))
+IMAGE = "bao-xous-build:1.98.1-2"
+REL = "target/riscv32imac-unknown-xous-elf/release"
+KEY = os.path.join(ROOT, ".keys", "bao-dev.key")
+# APP_RRAM_START - KERNEL_START (xtask create_detached_image)
+DETACHED_OFFSET = str(0x260000)
+PROBE_INDEX = 1
+MANIFEST_LEN = 240
+TAG_LEN = 4 + MANIFEST_LEN
+
+
+def docker(args, keydir=None, workdir=None):
+    cmd = ["docker", "run", "--rm", "--init", "-v", f"{XOUS}:/work", "-v", "bao-xous-cargo-home:/home/builder/.cargo"]
+    if keydir:
+        cmd += ["-v", f"{keydir}:/keys"]
+    if workdir:
+        cmd += ["-v", f"{workdir}:/out"]
+    subprocess.run(cmd + [IMAGE] + args, check=True, stdout=subprocess.DEVNULL)
+
+
+def tool(name, args, keydir=None, workdir=None):
+    docker(["cargo", "run", "-q", "-p", "xous-tools", "--features", "bao1x", "--bin", name, "--"] + args, keydir, workdir)
+
+
+def crc16_x25(data):
+    crc = 0xFFFF
+    for b in data:
+        crc ^= b
+        for _ in range(8):
+            crc = (crc >> 1) ^ 0x8408 if crc & 1 else crc >> 1
+    return crc ^ 0xFFFF
+
+
+def find_baoa(img, index):
+    """Offset of the BaoA tag for `index` in an unsigned apps image (tags start at 0)."""
+    off = 0
+    while off + 8 <= 4096:
+        name = img[off:off + 4]
+        words = struct.unpack_from("<H", img, off + 6)[0]
+        if name == b"BaoA" and struct.unpack_from("<I", img, off + 8)[0] == index:
+            return off
+        if name == b"PNam" or words == 0:
+            break
+        off += 8 + words * 4
+    sys.exit(f"no BaoA tag for app {index} in app-presign.img; build with the dev key first")
+
+
+def replace_manifest(img, index, manifest):
+    off = find_baoa(img, index)
+    assert len(manifest) == MANIFEST_LEN
+    data = struct.pack("<I", index) + manifest
+    img[off + 8:off + 8 + TAG_LEN] = data
+    struct.pack_into("<H", img, off + 4, crc16_x25(data))
+
+
+def sign(work, keyfile, elf, app_id):
+    """Sign `elf` (path inside /work) as app_id v1 with keyfile (in work); returns the manifest."""
+    tool("bao-sign-app", ["sign", f"/out/{keyfile}", elf, app_id, "1", "keys", "/out/m.bin"], workdir=work)
+    with open(os.path.join(work, "m.bin"), "rb") as f:
+        return f.read()
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    variant, out = sys.argv[1], os.path.abspath(sys.argv[2])
+    with open(os.path.join(XOUS, REL, "app-presign.img"), "rb") as f:
+        img = bytearray(f.read())
+    work = tempfile.mkdtemp(prefix="apps-variant-", dir=os.path.join(XOUS, "target"))
+    try:
+        shutil.copy(KEY, os.path.join(work, "dev.key"))
+        presign = os.path.join(work, "app-presign.img")
+        if variant == "tamper":
+            tag = find_baoa(img, PROBE_INDEX)
+            img[tag + 8 + 4 + 4] ^= 1  # manifest byte 4: app_version, a signed field
+            struct.pack_into("<H", img, tag + 4, crc16_x25(bytes(img[tag + 8:tag + 8 + TAG_LEN])))
+        elif variant == "foreign-key":
+            tool("bao-sign-app", ["keygen", "/out/attacker.key"], workdir=work)
+            replace_manifest(img, PROBE_INDEX, sign(work, "attacker.key", f"{REL}/bao-probe", "org.bao.probe"))
+        elif variant == "wrong-code":
+            replace_manifest(img, PROBE_INDEX, sign(work, "dev.key", f"{REL}/dabao-console", "org.bao.probe"))
+        elif variant == "duplicate":
+            m = sign(work, "dev.key", f"{REL}/bao-probe", "org.bao.probe")
+            tool(
+                "xous-create-detached-app",
+                ["/out/app-presign.img", "--inif", f"{REL}/dabao-console", "--inif", f"{REL}/bao-probe",
+                 "--manifest", "bao-probe=/out/m.bin", "--manifest", "bao-probe=/out/m.bin",
+                 "--detached-offset", DETACHED_OFFSET],
+                workdir=work,
+            )
+            with open(presign, "rb") as f:
+                img = bytearray(f.read())
+        else:
+            sys.exit(f"unknown variant {variant}\n{__doc__}")
+        with open(presign, "wb") as f:
+            f.write(img)
+        tool(
+            "xous-sign-image",
+            ["--kernel-image", "/out/app-presign.img", "--kernel-key", "devkey/dev.key",
+             "--kernel-output", "/out/apps.img", "--min-xous-ver", "v0.9.8-791", "--sig-length", "768",
+             "--with-jump", "--bao1x", "--function-code", "app"],
+            workdir=work,
+        )
+        shutil.copy(os.path.join(work, "apps.uf2"), out)
+        print(f"{variant}: {out}")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()
