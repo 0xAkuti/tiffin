@@ -159,10 +159,32 @@ attacker key) gets a different identity and a different public key.
 ## Permissions (bit field)
 
 Requested by the developer in the signed manifest, approved by the owner by including the app
-in the signed bundle (the `bao` CLI shows them at install). First bits: `KEYS` (has a
-namespace), `USB_FRAMES` (USB router channel), `USER_PRESENCE` (touch requests). Later, the
-system-PID rule (`is_system_pid`, PIDs 2-8) moves to permissions too, so dabao-console gets
-its access from a manifest rather than its position.
+in the signed bundle (the `bao` CLI will show them at install). Names as `bao-sign-app` and
+`bao.app` files spell them (`bao_manifest::perm::NAMES`):
+
+| Bit | Name | Grants |
+| --- | --- | --- |
+| 0 | `keys` | a key namespace in the key service |
+| 1 | `usb-frames` | the USB router channel (not built yet) |
+| 2 | `user-presence` | touch requests (not built yet) |
+| 8 | `host-console` | full use of usb-bao1x: serial console hooks, CDC writes, keystrokes |
+| 9 | `reset` | reset the chip (susres reboot ops) |
+| 10 | `keystore-admin` | raw keystore operations: app-key slots outside the Bao range, wrap/unwrap oracle, ephemeral key, flags, bootwait, counters |
+
+**Trust model** (replaces "PIDs 2-8 are trusted", `docs/day1.md` section 7):
+
+- Services of the signed kernel image (PIDs 2-7) are trusted as part of that image:
+  `bao1x_hal::board::is_service_pid`. bao1x-hal-service asserts at startup that it is PID 7.
+- Detached apps, dabao-console included, get privileges only from their verified manifest.
+  dabao-console's `bao.app` asks for `host-console,reset,keystore-admin`.
+- usb-bao1x and the susres server ask the keystore once per PID (`BaoPermissionsOf`, 8195,
+  services only) through `bao1x_hal::board::AppPermissions`, and cache real answers. Boot PIDs
+  are never reassigned, so the cache is valid for the boot.
+- The keystore applies the same rule locally. `CreateProcess` is for services only.
+
+Board results: the console keeps its USB console and `reboot` (from its manifest); the probe
+(`keys` only) gets its key but is refused USB writes, reboot and raw keystore operations;
+`CreateProcess` from the console is refused.
 
 ## Anti-rollback (later)
 

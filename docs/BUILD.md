@@ -64,6 +64,8 @@ Kept as small commits on the `bao` branch of `../xous-core`, on top of the pin a
 | `feat(keystore-api): add bao x25519 key operations` | `BaoX25519Public` (8193), `BaoX25519Agree` (8194), reserved app-key range. |
 | `feat(keystore): derive per-app x25519 keys from a device master secret` | Master secret in app-key slot 1500; HKDF per identity and purpose. |
 | `feat(bao-probe): check bao x25519 keys against a local computation` | Dev only. |
+| `feat(tools): add system permissions to bao manifests` | `host-console`, `reset`, `keystore-admin`. |
+| `feat(bao1x-hal): grant app privileges from verified manifests, not pids` | `is_service_pid`, `AppPermissions`, `BaoPermissionsOf` (8195); usb, susres, keystore, kernel switched over; dabao-console gets a `bao.app`. |
 
 ## Flashing
 

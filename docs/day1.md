@@ -273,7 +273,8 @@ Patches on the xous-core `bao` branch (listed in `BUILD.md`), flashed as one ima
 | any app can reset the chip | Reboot ops only from system PIDs | `bao1x-hal-service` `servers/susres.rs` | `probe reboot` refused (logged); console `reboot` still works |
 | PID reuse: any process may `CreateProcess`, and gets the lowest free PID | Kernel never reassigns PIDs the loader started (generalises upstream's PID-3 rule) | `kernel/src/services.rs` | Inconclusive, see below |
 
-**Who counts as a system process.** The loader gives the kernel image's services PIDs 2-7 in the
+**Who counts as a system process.** *(Superseded: apps now get privileges from verified
+manifest permissions, see `app-identity.md`, "Permissions". Kept for the record.)* The loader gives the kernel image's services PIDs 2-7 in the
 order `xtask` lists them, and dabao-console, the first detached app, gets PID 8.
 `bao1x_hal::board::is_system_pid` trusts exactly those. The kernel stamps the sender's PID on
 every message, so an app can't forge it. bao1x-hal-service asserts at startup that it is PID 7,
