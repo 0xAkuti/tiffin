@@ -30,12 +30,12 @@ Reached through the bridge on 2026-11-27 (`tools/board console audit`):
 
 | # | Check | Status | Answer so far |
 | --- | --- | --- | --- |
-| 1 | Build and flash OS + detached apps | build: **done**; flash: needs the bridge | `dabao dabao-console` builds in the pinned image; simulated flash of all 3 images passes |
+| 1 | Build and flash OS + detached apps | **board: done** | Pinned build; 6063 blocks flashed over serial in 80 s, boots to Xous without a button |
 | 2 | `MapMemory` of claimed regions | source: refused | First come, first served; claimed → `MemoryInUse` |
 | 3 | BIO / DMA reach other memory | source: **likely hole** | hal-service sets BIO DMA windows for any caller |
-| 4 | Key store from a Xous process | source: done | Stock keystore has no caller auth; COREUSER gates key slots to PID 3 in hardware |
+| 4 | Key store from a Xous process | **board: PID 3 confirmed** | `keystore` is PID 3 / ASID 3; stock keystore has no caller auth |
 | 5 | USB CDC from an app, sharing | source: one port, one listener | Needs the USB router; usb service also lets any app inject keystrokes |
-| 6 | SRAM budget | not started (needs boot log / `test freemem`) | |
+| 6 | SRAM budget | **board: done** | 1064 KiB of 2 MiB used by stock dabao-console; ~0.9 MiB left for Bao |
 
 ## 1. Build
 
@@ -151,5 +151,22 @@ Source: done; board test pending.
 
 ## 6. Memory budget
 
-Not started. Needs the boot log, `test freemem` on dabao-console, and the per-process sizes
-from the build.
+Measured on the board (`tools/board console test freemem` / `test proc`, stock
+`dabao dabao-console` image, 2026-11-27). SRAM is 2 MiB (`HW_SRAM_MEM_LEN`).
+
+| PID | Process | RAM | Connections |
+| --- | --- | --- | --- |
+| 1 | kernel | 136 KiB | 0/32 |
+| 2 | xous-ticktimer | 96 KiB | 5/32 |
+| 3 | keystore | 96 KiB | 5/32 |
+| 4 | xous-log | 80 KiB | 3/32 |
+| 5 | xous-names | 72 KiB | 2/32 |
+| 6 | usb-bao1x | 168 KiB | 7/32 |
+| 7 | bao1x-hal-service | 292 KiB | 16/32 |
+| 8 | dabao-console (detached app) | 124 KiB | 10/32 |
+| | **total** | **1064 KiB** | |
+
+About 0.9 MiB is left, less the loader's page tables. A minimal Rust Xous process costs
+70 to 100 KiB, so Bao has room for the key service, the USB router and roughly six small
+apps, or fewer if dabao-console is dropped from the release image. There is no swap on dabao.
+PIDs match ASIDs, so COREUSER's PID 3 mapping applies to the keystore as built.
