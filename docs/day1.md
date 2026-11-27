@@ -12,10 +12,19 @@ Reached through the bridge on 2026-11-27 (`tools/board console audit`):
   build. Its console has no `help`, `usb_speed` or `require-pq`.
 - In-system keys generated, CM7 and JTAG fused off, no revocations, paranoid mode off,
   bootwait **enabled**, ID mode `SerialNumber`, primary boot partition.
-- Next stage is checked against key 2 ("beta"). Our images are signed with the developer key,
-  so on first boot boot1 runs `hardened_erase_policy` and erases the in-system secrets
-  (`boot1/src/secboot.rs`). That is one-way and expected for development; nothing of value
-  is stored on this board yet.
+- Next stage is checked against key 2 ("beta"). We can only sign with the developer key, so
+  the first boot of our image increments the one-way counter `DEVELOPER_MODE`, and from then
+  on boot0 and boot1 run `erase_secrets()` on **every** boot
+  (`boot0/src/main.rs`, `boot1/src/secboot.rs`, `bao1x-hal/src/sigcheck.rs`). It overwrites
+  the dabao `KEY_SLOTS` (`THE_FLAG_1, ROOT_SEED, RMA_KEY, NUISANCE_KEYS_0/1, CHAFF_KEYS`) with
+  a constant, and boot1 stops fixing key ACLs. Neither the counter nor the factory secrets
+  can be restored. This is expected for every developer board.
+- **Design consequence:** on a developer board `ROOT_SEED` is a known constant, so the Bao
+  key service must not derive app keys from it. The app-key slot range (used by `AppKeyOp`)
+  is not in `KEY_SLOTS` and is not erased. The key service should generate its own master
+  secret there on first boot, in a slot whose ACL limits it to Fw0 (PID 3), and mix
+  `DEVELOPER_MODE` into the KDF as upstream recommends. **Board test:** confirm that slot's
+  ACL, and that it survives a reset.
 - Stock dabao-console has no reboot command, so after a flash, getting back to boot1 needs
   a replug until Bao adds one.
 
