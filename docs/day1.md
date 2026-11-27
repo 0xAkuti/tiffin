@@ -28,8 +28,10 @@ Reached through the bridge on 2026-11-27 (`tools/board console audit`):
 - Confirmed after the first flash and a replug: the audit shows `Next stage: key 3/3 (dev )`,
   `Erase proof: erased` and `== IN DEVELOPER MODE ==`. The boot0 and boot1 partition hashes
   are unchanged from the factory audit, and `boot` from the boot1 console brings Xous back.
-- Stock dabao-console has no reboot command, so after a flash, getting back to boot1 needs
-  a replug until Bao adds one.
+- Stock dabao-console has no reboot command. Bao's build adds `reboot` (SoC reset through
+  the hal-service's suspend/resume server); with bootwait on, the board is back in boot1
+  about 8 s later. With `xous_reboot_cmd = reboot` in the gate, an apps-only flash starting
+  from Xous takes 42 s end to end, without anyone at the board.
 
 | # | Check | Status | Answer so far |
 | --- | --- | --- | --- |

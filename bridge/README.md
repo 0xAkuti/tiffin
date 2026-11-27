@@ -57,7 +57,8 @@ Verified in the xous-core source (`bao1x-boot/boot1/src/repl.rs`), not guessed:
   gate boots the board itself after each flash.
 - Getting from a running Xous back to boot1 needs a reset. The gate tries, in order:
   1. `xous_reboot_cmd` from `gate.conf` (empty by default; stock dabao-console has no reboot
-     command, the Bao firmware will);
+     command; Bao's build has `reboot`, so set `xous_reboot_cmd = reboot`). With it, a flash
+     from a running Xous takes about 40 s for the apps image, with no one at the board;
   2. power-cycling the configured hub port;
   3. otherwise it answers `ERR WRONG_MODE`, and a human presses RESET or replugs.
 
