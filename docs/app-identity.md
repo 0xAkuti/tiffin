@@ -125,13 +125,36 @@ page, a different app count), no app gets an identity.
 
 ## Key derivation (key service, PID 3)
 
-- **Device master secret:** 32 bytes from the TRNG, generated on first boot into an app-key
-  slot whose ACL the key service sets to Fw0 (PID 3 only, enforced by COREUSER in hardware).
-  Not derived from `ROOT_SEED`, which is a known constant on developer boards.
-- **Per-app key:** `HKDF-SHA256(ikm = master, salt = "bao.keys.v1" || dev_mode_byte,
-  info = identity || purpose)`. `dev_mode_byte` makes developer-mode keys differ from
-  production keys on the same silicon.
-- Apps get handles and operations (X25519 agreement, sign, decrypt), never raw keys.
+Implemented in `services/keystore/src/platform/baosec/{store,bao}.rs`.
+
+- **Device master secret:** 32 bytes from the TRNG, generated on first use into app-key
+  slot 1500 and kept from then on. App-key indices 1472-1535 are reserved for the key service:
+  `AppKeyOp` refuses them to every caller, dabao-console included. Not derived from
+  `ROOT_SEED`, which is a known constant on developer boards. Survives reboots and app
+  reflashes (checked on the board).
+- **Hardware ACL: not possible from firmware on this board.** The plan was a Fw0-only ACL
+  (COREUSER maps PID 3 to Fw0, everything else to Fw1). On the board, ACL writes from the
+  keystore fail (`WriteError`): after boot1 seals the RRAM controller, ACLs can't be changed.
+  The factory boot1 has no command for it either. So the secret's protection is the MMU (the
+  keystore claims the whole data-slot region; apps get "in use") plus the DMA lockdown (BIO
+  windows refused; SCE and PL230 reserved). A Fw0-only ACL needs a boot1 provisioning step in
+  production firmware.
+- **Per-app key:** `HKDF-SHA256(ikm = master, salt = "bao.keys.v1\0" || dev_mode_byte,
+  info = identity || len(kind) || len(purpose) || kind || purpose)`. `kind` is the key type
+  (`x25519`), so a key never doubles as another type; `purpose` is a label the app picks
+  (1-32 bytes of `[a-z0-9._-]`), so one app can hold separate keys (e.g. `age`, `backup`).
+  `dev_mode_byte` makes developer-mode keys differ from production keys on the same silicon.
+- **Operations** (lent page, `keystore_api::bao::KeyOp`; caller must be verified and have the
+  `keys` permission):
+  - `BaoX25519Public` (8193): the public key for a purpose.
+  - `BaoX25519Agree` (8194): X25519 with a peer public key; returns the shared secret, never
+    the private key. An all-zero result (low-order peer point) is refused.
+  Results: `Ok`, `NoIdentity`, `NoPermission`, `BadInput`, `NotReady` (no master secret).
+
+Board results (`probe keys`): public key for `probe` is stable across a SoC reset and an
+apps reflash; purpose `other` gives a different key; agreement with a test peer matches the
+probe's local X25519; a low-order point is refused; the `foreign-key` image (same app id,
+attacker key) gets a different identity and a different public key.
 
 ## Permissions (bit field)
 

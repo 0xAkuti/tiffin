@@ -61,6 +61,9 @@ Kept as small commits on the `bao` branch of `../xous-core`, on top of the pin a
 | `feat(keystore-api): add bao identity wire format` | `BaoWhoAmI` (8192) and its page layout. |
 | `feat(keystore): verify bao app manifests and answer whoami` | Checks code hash and developer signature (software ed25519). |
 | `feat(bao-probe): report the app identity` | `probe keys` prints `whoami`. Dev only. |
+| `feat(keystore-api): add bao x25519 key operations` | `BaoX25519Public` (8193), `BaoX25519Agree` (8194), reserved app-key range. |
+| `feat(keystore): derive per-app x25519 keys from a device master secret` | Master secret in app-key slot 1500; HKDF per identity and purpose. |
+| `feat(bao-probe): check bao x25519 keys against a local computation` | Dev only. |
 
 ## Flashing
 
