@@ -38,13 +38,14 @@ Reached through the bridge on 2026-11-27 (`tools/board console audit`):
   from Xous takes 42 s end to end, without anyone at the board.
 
 Board answers come from `bao-probe`, an unprivileged detached app (PID 9) on the xous-core
-`bao` branch, triggered by the console command `probe [map|keys|keys-write|usb|bio|all]`.
+`bao` branch, triggered by the console command
+`probe [map|keys|keys-write|usb|bio|pl230|sce|all]`.
 
 | # | Check | Status | Answer |
 | --- | --- | --- | --- |
 | 1 | Build and flash OS + detached apps | **board: done** | Pinned build; 6063 blocks flashed over serial in 80 s, boots to Xous without a button |
-| 2 | `MapMemory` of claimed regions | **board: hole** | Claimed pages are refused, but 15 of 30 sensitive ranges are unclaimed, including PL230, MDMA, SCE DMA and the crypto engine |
-| 3 | BIO / DMA reach other memory | **board: hole confirmed** | App read the console's 32-byte heap secret through BIO DMA windows granted by the hal-service |
+| 2 | `MapMemory` of claimed regions | **board: hole** | Claimed pages are refused, but 15 of 30 sensitive ranges are unclaimed, including the whole crypto engine and its DMA |
+| 3 | BIO / DMA reach other memory | **board: two holes confirmed** | App read the console's 32-byte heap secret twice: through BIO DMA windows granted by the hal-service, and by driving the unclaimed SCE DMA itself. Any process can translate any other's addresses (`VirtToPhysPid`) |
 | 4 | Key store from a Xous process | **board: no caller auth** | PID 3 confirmed; any app reads/writes app keys, uses the wrap oracle; app slots are ACL `Open` |
 | 5 | USB CDC from an app, sharing | **board: shared, unchecked** | Any app connects to usb, writes into the console's CDC stream; one listener only |
 | 6 | SRAM budget | **board: done** | 1064 KiB used by stock dabao-console; a small std app costs 88 KiB; ~0.9 MiB left |
@@ -93,9 +94,12 @@ region" (the MMIO list the loader passes in) has one owner PID.
 
 - Owned pages are refused (`MemoryInUse`), as the source says. SRAM sampled every 64 KiB:
   18 pages in use (refused), 14 free and handed over zeroed.
-- The real problem is what nobody claims. Two general-purpose DMA engines (PL230, MDMA) and
-  the SCE's DMA are free for any app to map and program. That is very likely a direct read of
-  all memory with no deputy involved. Not yet exercised; it's the next probe to write.
+- The real problem is what nobody claims. The SCE's DMA is free for any app to map and
+  program, and it reads any physical address (section 3, confirmed). The PL230 is also
+  unclaimed but currently harmless: its clock is gated off at boot (`clocks.rs`: `HCLKGR`
+  "mdma off") and only the hal-service owns `sysctrl`. Its registers ignore writes
+  (`master_enable` stays 0, `CTRLBASEPTR` reads back 0). MDMA is only the PL230's request
+  router. Both still belong on the claim list, in case a later service enables that clock.
 - Any app can drive AES/PKE/hash directly, and map the watchdog (reset) and mailbox.
 - COREUSER maps, but `protect=1`: boot1 locked it. Read back: `control=3 status=181
   map_lo=04030201 map_hi=00070605 uservalue=3ffef`. Whether a write is really ignored is
@@ -133,6 +137,30 @@ DMA windows over all of SRAM and the RRAM slot area (granted, no check).
   code in app-key indices 0..123: the app-key range is one shared namespace.
 
 Not yet checked: UDMA. It is also owned by the hal-service and appears to target IFRAM only.
+
+**Address discovery.** The dabao kernel is built with `v2p`. `VirtToPhysPid`
+(`kernel/src/syscall.rs:1204`, `arch/riscv/mem.rs` `virt_to_phys_pid`) switches to any
+target PID's page tables for any caller and returns the frame. So an app can turn another
+process's virtual address into the physical address a DMA engine needs. The kernel returns
+the page frame only; the caller adds the offset.
+
+**Board (`probe sce`), confirmed: the crypto engine's DMA reads any memory.** No service
+claims the SCE in this image and its clock is on. From the public RTL
+(`baochip-1x/rtl/modules/crypto_top/rtl`): the general channel copies between an AXI address
+and a segment of the SCE's RAM (`scedma.sv`; func 0 = AXI to segment, 1 = back; start =
+`0xa5` to `SFR_SCHSTART_AR`). The AXI address is `axstart + 4*i` with no check in any mode
+(`scedma_amba.sv`). Segment access rules apply only in secure mode (`sce.sv`,
+`scedma_ac.sv`); the board reports `scemode=0`.
+
+- The console sent the virtual address of its secret (not the secret). The probe translated
+  it with `VirtToPhysPid` (`20001798` in PID 8 → `61098798`), copied 8 words into the unused
+  PKE input segment, then into its own page, and returned the full secret. No service was
+  asked for anything.
+- Fix: a boot-time service claims the SCE ranges (global, DMA, AES, PKE, hash, segment RAM).
+  The Bao key service is the natural owner, since it may want the engine for its own crypto.
+  Separately, `v2p` should be limited to the calling process, or compiled out.
+
+**Board (`probe pl230`):** mapped, but the engine is clock-gated; no transfer happens.
 
 ## 4. Key store
 

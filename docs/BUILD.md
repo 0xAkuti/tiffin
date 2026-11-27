@@ -37,6 +37,7 @@ Kept as small commits on the `bao` branch of `../xous-core`, on top of the pin a
 | --- | --- |
 | `feat(dabao-console): add reboot command for remote reflashing` | `reboot` resets the SoC so the board lands in boot1 (bootwait on). Dev only. |
 | `feat(bao-probe): add unprivileged isolation probe app` | Unprivileged app that tests mapping, BIO DMA, keystore and USB access; console `probe` command. Dev only. |
+| `feat(bao-probe): drive pl230 and sce dma directly` | Probe tests that program the PL230 and the SCE DMA from an app, aimed via `VirtToPhysPid`. Dev only. |
 
 ## Flashing
 
