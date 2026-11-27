@@ -4,7 +4,7 @@ Everything that goes into a device image is built from these pins. Update them t
 
 | Component | Pin |
 | --- | --- |
-| xous-core | `betrusted-io/xous-core` `dev` @ `96ea02190b47568068e36793f96078f8274b035a` (2026-11-23; includes the USB-serial fix from PR #1021) |
+| xous-core | `betrusted-io/xous-core` `dev` @ `96ea02190b47568068e36793f96078f8274b035a` (2026-11-23; includes the USB-serial fix from PR #1021), plus Bao's patches on branch `bao` (not yet published) |
 | Rust | 1.98.1 (`48a229cea 2026-09-01`) |
 | Builder base image | `rust:1.98.1-slim-trixie@sha256:4cd829461bd5c4d511c32e269da9cb8929223b666519d8004e35fc8d1d771ab7` |
 | Xous sysroot | `betrusted-io/rust` release `1.98.1.2`, `riscv32imac-unknown-xous_1.98.1.zip`, sha256 `e33e056f8d2d8d7d7d86fdb960f82efa29208556f13f387138567824eca8055a` |
@@ -26,6 +26,14 @@ The first run builds the image `bao-xous-build:1.98.1-2` from
 
 xous-core's own `Dockerfile` pins Rust 1.93.0, which no longer builds `dev`
 (`AtomicUsize::try_update` needs a newer compiler), so it is not used.
+
+## Bao patches to xous-core
+
+Kept as small commits on the `bao` branch of `../xous-core`, on top of the pin above:
+
+| Commit | What |
+| --- | --- |
+| `feat(dabao-console): add reboot command for remote reflashing` | `reboot` resets the SoC so the board lands in boot1 (bootwait on). Dev only. |
 
 ## Flashing
 

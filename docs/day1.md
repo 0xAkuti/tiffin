@@ -150,6 +150,10 @@ Source: done; board test pending.
   defence is a connection limit at name registration (`register_name(name, Some(n))`) so
   that only boot-time services get a connection. Bao should do this for usb, keystore and
   hal-service, and give apps access only through the router and the key service.
+- The suspend/resume server (`_Suspend/resume manager_`, in `bao1x-hal-service`) is also
+  registered with unlimited connections, so any process can reset the chip
+  (`RebootRequest` + `RebootSocConfirm`). That's denial of service, not key access, but it
+  belongs on the same lock-down list.
 - FIDO (`U2fTx`, `U2fRxDeferred`) and HIDv2 report ops exist, which helps the FIDO2 stretch.
 
 ## 6. Memory budget
