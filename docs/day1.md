@@ -25,6 +25,9 @@ Reached through the bridge on 2026-11-27 (`tools/board console audit`):
   secret there on first boot, in a slot whose ACL limits it to Fw0 (PID 3), and mix
   `DEVELOPER_MODE` into the KDF as upstream recommends. **Board test:** confirm that slot's
   ACL, and that it survives a reset.
+- Confirmed after the first flash and a replug: the audit shows `Next stage: key 3/3 (dev )`,
+  `Erase proof: erased` and `== IN DEVELOPER MODE ==`. The boot0 and boot1 partition hashes
+  are unchanged from the factory audit, and `boot` from the boot1 console brings Xous back.
 - Stock dabao-console has no reboot command, so after a flash, getting back to boot1 needs
   a replug until Bao adds one.
 
