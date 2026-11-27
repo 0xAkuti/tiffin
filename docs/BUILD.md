@@ -45,6 +45,9 @@ Kept as small commits on the `bao` branch of `../xous-core`, on top of the pin a
 | `feat(keystore): refuse secret operations from apps on dabao` | Apps get only `IsDeveloper`, `GetFlags`, `GetOneWayCounter`. |
 | `feat(usb-bao1x): serve only system processes on dabao` | No serial hooks, CDC writes or keystrokes from apps. |
 | `feat(bao1x-hal-service): allow reboot only from system processes on dabao` | Reboot ops from apps are ignored. |
+| `fix(kernel): never reassign boot pids on bao1x` | `CreateProcess` skips every PID the loader started, so a dead boot process's PID (and its trust) can't be taken over. |
+| `feat(bao-probe): add reboot and exit tests` | `probe reboot` (app tries a SoC reset), `probe exit` (frees PID 9). Dev only. |
+| `feat(dabao-console): add probe spawn, reboot and exit` | `probe spawn` starts a 4-instruction process and reports its PID. Dev only. |
 
 ## Flashing
 

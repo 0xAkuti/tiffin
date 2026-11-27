@@ -270,7 +270,8 @@ Patches on the xous-core `bao` branch (listed in `BUILD.md`), flashed as one ima
 | SCE / PL230 DMA aimed via `VirtToPhysPid` | Kernel only translates the caller's own addresses | `kernel/src/syscall.rs` | `AccessDenied`; SCE and PL230 pages also refused |
 | keystore serves any caller | On dabao only system PIDs may use it, except `IsDeveloper`, `GetFlags`, `GetOneWayCounter` | `keystore` `server.rs` | App-key read/write `AccessDenied`, wrap refused |
 | usb-bao1x serves any caller | On dabao only system PIDs | `usb-bao1x` `main.rs` | `serial_send` refused; nothing reaches the CDC stream |
-| any app can reset the chip | Reboot ops only from system PIDs | `bao1x-hal-service` `servers/susres.rs` | Console `reboot` still works; app path not yet exercised by the probe |
+| any app can reset the chip | Reboot ops only from system PIDs | `bao1x-hal-service` `servers/susres.rs` | `probe reboot` refused (logged); console `reboot` still works |
+| PID reuse: any process may `CreateProcess`, and gets the lowest free PID | Kernel never reassigns PIDs the loader started (generalises upstream's PID-3 rule) | `kernel/src/services.rs` | Inconclusive, see below |
 
 **Who counts as a system process.** The loader gives the kernel image's services PIDs 2-7 in the
 order `xtask` lists them, and dabao-console, the first detached app, gets PID 8.
@@ -281,6 +282,19 @@ at boot instead of silently trusting the wrong process. Capping connection count
 (`register_name(.., Some(n))`) was rejected: apps start at the same time as services and could
 take the slots, and dabao-console itself needs usb, the keystore (BIO code lives in app-key
 slots) and susres.
+
+**PID reuse and process creation.** `CreateProcess` has no caller check on riscv: any app can
+start a process from code it supplies. Kernel PIDs are slot indexes, handed out lowest-free
+first, and upstream protects only PID 3. So a process that kills a boot process (for example
+by sending a service a message that makes it panic) and then spawns would inherit its PID,
+and with it the trust services give that PID. Board run: `probe spawn` → PID 10;
+`probe reboot` refused; `probe exit` (PID 9 ends); `probe spawn` → `CreateProcess failed:
+InternalError`, then the board hung and needed a replug. Cause (upstream bug): `terminate()`
+marks the slot `Free` but leaves its page-table root (`satp`) set, so `mapping.allocate()`
+returns `MemoryInUse` for any reused slot, after `create_process` has already marked it
+`Allocated`. So on this kernel a takeover fails, but any app can hang the system with
+exit + spawn. To do: restrict `CreateProcess` to system PIDs on dabao, and fix the
+slot cleanup upstream.
 
 **Still open:**
 
