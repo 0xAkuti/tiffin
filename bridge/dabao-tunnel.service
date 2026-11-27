@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+# Optional: reverse tunnel from the board host to the dev machine, so the dev
+# machine can reach this host's sshd (and so the gate) at its own 127.0.0.1:2222.
+# Install as /etc/systemd/system/dabao-tunnel.service; see README "Reverse tunnel".
+[Unit]
+Description=Reverse SSH tunnel for the dabao bridge
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/etc/dabao-bridge/tunnel.env
+DynamicUser=yes
+LoadCredential=key:/etc/dabao-bridge/tunnel_ed25519
+ExecStart=/usr/bin/ssh -F /dev/null -N -T \
+    -i %d/key -o IdentitiesOnly=yes -o BatchMode=yes \
+    -o UserKnownHostsFile=/etc/dabao-bridge/tunnel_known_hosts -o StrictHostKeyChecking=yes \
+    -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 \
+    -R 127.0.0.1:2222:127.0.0.1:22 \
+    -p ${TUNNEL_PORT} ${TUNNEL_TARGET}
+Restart=always
+RestartSec=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+
+[Install]
+WantedBy=multi-user.target

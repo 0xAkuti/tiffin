@@ -22,6 +22,7 @@ one hub port's power-control file. It never hands input to a shell.
 | `99-dabao.rules` | `/etc/udev/rules.d/` | `/dev/dabao`, group `dabao`, mode 0660, for `1d50:6196` (boot1) and `1d50:6197` (Xous). |
 | `99-dabao-hub.rules` | `/etc/udev/rules.d/` | Optional, off by default: write access to one hub port's `disable` file. |
 | `sshd_dabao.conf` | `/etc/ssh/sshd_config.d/dabao-bridge.conf` | `Match User dabao-bridge` lockdown. |
+| `dabao-tunnel.service` | `/etc/systemd/system/` | Optional reverse tunnel to the dev machine (see Network). |
 | `install.sh` | — | **HUMAN** runs it with sudo after review. `--uninstall` reverses it. |
 | `../tools/board` | dev machine | The client. The only way the agent talks to the board. |
 
@@ -98,12 +99,38 @@ sudo ./install.sh
 Keep **Tailscale SSH off** on the board host (`tailscale set --ssh=false`). Tailscale SSH
 does not go through sshd, so it would bypass `ForceCommand` and the Match block.
 
-**Reverse tunnel.** On the board host, kept alive by systemd or autossh with its own key:
-`ssh -N -R 127.0.0.1:2222:127.0.0.1:22 tunnel@ai-server`. On the dev machine the `tunnel`
-account's `authorized_keys` line is
-`restrict,port-forwarding,permitlisten="127.0.0.1:2222",command="/bin/false" ssh-ed25519 ...`
-and `GatewayPorts no`. Anyone with a shell on the dev machine can reach port 2222; that is
-acceptable only because the gate is the sole thing behind it.
+**Reverse tunnel.** Use this when the dev machine has a public sshd and Tailscale isn't set
+up. The board host dials out; nothing on its network is opened. `dabao-tunnel.service` keeps
+`ssh -N -R 127.0.0.1:2222:127.0.0.1:22` up, with its own key, a pinned host key, a
+`DynamicUser` account and a read-only filesystem.
+
+On the board host:
+
+```sh
+sudo ssh-keygen -t ed25519 -N '' -C dabao-tunnel -f /etc/dabao-bridge/tunnel_ed25519
+echo '<dev-host> ssh-ed25519 AAAA...' | sudo tee /etc/dabao-bridge/tunnel_known_hosts
+printf 'TUNNEL_TARGET=<dev-user>@<dev-host>\nTUNNEL_PORT=22\n' | sudo tee /etc/dabao-bridge/tunnel.env
+sudo install -m 0644 dabao-tunnel.service /etc/systemd/system/
+sudo cat /etc/dabao-bridge/tunnel_ed25519.pub     # goes to the dev machine, below
+```
+
+The `tunnel_known_hosts` line is the dev machine's `/etc/ssh/ssh_host_ed25519_key.pub`, with
+`<dev-host>` exactly as written in `TUNNEL_TARGET`.
+
+On the dev machine, append the tunnel key to `<dev-user>`'s `~/.ssh/authorized_keys`,
+restricted to that one remote forward:
+
+```
+restrict,port-forwarding,permitlisten="127.0.0.1:2222",command="/bin/false" ssh-ed25519 AAAA... dabao-tunnel
+```
+
+Then, on the board host, `sudo systemctl enable --now dabao-tunnel` and
+`journalctl -u dabao-tunnel` to check it. The dev machine's sshd needs `AllowTcpForwarding`
+on (the default) and `GatewayPorts no` (the default), so 2222 listens on loopback only.
+Anyone with a shell on the dev machine can reach port 2222; that is acceptable only because
+the gate is the sole thing behind it. The dev side pins the board host's key under
+`HostKeyAlias dabao-host`, so a process that grabs 2222 while the tunnel is down can't pose
+as the board host.
 
 ### 3. Dev machine
 
@@ -123,6 +150,8 @@ restrict,command="/opt/dabao-bridge/gate" ssh-ed25519 AAAA... dabao-agent
 ```
 Host dabao-host
     HostName board-host            # Tailscale name; or 127.0.0.1 with Port 2222 for the tunnel
+    # Port 2222
+    HostKeyAlias dabao-host
     User dabao-bridge
     IdentityFile ~/.ssh/dabao_bridge_ed25519
     IdentitiesOnly yes
