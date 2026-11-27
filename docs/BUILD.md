@@ -38,6 +38,13 @@ Kept as small commits on the `bao` branch of `../xous-core`, on top of the pin a
 | `feat(dabao-console): add reboot command for remote reflashing` | `reboot` resets the SoC so the board lands in boot1 (bootwait on). Dev only. |
 | `feat(bao-probe): add unprivileged isolation probe app` | Unprivileged app that tests mapping, BIO DMA, keystore and USB access; console `probe` command. Dev only. |
 | `feat(bao-probe): drive pl230 and sce dma directly` | Probe tests that program the PL230 and the SCE DMA from an app, aimed via `VirtToPhysPid`. Dev only. |
+| `fix(kernel): limit virt_to_phys_pid to the caller's own process` | `VirtToPhysPid` on another PID returns `AccessDenied`. |
+| `feat(loader): reserve unused dma and crypto mmio on dabao` | Loader marks SCE, PL230, MDMA, mailbox, watchdog, COREUSER and unused USB pages as owned by PID 1 before any process runs. |
+| `feat(bao1x-hal-service): refuse bio dma windows on dabao` | BIO DMA filter windows can't be opened by any caller. |
+| `feat(bao1x-hal): define trusted system pids for dabao` | `is_system_pid` (PIDs 2-8: image services + dabao-console), with startup self-checks. |
+| `feat(keystore): refuse secret operations from apps on dabao` | Apps get only `IsDeveloper`, `GetFlags`, `GetOneWayCounter`. |
+| `feat(usb-bao1x): serve only system processes on dabao` | No serial hooks, CDC writes or keystrokes from apps. |
+| `feat(bao1x-hal-service): allow reboot only from system processes on dabao` | Reboot ops from apps are ignored. |
 
 ## Flashing
 

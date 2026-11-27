@@ -44,11 +44,13 @@ Board answers come from `bao-probe`, an unprivileged detached app (PID 9) on the
 | # | Check | Status | Answer |
 | --- | --- | --- | --- |
 | 1 | Build and flash OS + detached apps | **board: done** | Pinned build; 6063 blocks flashed over serial in 80 s, boots to Xous without a button |
-| 2 | `MapMemory` of claimed regions | **board: hole** | Claimed pages are refused, but 15 of 30 sensitive ranges are unclaimed, including the whole crypto engine and its DMA |
-| 3 | BIO / DMA reach other memory | **board: two holes confirmed** | App read the console's 32-byte heap secret twice: through BIO DMA windows granted by the hal-service, and by driving the unclaimed SCE DMA itself. Any process can translate any other's addresses (`VirtToPhysPid`) |
-| 4 | Key store from a Xous process | **board: no caller auth** | PID 3 confirmed; any app reads/writes app keys, uses the wrap oracle; app slots are ACL `Open` |
-| 5 | USB CDC from an app, sharing | **board: shared, unchecked** | Any app connects to usb, writes into the console's CDC stream; one listener only |
+| 2 | `MapMemory` of claimed regions | **board: hole, closed** | Claimed pages are refused, but 15 of 30 sensitive ranges are unclaimed, including the whole crypto engine and its DMA |
+| 3 | BIO / DMA reach other memory | **board: two holes, closed** | App read the console's 32-byte heap secret twice: through BIO DMA windows granted by the hal-service, and by driving the unclaimed SCE DMA itself. Any process can translate any other's addresses (`VirtToPhysPid`) |
+| 4 | Key store from a Xous process | **board: no caller auth, closed** | PID 3 confirmed; any app reads/writes app keys, uses the wrap oracle; app slots are ACL `Open` |
+| 5 | USB CDC from an app, sharing | **board: shared, unchecked, closed** | Any app connects to usb, writes into the console's CDC stream; one listener only |
 | 6 | SRAM budget | **board: done** | 1064 KiB used by stock dabao-console; a small std app costs 88 KiB; ~0.9 MiB left |
+
+Section 7 describes the lockdown that closes the holes in checks 2-5, rerun on the board.
 
 ## 1. Build
 
@@ -255,3 +257,42 @@ apps, or fewer if dabao-console is dropped from the release image. There is no s
 With bao-probe loaded (a std app linking the keystore, usb and BIO clients), the probe
 measures 88 KiB and the total is 1152 KiB.
 PIDs match ASIDs, so COREUSER's PID 3 mapping applies to the keystore as built.
+
+## 7. Lockdown (2026-11-27)
+
+Patches on the xous-core `bao` branch (listed in `BUILD.md`), flashed as one image, then
+`probe map|keys|bio|sce|pl230|usb` rerun from the same unprivileged app (PID 9).
+
+| Hole | Fix | Where | Board result |
+| --- | --- | --- | --- |
+| Unclaimed SCE, PL230, MDMA, watchdog, mailbox, COREUSER, USB head pages | The loader records PID 1 as their owner before any process starts, so there is no race with apps | `loader/src/reserve.rs` | All refused (`in use`); 4 of 30 ranges still map, see below |
+| hal-service opens BIO DMA windows for anyone | `DmaWindows` refused on dabao (no process in the image uses it) | `bao1x-hal-service` `servers/bio.rs` | Refused and logged; BIO reads stay 0; secret not found |
+| SCE / PL230 DMA aimed via `VirtToPhysPid` | Kernel only translates the caller's own addresses | `kernel/src/syscall.rs` | `AccessDenied`; SCE and PL230 pages also refused |
+| keystore serves any caller | On dabao only system PIDs may use it, except `IsDeveloper`, `GetFlags`, `GetOneWayCounter` | `keystore` `server.rs` | App-key read/write `AccessDenied`, wrap refused |
+| usb-bao1x serves any caller | On dabao only system PIDs | `usb-bao1x` `main.rs` | `serial_send` refused; nothing reaches the CDC stream |
+| any app can reset the chip | Reboot ops only from system PIDs | `bao1x-hal-service` `servers/susres.rs` | Console `reboot` still works; app path not yet exercised by the probe |
+
+**Who counts as a system process.** The loader gives the kernel image's services PIDs 2-7 in the
+order `xtask` lists them, and dabao-console, the first detached app, gets PID 8.
+`bao1x_hal::board::is_system_pid` trusts exactly those. The kernel stamps the sender's PID on
+every message, so an app can't forge it. bao1x-hal-service asserts at startup that it is PID 7,
+and dabao-console logs an error if it isn't PID 8, so a change to the image layout shows up
+at boot instead of silently trusting the wrong process. Capping connection counts
+(`register_name(.., Some(n))`) was rejected: apps start at the same time as services and could
+take the slots, and dabao-console itself needs usb, the keystore (BIO code lives in app-key
+slots) and susres.
+
+**Still open:**
+
+- BIO FIFO1-3 still map: apps map FIFO pages themselves after the hal-service grants a core
+  handle, so they can't be reserved. An app can read or write FIFOs of BIO cores it does not
+  own. Fix belongs in the BIO server (map FIFOs on the client's behalf, or check handles).
+- RRAM boot0 (`0x60000000`) still maps read-only boot code. Public, but should be reviewed
+  along with the rest of the RRAM array.
+- A refused message is handed back unprocessed, so some client stubs report a stale value
+  as success (`get_ephemeral_key` "returned 24 bytes" of zeros, `LinkStatus` "Default").
+  No data crosses; the server log shows the refusal.
+- The trust boundary is "image services + console". Bao's own apps will reach keys and USB
+  only through the key service and the USB router, which apply per-app policy.
+- Pages that are mapped and unmapped by a trusted service return to "unowned". The services
+  above keep their mappings for life, so this does not arise today.
