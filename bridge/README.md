@@ -75,10 +75,14 @@ today; revisit when Bao adds its own).
 
 ### 1. Board host (HUMAN)
 
-Any small always-on Linux box (Raspberry Pi OS or Debian). OpenSSH 8.4 or newer.
+Any small always-on Linux box (Debian, Raspberry Pi OS or Arch) with systemd. OpenSSH 8.4 or
+newer.
 
 ```sh
-sudo apt install python3-serial python3-progressbar2 openssh-server
+sudo apt install python3-serial python3-progressbar2 openssh-server     # Debian
+sudo pacman -S --needed python-pyserial python-progressbar openssh      # Arch
+sudo systemctl enable --now sshd                                         # Arch: off by default
+grep -n '^Include' /etc/ssh/sshd_config  # must include sshd_config.d/*.conf, else add that line at the top
 git clone <this repo> && cd bao/bridge
 less install.sh gate                 # review
 sudo ./install.sh

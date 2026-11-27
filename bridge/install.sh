@@ -21,7 +21,7 @@ die() { echo "install.sh: $*" >&2; exit 1; }
 if [ "${1:-}" = "--uninstall" ]; then
     rm -f /etc/ssh/sshd_config.d/dabao-bridge.conf
     rm -f /etc/udev/rules.d/99-dabao.rules /etc/udev/rules.d/99-dabao-hub.rules
-    sshd -t && (systemctl reload ssh 2>/dev/null || systemctl reload sshd)
+    sshd -t && (systemctl try-reload-or-restart ssh 2>/dev/null || systemctl try-reload-or-restart sshd)
     udevadm control --reload
     userdel "$USER_NAME" 2>/dev/null || true
     groupdel "$GROUP_NAME" 2>/dev/null || true
@@ -34,10 +34,11 @@ fi
 # --- dependencies (checked, not installed: you choose how to install them) ---
 missing=""
 command -v python3 >/dev/null || missing="$missing python3"
-python3 -I -c "import serial" 2>/dev/null || missing="$missing python3-serial"
-python3 -I -c "import progressbar" 2>/dev/null || missing="$missing python3-progressbar2"
-command -v sshd >/dev/null || [ -x /usr/sbin/sshd ] || missing="$missing openssh-server"
-[ -z "$missing" ] || die "missing packages:$missing  (Debian/Raspberry Pi OS: apt install$missing)"
+# uf2send.py needs progressbar2 (it has progressbar.bar), not the old progressbar.
+python3 -I -c "import serial" 2>/dev/null || missing="$missing pyserial"
+python3 -I -c "import progressbar.bar" 2>/dev/null || missing="$missing progressbar2"
+command -v sshd >/dev/null || [ -x /usr/sbin/sshd ] || missing="$missing openssh"
+[ -z "$missing" ] || die "missing:$missing. Debian/Raspberry Pi OS: apt install python3-serial python3-progressbar2 openssh-server; Arch: pacman -S --needed python-pyserial python-progressbar openssh"
 sshd_ver=$(/usr/sbin/sshd -V 2>&1 | sed -n 's/^OpenSSH_\([0-9]*\.[0-9]*\).*/\1/p' | head -1)
 echo "OpenSSH $sshd_ver (DisableForwarding needs 8.4 or newer)"
 
@@ -51,7 +52,9 @@ if ! getent passwd "$USER_NAME" >/dev/null; then
         --no-create-home --shell /bin/sh "$USER_NAME"
 fi
 usermod --groups "" "$USER_NAME"      # only the primary group "dabao"
-passwd --lock "$USER_NAME" >/dev/null # no password login
+# No password login. '*' rather than passwd --lock: sshd refuses '!'-locked
+# accounts even for keys when UsePAM is off.
+usermod --password '*' "$USER_NAME"
 
 # --- program files (root-owned, read-only to the bridge user) ---
 install -d -o root -g root -m 0755 "$OPT" "$OPT/vendor"
@@ -87,7 +90,10 @@ grep -Eq '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config.d/' /etc/ssh/sshd
     || die "/etc/ssh/sshd_config does not Include sshd_config.d/*.conf; add the Match block from sshd_dabao.conf by hand"
 install -o root -g root -m 0644 "$HERE/sshd_dabao.conf" /etc/ssh/sshd_config.d/dabao-bridge.conf
 sshd -t || die "sshd config test failed; NOT reloading. Fix, or remove /etc/ssh/sshd_config.d/dabao-bridge.conf"
-systemctl reload ssh 2>/dev/null || systemctl reload sshd
+# Debian names the unit ssh, Arch sshd. try-reload does nothing if sshd is stopped.
+systemctl try-reload-or-restart ssh 2>/dev/null || systemctl try-reload-or-restart sshd
+systemctl is-active --quiet ssh 2>/dev/null || systemctl is-active --quiet sshd \
+    || echo "WARNING: sshd is not running. Enable it: systemctl enable --now sshd"
 
 cat <<EOF
 
