@@ -84,25 +84,44 @@ The owner decides what runs; only the developer can make code inherit an app's k
 
 ## Loader → key service
 
-At boot, before any process starts, the loader:
+The work is split between the loader (before any process runs) and the keystore (PID 3).
+
+**Loader** (`loader/src/identity.rs`, machine mode):
 
 1. Has already checked the apps bundle signature (unchanged).
-2. For each `BaoA` tag, with index *i*: recomputes `code_hash` from `IniF` *i*, checks it equals the manifest's,
-   checks `format`, `app_id` and the ed25519 signature, then computes `identity`.
-3. Computes app *i*'s PID as (first app PID + *i*), and asserts it equals the PID that phase 2
-   actually assigns. Any mismatch stops the boot.
-4. Puts the table into the environment of PID 3 (keystore) as `BAO_APPS` (hex), alongside the
-   existing per-process `SEED`. The environment sits in the process's own first stack
-   page, which no other process can map, and is written before anything runs. No kernel
-   change and no new mapping is needed.
+2. For each detached app *i* (its `IniF` tag), computes its PID (first app PID + *i*) and
+   the code hash of exactly the bytes it maps for that app.
+3. In phase 2, asserts that each of those PIDs really gets that app. Any mismatch stops the
+   boot.
+4. Puts `pid || code_hash` per app into the environment of PID 3 as `BAO_APPS` (hex),
+   alongside the existing per-process `SEED`. The environment sits in the process's own
+   first stack page, which no other process can map, and is written before anything runs.
+5. Reserves the apps image's header page (`APP_RRAM_START + SIGBLOCK_LEN`, which holds the
+   `BaoA` tags) for PID 3 (`loader/src/reserve.rs`), so no app can map it first.
 
-Entry per app: `pid u8 | status u8 | app_version u32 | permissions u32 | identity[32] |
-code_hash[64] | app_id_len u8 | app_id`.
-`status`: 1 = verified, 2 = no manifest, 3 = bad manifest (wrong hash, bad signature, bad id).
+**Keystore** (`services/keystore/src/platform/baosec/bao.rs`, userspace):
+
+1. Reads `BAO_APPS` and maps the header page.
+2. Requires the page to list as many apps as the loader did.
+3. For each `BaoA` tag with index *i*: parses it, requires its `code_hash` to equal the
+   loader's hash for app *i*, and verifies the developer's ed25519 signature
+   (`verify_strict`, software `curve25519-dalek-bao1x`). Only then does that PID get the
+   identity.
+4. Answers `BaoWhoAmI` (opcode 8192) for each caller by sender PID.
+
+Signature checking was first done in the loader. ed25519 verification there stopped the boot
+(machine mode, 20 KiB stack, 4 KiB heap, a hash engine with one global state), so it moved
+to the keystore. The binding is unchanged: the hash that ties a manifest to code is still
+computed by the loader over what it maps.
+
+Table entry: `pid u8 | code_hash[64]`. Identity status: 1 = verified, 2 = no manifest,
+3 = bad manifest (wrong hash, bad signature, bad id, duplicate), 0 = the caller is not a
+detached app.
 
 **Failure policy:** an app with a missing or bad manifest still starts, but has no identity:
 the key service refuses it every key operation. This keeps dev tools like dabao-console
-working and never bricks a board. The loader logs the reason.
+working and never bricks a board. If the inputs disagree (a malformed table, an unreadable
+page, a different app count), no app gets an identity.
 
 ## Key derivation (key service, PID 3)
 

@@ -22,6 +22,10 @@ tools/xous-build dabao dabao-console --no-timestamp --kernel-feature debug-proc
 tools/xous-build dabao dabao-console bao-probe --no-timestamp --kernel-feature debug-proc
 ```
 
+Apps with an `apps-dabao/<app>/bao.app` file are signed with the developer key in
+`.keys/bao-dev.key` (create it with `bao-sign-app keygen`; never commit it). Without the key
+they build unsigned and get no identity.
+
 The first run builds the image `bao-xous-build:1.98.1-2` from
 `docker/xous-build.Dockerfile`. Cargo's registry is cached in the volume
 `bao-xous-cargo-home`. Artifacts land in `../xous-core/target/riscv32imac-unknown-xous-elf/release/`.
@@ -50,6 +54,13 @@ Kept as small commits on the `bao` branch of `../xous-core`, on top of the pin a
 | `feat(dabao-console): add probe spawn, reboot and exit` | `probe spawn` starts a 4-instruction process and reports its PID. Dev only. |
 | `fix(kernel): allow create_process only from system processes on dabao` | Apps get `AccessDenied`; new processes would run code no signature covers. |
 | `feat(bao-probe): test process creation from an app` | `probe spawn-app`. Dev only. |
+| `fix(tools): place payloads on the page after the tags` | `XousArguments::write()` agreed with `finalize()` only while the tag header stayed under the first app's in-page offset; drops the `- 0x1000` workaround in `xous-create-detached-app`. Kernel and loader images unchanged. |
+| `feat(tools): add bao app manifests and signer` | `libs/bao-manifest`, `bao-sign-app`, `BaoA` tag, `xous-create-detached-app --manifest`. See `app-identity.md`. |
+| `feat(xtask): sign detached apps that have a bao.app` | Signs with `$BAO_DEV_KEY` (`tools/xous-build` mounts `.keys/`). |
+| `feat(loader): pass app pids and code hashes to the keystore` | `BAO_APPS` in PID 3's environment; PID cross-check; apps header page reserved for PID 3. |
+| `feat(keystore-api): add bao identity wire format` | `BaoWhoAmI` (8192) and its page layout. |
+| `feat(keystore): verify bao app manifests and answer whoami` | Checks code hash and developer signature (software ed25519). |
+| `feat(bao-probe): report the app identity` | `probe keys` prints `whoami`. Dev only. |
 
 ## Flashing
 
