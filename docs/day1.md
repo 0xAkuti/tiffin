@@ -2,7 +2,22 @@
 
 Status of the six checks in HANDOFF B5 that decide the plan. "Source" means read in
 xous-core at `96ea02190b47568068e36793f96078f8274b035a` (dev, 2026-11-23); "board" means
-confirmed on hardware through the bridge. Nothing here has been confirmed on the board yet.
+confirmed on hardware through the bridge.
+
+## Board under test
+
+Reached through the bridge on 2026-11-27 (`tools/board console audit`):
+
+- Dabao, stepping A0, factory boot1 `v0.10.0-61-g5397e1b48`, older than the `v0.10.2` tree we
+  build. Its console has no `help`, `usb_speed` or `require-pq`.
+- In-system keys generated, CM7 and JTAG fused off, no revocations, paranoid mode off,
+  bootwait **enabled**, ID mode `SerialNumber`, primary boot partition.
+- Next stage is checked against key 2 ("beta"). Our images are signed with the developer key,
+  so on first boot boot1 runs `hardened_erase_policy` and erases the in-system secrets
+  (`boot1/src/secboot.rs`). That is one-way and expected for development; nothing of value
+  is stored on this board yet.
+- Stock dabao-console has no reboot command, so after a flash, getting back to boot1 needs
+  a replug until Bao adds one.
 
 | # | Check | Status | Answer so far |
 | --- | --- | --- | --- |

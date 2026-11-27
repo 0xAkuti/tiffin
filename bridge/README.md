@@ -177,7 +177,11 @@ Host dabao-host
 ## Verification (acceptance list)
 
 `tests/bridge/` runs all of these against a fake board on a pty, with the real gate and the
-real `uf2send.py` (`.venv/bin/pytest tests/bridge`). Repeat them once on the real host:
+real `uf2send.py` (`.venv/bin/pytest tests/bridge`). Repeat them once on the real host.
+On the first host (Arch, 2026-11-27) every row except flash, unplug and concurrency has
+passed; those need a flash first. Note that the dev side's `ClearAllForwardings yes` and a
+missing TTY stop the forwarding and PTY rows before they reach the host; force them with
+`-o ClearAllForwardings=no` and `-tt`.
 
 | Check | Command | Expect |
 | --- | --- | --- |
