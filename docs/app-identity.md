@@ -1,0 +1,140 @@
+# App identity and key namespaces
+
+Status: design, being implemented (2026-11-27). Security-critical: review line by line.
+
+## Problem
+
+The key service must give each app its own keys. Two separate questions:
+
+1. **Who sent this message?** Answered by the sender PID, which the kernel writes into every
+   message envelope. An app can't forge it, and since the lockdown a PID started at boot is
+   never given to another process (`docs/day1.md` section 7). This stays as is.
+2. **Which app is that PID, for its keys?** The PID can't answer this. PIDs are positions in
+   `apps.uf2`: reorder or add an app and the keys move to different code. They say nothing
+   about which code runs, and keys must outlive a boot.
+
+So keys are bound to an **app identity**, and the loader, which already verifies the apps
+bundle, tells the key service which PID carries which identity.
+
+## Identity: developer key + app id (option C), code hash recorded (option D)
+
+```
+identity = SHA-512("bao.id.v1\0" || dev_pubkey || u32le(len(app_id)) || app_id)[0..32]
+```
+
+- `dev_pubkey`: the app developer's ed25519 public key. Only the holder of the private key can
+  produce a manifest under that identity, so a malicious app can't claim `org.bao.age` unless it
+  holds the age developer's key.
+- `app_id`: reverse-DNS name, 1-64 bytes of `[a-z0-9.-]`.
+- Updates signed by the same developer keep the same identity, so they keep their keys.
+- The code hash is recorded but not part of the identity. The key service can later require
+  a touch when an identity shows up with new code (option D), and refuse older versions
+  (anti-rollback, below).
+
+Considered and rejected: the PID (positional, per boot); an unsigned manifest id (whoever
+builds the bundle could give any app any id); the code hash alone (every update loses its keys).
+
+## Manifest
+
+At most one `BaoA` tag per app in the apps image. The tag is `u32le(index)` followed by the
+240-byte manifest, where `index` is the position of the app's `IniF` tag in the apps image
+(0 = first app). The index is covered by the bundle signature; the manifest's code hash ties
+it to the code, so a manifest attached to the wrong app fails the hash check. Apps without a
+manifest (dabao-console) simply have no tag. All integers little-endian:
+
+| Offset | Size | Field |
+| --- | --- | --- |
+| 0 | 4 | `format` = 1 |
+| 4 | 4 | `app_version` (monotonic, for anti-rollback) |
+| 8 | 4 | `permissions` (bit field requested by the developer, see below) |
+| 12 | 4 | `app_id_len` |
+| 16 | 64 | `app_id`, zero padded |
+| 80 | 32 | `dev_pubkey` |
+| 112 | 64 | `code_hash` (SHA-512) |
+| 176 | 64 | `signature`: ed25519 (`verify_strict`) by `dev_pubkey` over the message below |
+
+```
+message = "bao.app.v1\0" || format || app_version || permissions || app_id_len
+          || app_id (app_id_len bytes) || dev_pubkey || code_hash
+```
+
+### Code hash
+
+Covers exactly what the loader maps for the app: the `IniF` header and the section data.
+
+```
+code_hash = SHA-512("bao.code.v1\0" || u32le(entry_point) || u32le(n_sections)
+                    || for each section: u32le(virt) || u32le(size_and_flags)
+                    || data)
+data = the image bytes starting at the IniF load offset, sum(len of sections without the
+       NOCOPY flag) bytes long
+```
+
+The host tool computes it from the app ELF with the same `read_minielf` that builds the
+image. A host test checks that it matches what the loader computes from the built `apps.uf2`.
+
+## Two signatures, two roles
+
+| Signature | Signed by | Means |
+| --- | --- | --- |
+| Bundle (`apps.uf2` sigblock, existing) | Whoever builds the device image: the owner (on dabao, the developer key) | This set of apps may run on this device, with these permissions |
+| Manifest (`BaoA`, new) | The app's developer | This code is app `app_id` of developer `dev_pubkey`, so it gets that app's keys |
+
+The owner decides what runs; only the developer can make code inherit an app's keys.
+
+## Loader → key service
+
+At boot, before any process starts, the loader:
+
+1. Has already checked the apps bundle signature (unchanged).
+2. For each `BaoA` tag, with index *i*: recomputes `code_hash` from `IniF` *i*, checks it equals the manifest's,
+   checks `format`, `app_id` and the ed25519 signature, then computes `identity`.
+3. Computes app *i*'s PID as (first app PID + *i*), and asserts it equals the PID that phase 2
+   actually assigns. Any mismatch stops the boot.
+4. Puts the table into the environment of PID 3 (keystore) as `BAO_APPS` (hex), alongside the
+   existing per-process `SEED`. The environment sits in the process's own first stack
+   page, which no other process can map, and is written before anything runs. No kernel
+   change and no new mapping is needed.
+
+Entry per app: `pid u8 | status u8 | app_version u32 | permissions u32 | identity[32] |
+code_hash[64] | app_id_len u8 | app_id`.
+`status`: 1 = verified, 2 = no manifest, 3 = bad manifest (wrong hash, bad signature, bad id).
+
+**Failure policy:** an app with a missing or bad manifest still starts, but has no identity:
+the key service refuses it every key operation. This keeps dev tools like dabao-console
+working and never bricks a board. The loader logs the reason.
+
+## Key derivation (key service, PID 3)
+
+- **Device master secret:** 32 bytes from the TRNG, generated on first boot into an app-key
+  slot whose ACL the key service sets to Fw0 (PID 3 only, enforced by COREUSER in hardware).
+  Not derived from `ROOT_SEED`, which is a known constant on developer boards.
+- **Per-app key:** `HKDF-SHA256(ikm = master, salt = "bao.keys.v1" || dev_mode_byte,
+  info = identity || purpose)`. `dev_mode_byte` makes developer-mode keys differ from
+  production keys on the same silicon.
+- Apps get handles and operations (X25519 agreement, sign, decrypt), never raw keys.
+
+## Permissions (bit field)
+
+Requested by the developer in the signed manifest, approved by the owner by including the app
+in the signed bundle (the `bao` CLI shows them at install). First bits: `KEYS` (has a
+namespace), `USB_FRAMES` (USB router channel), `USER_PRESENCE` (touch requests). Later, the
+system-PID rule (`is_system_pid`, PIDs 2-8) moves to permissions too, so dabao-console gets
+its access from a manifest rather than its position.
+
+## Anti-rollback (later)
+
+The key service stores the highest `app_version` seen per identity and refuses lower ones,
+so an old, vulnerable version can't be loaded to reach the keys. One-way counters are scarce,
+so this lives in the key service's own storage under the master secret.
+
+## What this does not protect against
+
+- **Reflashing the system.** On a developer-mode board the loader, kernel and keystore are
+  signed with the public developer key, so whoever can flash can replace them and read every
+  key. This scheme defends against malicious or buggy *apps* inside an image the owner built.
+  Production needs an owner-controlled signing key.
+- **A leaked developer key.** Code signed with it can claim that developer's identities,
+  but still needs the owner to put it into a signed bundle.
+- **No display.** The owner approves bundles on the host; the board can't show what it is
+  being asked to approve.
