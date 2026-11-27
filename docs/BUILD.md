@@ -48,6 +48,8 @@ Kept as small commits on the `bao` branch of `../xous-core`, on top of the pin a
 | `fix(kernel): never reassign boot pids on bao1x` | `CreateProcess` skips every PID the loader started, so a dead boot process's PID (and its trust) can't be taken over. |
 | `feat(bao-probe): add reboot and exit tests` | `probe reboot` (app tries a SoC reset), `probe exit` (frees PID 9). Dev only. |
 | `feat(dabao-console): add probe spawn, reboot and exit` | `probe spawn` starts a 4-instruction process and reports its PID. Dev only. |
+| `fix(kernel): allow create_process only from system processes on dabao` | Apps get `AccessDenied`; new processes would run code no signature covers. |
+| `feat(bao-probe): test process creation from an app` | `probe spawn-app`. Dev only. |
 
 ## Flashing
 
