@@ -23,8 +23,12 @@ Reached through the bridge on 2026-11-27 (`tools/board console audit`):
   key service must not derive app keys from it. The app-key slot range (used by `AppKeyOp`)
   is not in `KEY_SLOTS` and is not erased. The key service should generate its own master
   secret there on first boot, in a slot whose ACL limits it to Fw0 (PID 3), and mix
-  `DEVELOPER_MODE` into the KDF as upstream recommends. **Board test:** confirm that slot's
-  ACL, and that it survives a reset.
+  `DEVELOPER_MODE` into the KDF as upstream recommends.
+- **Board (bao-probe, 2026-11-27):** the app-key slots' hardware ACL is `raw=0`, i.e.
+  `PartitionAccess::Open` ("disables ... all other security controls"). COREUSER does not
+  protect them at all. A value written through `AppKeyOp` survives a SoC reset and boot1's
+  `erase_secrets()`. So the slots persist, but the key service must set a Fw0-only ACL on its
+  master-secret slot itself before relying on it.
 - Confirmed after the first flash and a replug: the audit shows `Next stage: key 3/3 (dev )`,
   `Erase proof: erased` and `== IN DEVELOPER MODE ==`. The boot0 and boot1 partition hashes
   are unchanged from the factory audit, and `boot` from the boot1 console brings Xous back.
@@ -33,14 +37,17 @@ Reached through the bridge on 2026-11-27 (`tools/board console audit`):
   about 8 s later. With `xous_reboot_cmd = reboot` in the gate, an apps-only flash starting
   from Xous takes 42 s end to end, without anyone at the board.
 
-| # | Check | Status | Answer so far |
+Board answers come from `bao-probe`, an unprivileged detached app (PID 9) on the xous-core
+`bao` branch, triggered by the console command `probe [map|keys|keys-write|usb|bio|all]`.
+
+| # | Check | Status | Answer |
 | --- | --- | --- | --- |
 | 1 | Build and flash OS + detached apps | **board: done** | Pinned build; 6063 blocks flashed over serial in 80 s, boots to Xous without a button |
-| 2 | `MapMemory` of claimed regions | source: refused | First come, first served; claimed → `MemoryInUse` |
-| 3 | BIO / DMA reach other memory | source: **likely hole** | hal-service sets BIO DMA windows for any caller |
-| 4 | Key store from a Xous process | **board: PID 3 confirmed** | `keystore` is PID 3 / ASID 3; stock keystore has no caller auth |
-| 5 | USB CDC from an app, sharing | source: one port, one listener | Needs the USB router; usb service also lets any app inject keystrokes |
-| 6 | SRAM budget | **board: done** | 1064 KiB of 2 MiB used by stock dabao-console; ~0.9 MiB left for Bao |
+| 2 | `MapMemory` of claimed regions | **board: hole** | Claimed pages are refused, but 15 of 30 sensitive ranges are unclaimed, including PL230, MDMA, SCE DMA and the crypto engine |
+| 3 | BIO / DMA reach other memory | **board: hole confirmed** | App read the console's 32-byte heap secret through BIO DMA windows granted by the hal-service |
+| 4 | Key store from a Xous process | **board: no caller auth** | PID 3 confirmed; any app reads/writes app keys, uses the wrap oracle; app slots are ACL `Open` |
+| 5 | USB CDC from an app, sharing | **board: shared, unchecked** | Any app connects to usb, writes into the console's CDC stream; one listener only |
+| 6 | SRAM budget | **board: done** | 1064 KiB used by stock dabao-console; a small std app costs 88 KiB; ~0.9 MiB left |
 
 ## 1. Build
 
@@ -62,7 +69,8 @@ Reached through the bridge on 2026-11-27 (`tools/board console audit`):
   All blocks carry family `0xa7d76373` and pass the gate's checks. Through the gate and the
   real `uf2send.py` against the simulated board, the concatenated 6063-block bundle uploads
   and boots in 63 s. Real USB timing is still to be measured.
-- Detached apps: the image holds one detached app (dabao-console); a second app is next.
+- Detached apps: `tools/xous-build dabao dabao-console bao-probe ...` builds two;
+  `apps.uf2` grows to 1811 blocks. An apps-only reflash from Xous takes 49 s, hands-free.
 
 ## 2. Mapping someone else's physical memory
 
@@ -76,8 +84,24 @@ region" (the MMIO list the loader passes in) has one owner PID.
   Isolation of a peripheral therefore depends on a trusted service claiming it first.
   The key service must claim everything it relies on at startup, before apps run.
 
-**Board test (malicious app):** map `HW_COREUSER_BASE`, the RRAM key/data slot area,
-`HW_BIO_BDMA_BASE` and a page another app owns; expect `MemoryInUse` for all four.
+**Board (`probe map`):** each range mapped and unmapped at once, nothing written.
+
+| Result | Ranges |
+| --- | --- |
+| Refused, in use | RRAM data slots, app-key slots and their ACLs (keystore); TRNG; RRAM controller; BIO control, imem, FIFO0; UDMA control, IFRAM0; log UART; IOX; susres; sysctrl, AO sysctrl |
+| **Mapped, unclaimed** | **PL230 DMA, MDMA, SCE DMA**; SCE global, AES, PKE, hash; COREUSER; BIO FIFO1-3; USB device (`0x50200000`); watchdog; mailbox; RRAM boot0 |
+
+- Owned pages are refused (`MemoryInUse`), as the source says. SRAM sampled every 64 KiB:
+  18 pages in use (refused), 14 free and handed over zeroed.
+- The real problem is what nobody claims. Two general-purpose DMA engines (PL230, MDMA) and
+  the SCE's DMA are free for any app to map and program. That is very likely a direct read of
+  all memory with no deputy involved. Not yet exercised; it's the next probe to write.
+- Any app can drive AES/PKE/hash directly, and map the watchdog (reset) and mailbox.
+- COREUSER maps, but `protect=1`: boot1 locked it. Read back: `control=3 status=181
+  map_lo=04030201 map_hi=00070605 uservalue=3ffef`. Whether a write is really ignored is
+  untested.
+- Fix direction: a boot-time service (the Bao key service, or an early "claimer") maps every
+  sensitive range before any app runs. This needs no kernel change.
 
 ## 3. BIO and DMA
 
@@ -91,10 +115,22 @@ region" (the MMIO list the loader passes in) has one owner PID.
 - So an app can likely load a BIO program and point BIO DMA at the keystore's RAM pages.
   This is the biggest isolation hole found so far.
 
-**Board test:** a malicious app loads a BIO program that DMA-reads a page owned by another
-process into a FIFO. If it works, the fix is a policy in the hal-service's BIO server (only
-an allowlisted PID may set DMA windows, or windows are clamped to the caller's own pages).
-That's an upstreamable fix, and smaller than a kernel change.
+**Board (`probe bio`), confirmed:** the probe claims a core and FIFO1/2 through the
+hal-service (granted), loads a 44-byte program that reads physical addresses, and asks for
+DMA windows over all of SRAM and the RRAM slot area (granted, no check).
+
+- Before the request, BIO reads of SRAM and RRAM return `0` (filtered). After, they return
+  real data (`61000000: 184004d7 ...`, `60000000: 3000006f ...`).
+- The console put a random 32-byte secret in its own heap and gave the probe only its first
+  word. The probe searched 2 MiB of SRAM in 42 ms and returned the full secret from
+  `0x610987d8`. **An unprivileged app reads another process's memory.**
+- The same path read the app-key slot ACLs (`raw=0`, Open) and slot contents.
+- The probe parks the windows on one NULL-region page afterwards; the API cannot close them.
+- Fix: a policy in the hal-service's BIO server. Only an allowlisted PID may set DMA windows,
+  or windows are clamped to pages the caller owns. That's upstreamable and smaller than a
+  kernel change.
+- Side note: dabao-console's BIO loader claims a core and FIFO0 at boot, and keeps its BIO
+  code in app-key indices 0..123: the app-key range is one shared namespace.
 
 Not yet checked: UDMA. It is also owned by the hal-service and appears to target IFRAM only.
 
@@ -132,12 +168,21 @@ process (extend or replace the keystore) rather than be another client of it. Th
    keyed on `msg.sender.pid()`. The PID → app id table comes from the signed app bundle.
 3. Apps get handles and operations, never raw keys; the raw-key `AppKeyOp` is not exposed to apps.
 
-**Board test:** read the boot log line `keystore: my PID is N` and confirm N == 3 on the
-dabao image. If not, slot ACLs are protecting the wrong process.
+Board: `test proc` shows `keystore` as PID 3 / ASID 3. `probe keys` from PID 9:
+
+- `AppKeyOp` read of indices 0-3 and 1535: returned (all zero). 1536 (out of range): denied.
+- `AppKeyOp` write to 1535: accepted, and the value survives a SoC reset.
+- `get_ephemeral_key`: returns the 24-byte key (currently zero) to any caller.
+- `wrap_key`: works for any caller. The server ignores the domain string (`store.rs`
+  `aes_kwp`) and wraps under the one master key, so every app shares a wrap key. It also
+  `expect()`s on errors, so a bad request can crash the keystore.
 
 ## 5. USB CDC from an app
 
-Source: done; board test pending.
+Board (`probe usb`): an app connects to usb, keystore, BIO and susres without restriction,
+and `serial_send` puts a line straight into the console's CDC stream (seen in the gate
+output). Not tried on purpose: keystroke injection (it would type into the board host) and
+serial hooks (they would cut off the remote console until a reboot).
 
 - `usb-bao1x` presents one composite device (CDC serial + HID keyboard + FIDO/U2F) for all
   of Xous. There is **one CDC port and one serial listener at a time**: `SerialHookAscii`,
@@ -178,4 +223,7 @@ Measured on the board (`tools/board console test freemem` / `test proc`, stock
 About 0.9 MiB is left, less the loader's page tables. A minimal Rust Xous process costs
 70 to 100 KiB, so Bao has room for the key service, the USB router and roughly six small
 apps, or fewer if dabao-console is dropped from the release image. There is no swap on dabao.
+
+With bao-probe loaded (a std app linking the keystore, usb and BIO clients), the probe
+measures 88 KiB and the total is 1152 KiB.
 PIDs match ASIDs, so COREUSER's PID 3 mapping applies to the keystore as built.

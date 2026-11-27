@@ -18,6 +18,8 @@ No compiler is needed on the host, only Docker:
 
 ```sh
 tools/xous-build dabao dabao-console --no-timestamp --kernel-feature debug-proc
+# with the isolation probe (docs/day1.md):
+tools/xous-build dabao dabao-console bao-probe --no-timestamp --kernel-feature debug-proc
 ```
 
 The first run builds the image `bao-xous-build:1.98.1-2` from
@@ -34,6 +36,7 @@ Kept as small commits on the `bao` branch of `../xous-core`, on top of the pin a
 | Commit | What |
 | --- | --- |
 | `feat(dabao-console): add reboot command for remote reflashing` | `reboot` resets the SoC so the board lands in boot1 (bootwait on). Dev only. |
+| `feat(bao-probe): add unprivileged isolation probe app` | Unprivileged app that tests mapping, BIO DMA, keystore and USB access; console `probe` command. Dev only. |
 
 ## Flashing
 
