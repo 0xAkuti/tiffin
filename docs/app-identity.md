@@ -107,7 +107,9 @@ The work is split between the loader (before any process runs) and the keystore 
    loader's hash for app *i*, and verifies the developer's ed25519 signature
    (`verify_strict`, software `curve25519-dalek-bao1x`). Only then does that PID get the
    identity.
-4. Answers `BaoWhoAmI` (opcode 8192) for each caller by sender PID.
+4. Answers `BaoWhoAmI` (opcode 8192) for each caller by sender PID, and `BaoListApps`
+   (8196, public) with every app's identity and developer key, for the USB router and the
+   `bao` CLI.
 
 Signature checking was first done in the loader. ed25519 verification there stopped the boot
 (machine mode, 20 KiB stack, 4 KiB heap, a hash engine with one global state), so it moved
@@ -165,7 +167,7 @@ in the signed bundle (the `bao` CLI will show them at install). Names as `bao-si
 | Bit | Name | Grants |
 | --- | --- | --- |
 | 0 | `keys` | a key namespace in the key service |
-| 1 | `usb-frames` | the USB router channel (not built yet) |
+| 1 | `usb-frames` | the USB router channel (`docs/usb-router.md`) |
 | 2 | `user-presence` | touch requests (not built yet) |
 | 8 | `host-console` | full use of usb-bao1x: serial console hooks, CDC writes, keystrokes |
 | 9 | `reset` | reset the chip (susres reboot ops) |

@@ -8,7 +8,7 @@ needs the device: the host plugin `age-plugin-bao` hands each X25519 stanza to t
 which opens it and returns only the 16-byte file key.
 
 ```sh
-export BAO_TRANSPORT=serial:/dev/ttyACM0        # the dabao-console serial port
+export BAO_TRANSPORT=serial:/dev/ttyACM0        # the Dabao's serial port
 age-plugin-bao --identity > bao.txt             # prints the recipient on stderr
 age -r age1... -o notes.age notes.txt           # anyone, no plugin needed
 age -d -i bao.txt notes.age > notes.txt         # age runs age-plugin-bao
@@ -19,8 +19,8 @@ age -d -i bao.txt notes.age > notes.txt         # age runs age-plugin-bao
 | Part | Where | Role |
 | --- | --- | --- |
 | Key service | keystore, PID 3 (`docs/app-identity.md`) | Holds the X25519 key of app `org.bao.age` for purpose `age`, derived from the device master secret. Answers `BaoX25519Public` and `BaoX25519Agree` (shared secret only). |
-| `bao-age` | `apps-dabao/bao-age` (`org.bao.age`, permission `keys`) | Detached app. Gets the shared secret from the key service and does age's unwrap. Server `bao-age`, protocol in `libs/bao-age-api`. |
-| Host relay | dabao-console `age` command | Until the USB router exists, carries requests from the serial port to `bao-age`. |
+| `bao-age` | `apps-dabao/bao-age` (`org.bao.age`, permissions `keys,usb-frames`) | Detached app. Gets the shared secret from the key service and does age's unwrap. Frame protocol in `libs/bao-age-api`. |
+| USB router | usb-bao1x (`docs/usb-router.md`) | Carries frames between the host and `bao-age` on the serial port, addressed by verified identity. |
 | `age-plugin-bao` | `tools/age-plugin-bao` (Python, standard library) | age identity plugin (`identity-v1`). |
 
 ## Unwrap on the device
@@ -39,36 +39,46 @@ The private key never leaves the key service; the shared secret and wrap key sta
 is answered `NotMine`. The host learns only the file key, which it needs anyway to decrypt
 the payload.
 
-## Who may call bao-age
+## Who can reach bao-age
 
-Without a check, any app could connect to `bao-age` and decrypt the owner's files: a
-decryption oracle. `bao-age` serves only services of the kernel image and apps whose
-verified manifest grants `host-console` (today, dabao-console). It asks the key service
-(`BaoPermissionsOf`, which apps may now use: permissions are public, the signed bundle
-lists them) through `bao1x_hal::board::AppPermissions`. Everyone else gets `Refused`.
+`bao-age` is not a Xous server: no other app can send it anything, so it can't be used as
+a decryption oracle from inside the device. Its only input is frames from the host through
+the USB router, which needs `usb-frames` in its manifest. (The first version served Xous
+messages relayed by the console and had to check its callers; the router made that go
+away, and the console no longer sees file keys.)
 
 ## Protocols
 
-**bao-age** (Xous, lent 4 KiB page, `libs/bao-age-api`): opcode 1 `recipient`, 2 `unwrap`.
-Page: status `u32` | share[32] | body[32] | out[32]. Status: `Ok`, `NotMine`, `Refused`,
-`NoKey`, `BadInput`, `NoAnswer`.
+**Frames** (`libs/bao-age-api`, carried by the USB router as app `org.bao.age`): request
+`op u8` (+ data), reply `status u8` (+ data).
 
-**Console** (one line each way, parsed by the plugin):
+| Op | Request | Reply on `Ok` |
+| --- | --- | --- |
+| 1 recipient | — | X25519 public key (32), app identity (32) |
+| 2 unwrap | share (32), body (32) | file key (16) |
 
+Status: 0 `Ok`, 1 `NotMine`, 3 `NoKey`, 4 `BadInput` (e.g. an all-zero share).
+
+**Plugin identity:** `AGE-PLUGIN-BAO-1…`, Bech32 under `age-plugin-bao-` of the device's
+X25519 public key and the age app's identity (64 bytes). The plugin addresses every request
+to `org.bao.age@<identity>`, so the router delivers it only to that app, even if another app
+in the bundle claims `org.bao.age` under a different developer key. Before unwrapping, it
+checks that the app returns both the same key and the same identity; a wrong board or app
+fails with a clear error instead of "no identity matched". The plugin tries every X25519
+stanza of a file until the device opens one; other stanza types and unknown phase-1
+commands are ignored, as the plugin spec asks.
+
+`age-plugin-bao --identity` uses the bare app id. If two apps claim it, the router answers
+`ambiguous`, and the user picks one by identity (the router's `apps` list shows identities
+and developer key fingerprints):
+
+```sh
+BAO_AGE_TARGET=org.bao.age@dfe39693 age-plugin-bao --identity > bao.txt
 ```
-age recipient                  ->  age: recipient age1...
-age unwrap <share hex> <body hex>  ->  age: file-key <32 hex> | age: error <Status>
-```
-
-**Plugin identity:** `AGE-PLUGIN-BAO-1…`, Bech32 of the device's X25519 public key under
-`age-plugin-bao-`. Before unwrapping, the plugin checks that the connected device holds that
-key, so a wrong board fails with a clear error instead of "no identity matched". The plugin
-tries every X25519 stanza of a file until the device opens one; other stanza types and
-unknown phase-1 commands are ignored, as the plugin spec asks.
 
 **Transport** (`BAO_TRANSPORT`): `serial:/dev/ttyACM0` (default), or `board:/path/to/board`,
-which sends each line through the bridge (`tools/board console`). The gate logs only the
-verb, result and byte count, not console text.
+which sends each frame line through the bridge (`tools/board console`). The gate logs only
+the verb, result and byte count, not console text.
 
 ## Tests
 
@@ -81,12 +91,13 @@ python3 -m unittest discover -s tests/age -v              # fake device
 BAO_LIVE=1 python3 -m unittest discover -s tests/age -v   # the board, via tools/board
 ```
 
-Board results (2026-11-28), all 8 pass: own stanza found among others; two files; stanza for
-another recipient ignored; tampered body ignored; wrong identity reported; all-zero share
-refused; Bech32 and stanza encoding.
+Board results (2026-11-28, through the USB router), all 9 pass: own stanza found among
+others; two files; stanza for another recipient ignored; tampered body ignored; wrong key
+reported; wrong app identity reported (router: `noapp`); all-zero share refused; Bech32 and
+stanza encoding.
 
 Interop with age v1.3.2 (release tarball, sha256 checked against GitHub's digest), through
-the bridge on 2026-11-28:
+the bridge on 2026-11-28, first with the console relay and again through the USB router:
 
 | Test | Result |
 | --- | --- |
@@ -101,17 +112,19 @@ the bridge).
 Other checks on the board:
 
 - Recipient `age12vhxusp9ch5whnxc5v7h92fx6qwvtmaul6klpt6gjsrhnfkgwakssacgys`, unchanged
-  after an apps reflash and after a chip reboot.
-- `probe age` (app with `keys` but not `host-console`): `recipient` and `unwrap` refused.
-  The probe's own key for purpose `age` is `age1yl0f…`, not the age app's: same purpose,
-  different identity, different key.
+  after an apps reflash, after a chip reboot, and after `bao-age` moved to frames (new code
+  and permissions, same developer key and app id: same identity, same key).
+- `probe age` (app with `keys` but not `usb-frames`): `frame_listen` refused, its forged
+  `frame_reply` refused. The probe's own key for purpose `age` is `age1yl0f…`, not the age
+  app's: same purpose, different identity, different key.
+- With an impostor in the bundle (`tools/apps-variant impostor`: the probe's code signed by
+  another key as `org.bao.age` with `usb-frames`), `--identity` without a pin fails with
+  `ambiguous`; pinned to the real identity, decryption works.
 
 ## Limits
 
 - **The serial transport is untested.** Development here goes through the bridge
   (`board:`); `serial:` needs a run on a host with the board attached.
-- **dabao-console sees file keys.** It relays them as text. The USB router will give
-  `bao-age` its own channel, and the console relay goes away.
 - **No confirmation on the device.** Any host program that can open the serial port can ask
   for unwraps. A touch per decryption needs `user-presence` (not built yet).
 - **One identity per device.** Purpose `age` only; more identities would use more purposes.

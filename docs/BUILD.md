@@ -71,6 +71,12 @@ Kept as small commits on the `bao` branch of `../xous-core`, on top of the pin a
 | `feat(bao-age): unwrap age x25519 stanzas with the key service` | `apps-dabao/bao-age` (`org.bao.age`). See `age.md`. |
 | `feat(dabao-console): relay age requests to bao-age` | Console `age recipient` / `age unwrap`. |
 | `feat(bao-probe): check that bao-age refuses other apps` | `probe age`. Dev only. |
+| `feat(keystore): list app identities with their developer keys` | `BaoListApps` (8196); `Identity` carries `dev_pubkey`. |
+| `feat(bao-frames): add usb router frame format` | `libs/bao-frames`: line format, input filter, app page. See `usb-router.md`. |
+| `feat(usb-bao1x): route host frames to apps by verified identity` | The USB router; `FrameListen`/`FrameReply`, `usb-frames`. |
+| `refactor(dabao-console): drop the age relay` | The console no longer carries age requests. |
+| `feat(bao-probe): check that the usb router refuses apps without usb-frames` | `probe age`. Dev only. |
+| `feat(bao-age): serve age over usb router frames` | `bao-age` is no longer a Xous server; recipient reply carries its identity. |
 
 ## Flashing
 
