@@ -6,8 +6,12 @@
     bao info PKG                      show and check a package
     bao install PKG [--yes] [--no-flash] [--allow-downgrade] [--force]
     bao remove APP_ID [--yes] [--no-flash] [--force]
-    bao load PKG [--yes]              start an app now, without reflashing (until reboot)
-    bao unload APP_ID|PID             stop an app started with `bao load`
+    bao load PKG [--yes] [--keep]     start an app now, without reflashing; --keep also stores
+                                      it on the device so it starts at every boot
+    bao keep PKG [--yes]              the same as load --keep
+    bao forget APP_ID [--yes]         remove an app from the device's store (owner-signed)
+    bao unload APP_ID|PID             stop an app started with `bao load` or from the store
+    bao owner init|enroll|show        the owner key that signs app store changes
     bao package NAME [-o OUT]         package an app from the xous-core build output
     bao init NAME...                  set the installed apps from the build output
     bao send TARGET HEX               one raw frame to an app (developer tool)
@@ -20,7 +24,8 @@ the same keys: keys follow the app identity (docs/app-identity.md).
 
 Environment:
     BAO_TRANSPORT   hid:/dev/dabao-frames (default) or board:/path/to/tools/board
-    BAO_HOME        local state (default ~/.local/share/bao): installed packages and their order
+    BAO_HOME        local state (default ~/.local/share/bao): installed packages and their order,
+                    owner.key (the app store owner's ed25519 key; keep it safe)
     XOUS_CORE       xous-core checkout with a build (default ../xous-core next to this repo);
                     bundles are built with its tools in the builder image (Docker)
 """
@@ -237,6 +242,60 @@ def apply(pkgs, opts, expect_present=None, expect_absent=None):
         print(f"bao: {expect_absent} removed")
 
 
+# --- owner key (docs/app-store.md) ---
+
+def owner_key_path():
+    return os.path.join(HOME, "owner.key")
+
+
+def owner_key():
+    try:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    except ImportError:
+        die("the owner key needs python3-cryptography")
+    try:
+        with open(owner_key_path(), "rb") as fh:
+            seed = fh.read()
+    except FileNotFoundError:
+        die(f"no owner key ({owner_key_path()}); run `bao owner init`")
+    if len(seed) != 32:
+        die(f"{owner_key_path()} is not an owner key")
+    return Ed25519PrivateKey.from_private_bytes(seed)
+
+
+def owner_pub(k):
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    return k.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+
+
+def cmd_owner(args):
+    sub = args[0] if args else "show"
+    t = baolib.Transport()
+    if sub == "init":
+        if os.path.exists(owner_key_path()):
+            die(f"{owner_key_path()} exists; not replacing it")
+        os.makedirs(HOME, exist_ok=True)
+        fd = os.open(owner_key_path(), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(os.urandom(32))
+        print(f"owner key {owner_pub(owner_key())[:8].hex()} in {owner_key_path()} (back it up; without it the store can't be changed)")
+    elif sub == "enroll":
+        pk = owner_pub(owner_key())
+        enrolled, cur = baolib.owner_info(t)
+        if enrolled:
+            die(f"the device already has owner {cur[:8].hex()}" + (" (this key)" if cur == pk else ""))
+        baolib.enroll_owner(t, pk)
+        print(f"the device's app store now belongs to owner {pk[:8].hex()}")
+    elif sub == "show":
+        enrolled, cur = baolib.owner_info(t)
+        print(f"device owner: {cur[:8].hex() if enrolled else 'none enrolled'}")
+        if os.path.exists(owner_key_path()):
+            mine = owner_pub(owner_key())
+            print(f"local owner key: {mine[:8].hex()}" + (" (matches)" if enrolled and mine == cur else ""))
+    else:
+        die("usage: bao owner init|enroll|show")
+
+
 # --- commands ---
 
 def cmd_list(args):
@@ -247,11 +306,21 @@ def cmd_list(args):
         apps = None
         print(f"device: not reachable ({e})")
     if apps is not None:
+        try:
+            stored = baolib.stored_apps(baolib.Transport())
+        except Exception:
+            stored = []
+        kept = {s["identity"][:8].hex() for s in stored}
         print(f"{'PID':>3}  {'APP':28} {'VER':>3}  {'DEVELOPER':16}  {'IDENTITY':16}  {'FROM':7}  STATUS / PERMISSIONS")
         for a in apps:
             perms = ",".join(baolib.perm_names(a["permissions"])) or "-"
             print(f"{a['pid']:>3}  {(a['app_id'] or '?'):28} {a['version']:>3}  {a['dev_key']:16}  "
-                  f"{a['identity']:16}  {'load' if a['runtime'] else 'bundle':7}  {a['status']} / {perms}")
+                  f"{a['identity']:16}  {('store' if a['identity'] in kept else 'load') if a['runtime'] else 'bundle':7}  {a['status']} / {perms}")
+        if stored:
+            print("stored on the device (start at boot):")
+            for s_ in stored:
+                print(f"  slot {s_['slot']}  {s_['app_id']:28} v{s_['version']}  developer {s_['dev_key']}  "
+                      f"identity {s_['identity'][:8].hex()}  {s_['bytes']} bytes")
         local = {(p.app_id, p.m["identity"][:8].hex()) for p in pkgs}
         dev = {(a["app_id"], a["identity"]) for a in apps if a["app_id"] and not a["runtime"]}
         if pkgs and local != dev:
@@ -332,11 +401,14 @@ def cmd_remove(args):
 
 
 def cmd_load(args):
-    rest, opts = split_opts(args, ("--yes",))
+    rest, opts = split_opts(args, ("--yes", "--keep"))
     if len(rest) != 1:
-        die("usage: bao load PKG [--yes]")
+        die("usage: bao load PKG [--yes] [--keep]")
+    keep = "--keep" in opts
     p = Package(rest[0])
-    print(f"Load {rest[0]} now (until the next reboot; `bao install` keeps it):")
+    key = owner_key() if keep else None
+    print(f"Load {rest[0]} now" + (" and keep it on the device (starts at every boot):" if keep
+                                   else " (until the next reboot; --keep stores it):"))
     p.describe()
     if p.signature_ok is False:
         die("the developer signature is invalid; refusing")
@@ -349,24 +421,49 @@ def cmd_load(args):
     if running:
         print(f"  WARNING: another developer's {p.app_id} is running ({running[0]['dev_key']}); host tools "
               "that use the bare app id will see two and refuse until you pin one")
-    if not confirm(f"load {p.app_id}?", "--yes" in opts):
+    if keep:
+        stored = [s for s in baolib.stored_apps(t) if s["identity"] == p.m["identity"]]
+        if stored and stored[0]["version"] > p.m["version"]:
+            die(f"the store has v{stored[0]['version']}; refusing to replace it with older v{p.m['version']}")
+    if not confirm(f"{'keep' if keep else 'load'} {p.app_id}?", "--yes" in opts):
         die("cancelled")
     image = p.image or runtime_image_from_bytes(p.elf)
     t0 = time.monotonic()
-
-    def progress(done, total):
-        print(f"\r  uploading {done * 100 // total:3d}% ({done}/{total} bytes)", end="", flush=True)
-
     try:
-        pid, ident = baolib.load_app(t, image, p.manifest_bytes, progress)
+        baolib.upload(t, image)
+        if keep:
+            baolib.persist_uploaded(t, image, p.manifest_bytes, key.sign)
+            print(f"bao: stored {p.app_id} v{p.m['version']} on the device (signed by owner {owner_pub(key)[:8].hex()})")
+        pid, ident = baolib.start_uploaded(t, p.manifest_bytes)
     except RuntimeError as e:
-        print()
         die(str(e))
-    print()
     if ident != p.m["identity"]:
         die(f"the device reports identity {ident[:8].hex()}, expected {p.m['identity'][:8].hex()}")
     print(f"bao: {p.app_id} v{p.m['version']} is running as PID {pid} "
           f"(identity {ident[:8].hex()}, {time.monotonic() - t0:.0f} s)")
+
+
+def cmd_keep(args):
+    cmd_load(args + ["--keep"])
+
+
+def cmd_forget(args):
+    rest, opts = split_opts(args, ("--yes",))
+    if len(rest) != 1:
+        die("usage: bao forget APP_ID [--yes]")
+    key = owner_key()
+    t = baolib.Transport()
+    hits = [s for s in baolib.stored_apps(t) if s["app_id"] == rest[0]]
+    if not hits:
+        die(f"{rest[0]} is not in the device's store (bao list)")
+    for s in hits:
+        if not confirm(f"remove {s['app_id']} v{s['version']} (developer {s['dev_key']}) from the store?", "--yes" in opts):
+            die("cancelled")
+        try:
+            baolib.forget_app(t, s["identity"], key.sign)
+        except RuntimeError as e:
+            die(str(e))
+        print(f"bao: {s['app_id']} won't start at boot any more (it keeps running until `bao unload` or a reboot)")
 
 
 def runtime_image_from_bytes(elf):
@@ -432,7 +529,8 @@ def cmd_send(args):
 
 
 COMMANDS = {"list": cmd_list, "info": cmd_info, "install": cmd_install, "remove": cmd_remove,
-            "load": cmd_load, "unload": cmd_unload, "package": cmd_package, "init": cmd_init, "send": cmd_send}
+            "load": cmd_load, "keep": cmd_keep, "forget": cmd_forget, "unload": cmd_unload, "owner": cmd_owner,
+            "package": cmd_package, "init": cmd_init, "send": cmd_send}
 
 
 def main():

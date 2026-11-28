@@ -265,3 +265,76 @@ def load_app(transport, image, manifest, progress=None):
 
 def unload_app(transport, pid):
     _mgr(transport, bytes([MGR_UNLOAD, pid]))
+
+
+# --- app store (docs/app-store.md) ---
+
+MGR_PERSIST, MGR_CHALLENGE, MGR_FORGET, MGR_STORE_LIST, MGR_ENROLL, MGR_OWNER = 0x14, 0x15, 0x16, 0x17, 0x18, 0x19
+STORE_STATUS = {1: "not signed by the enrolled owner key", 2: "no owner enrolled (bao owner enroll)",
+                3: "an owner is already enrolled", 4: "refused (system permissions, or the developer manifest doesn't verify)",
+                5: "an older version than the one stored", 6: "the store is full", 7: "bad input",
+                8: "out of sequence", 9: "the image written is not the one signed", 10: "RRAM write failed",
+                11: "not in the store"}
+OWNER_PERSIST, OWNER_REMOVE = 1, 2
+
+
+def owner_message(op, challenge, digest):
+    return b"bao.owner.v1\0" + bytes([op]) + challenge + digest
+
+
+def _store(transport, payload):
+    r = transport.request(ROUTER, payload)
+    if r[:1] == b"\x07" and len(r) == 5:
+        code = struct.unpack("<I", r[1:5])[0]
+        raise RuntimeError(f"app store: {STORE_STATUS.get(code, f'error {code}')}")
+    if not r or r[0] != 0:
+        raise RuntimeError(f"app manager: {MGR_STATUS.get(r[0] if r else -1, 'no answer')}")
+    return r[1:]
+
+
+def owner_info(transport):
+    """(enrolled, public key)."""
+    r = _store(transport, bytes([MGR_OWNER]))
+    return r[0] == 1, r[4:36]
+
+
+def enroll_owner(transport, pubkey):
+    _store(transport, bytes([MGR_ENROLL]) + pubkey)
+
+
+def upload(transport, image):
+    reqs = [bytes([MGR_BEGIN]) + struct.pack("<I", len(image))]
+    reqs += [bytes([MGR_CHUNK]) + struct.pack("<I", off) + image[off:off + CHUNK] for off in range(0, len(image), CHUNK)]
+    for r in transport.request_many([(ROUTER, q) for q in reqs]):
+        if not r or r[0] != 0:
+            raise RuntimeError(f"app manager: {MGR_STATUS.get(r[0] if r else -1, 'no answer')}")
+
+
+def persist_uploaded(transport, image, manifest, sign):
+    """Stores the uploaded image; `sign(message) -> 64-byte signature` with the owner key."""
+    challenge = _store(transport, bytes([MGR_CHALLENGE]))[:32]
+    sig = sign(owner_message(OWNER_PERSIST, challenge, hashlib.sha512(manifest + image).digest()))
+    _store(transport, bytes([MGR_PERSIST]) + sig + manifest)
+
+
+def start_uploaded(transport, manifest):
+    r = _mgr(transport, bytes([MGR_COMMIT]) + manifest)
+    return r[0], r[1:33]
+
+
+def forget_app(transport, identity, sign):
+    challenge = _store(transport, bytes([MGR_CHALLENGE]))[:32]
+    sig = sign(owner_message(OWNER_REMOVE, challenge, hashlib.sha512(identity).digest()))
+    _store(transport, bytes([MGR_FORGET]) + identity + sig)
+
+
+def stored_apps(transport):
+    """List of dicts: slot, app_id, version, identity (full, bytes), dev_key (prefix), bytes."""
+    text = _store(transport, bytes([MGR_STORE_LIST])).decode("ascii", "replace")
+    out = []
+    for line in text.splitlines():
+        f = line.split(" ")
+        if len(f) == 6:
+            out.append({"slot": int(f[0]), "app_id": f[1], "version": int(f[2]), "identity": bytes.fromhex(f[3]),
+                        "dev_key": f[4], "bytes": int(f[5])})
+    return out
