@@ -65,7 +65,7 @@ can check a release against the source with `cargo bao verify`. Details:
 ## User flow
 
 ```sh
-pipx install git+https://github.com/OWNER/bao     # bao, age-plugin-bao, bao-totp
+pipx install git+https://github.com/0xAkuti/bao     # bao, age-plugin-bao, bao-totp
 bao doctor                                        # finds the device; explains a udev rule if needed
 bao search
 bao install totp            # or a file, an https URL, github:OWNER/REPO[@TAG][#APP]
@@ -98,4 +98,5 @@ computer has seen that developer for that app before.
 - No device-side approval (touch) for installs; the owner signature is the approval.
 - Linux finds the device through hidraw (`bao doctor` prints the udev rule); macOS and Windows
   use hidapi (installed with the CLI; not yet tried on hardware).
-- Unpublished: the three repositories use `OWNER` in URLs (`docs/publishing.md`).
+- The repositories are meant for `github.com/0xAkuti`; until they are pushed, `bao install` by
+  name and `github:` sources have nothing to fetch (`docs/publishing.md`).

@@ -4,7 +4,7 @@ Status: working on the board (2026-11-28). The design of the whole app system is
 `docs/apps.md`.
 
 ```sh
-pipx install git+https://github.com/OWNER/bao    # bao, age-plugin-bao, bao-totp
+pipx install git+https://github.com/0xAkuti/bao    # bao, age-plugin-bao, bao-totp
 bao doctor                       # finds the device and checks everything the CLI needs
 bao search [WORDS]               # apps in your indexes
 bao info totp                    # show and check, without installing

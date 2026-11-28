@@ -21,7 +21,7 @@ import urllib.request
 
 from . import __version__
 
-DEFAULT_INDEXES = ["https://raw.githubusercontent.com/OWNER/bao-apps/main/index.json"]
+DEFAULT_INDEXES = ["https://raw.githubusercontent.com/0xAkuti/bao-apps/main/index.json"]
 MAX_DOWNLOAD = 8 * 1024 * 1024
 GITHUB_RE = re.compile(r"^github:([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)(?:@([^#]+))?(?:#([A-Za-z0-9_-]+))?$")
 

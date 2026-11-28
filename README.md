@@ -4,7 +4,7 @@ An open platform for isolated security apps on the [Dabao](https://baochip.com/d
 (Baochip-1x). Apps (age decryption, TOTP, yours) run as separate Xous processes; the MMU
 isolates their memory, and a key service gives each app its own keys, derived from who
 signed it and its app id. Anyone can write an app in their own repository with the
-[Bao SDK](https://github.com/OWNER/bao-sdk) and publish it; people install it with one command,
+[Bao SDK](https://github.com/0xAkuti/bao-sdk) and publish it; people install it with one command,
 without reflashing.
 
 Built for the Dabao Open Hardware Hackathon (deadline 2026-12-15).
@@ -12,15 +12,15 @@ Built for the Dabao Open Hardware Hackathon (deadline 2026-12-15).
 ## Use
 
 ```sh
-pipx install git+https://github.com/OWNER/bao     # the bao CLI, age-plugin-bao, bao-totp
+pipx install git+https://github.com/0xAkuti/bao     # the bao CLI, age-plugin-bao, bao-totp
 bao doctor                                        # finds the Dabao plugged into this computer
 bao search
-bao install totp                                  # Bao's apps: github.com/OWNER/bao-apps
+bao install totp                                  # Bao's apps: github.com/0xAkuti/bao-apps
 bao-totp add github JBSWY3DPEHPK3PXP && bao-totp code
 bao install age && age-plugin-bao --identity > bao.txt
 ```
 
-Make an app: `cargo install --git https://github.com/OWNER/bao-sdk cargo-bao`, then
+Make an app: `cargo install --git https://github.com/0xAkuti/bao-sdk cargo-bao`, then
 `cargo bao new` (`bao-sdk/docs/developer-guide.md`).
 
 ## Docs

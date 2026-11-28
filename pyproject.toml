@@ -16,7 +16,7 @@ dependencies = [
 ]
 
 [project.urls]
-Repository = "https://github.com/OWNER/bao"
+Repository = "https://github.com/0xAkuti/bao"
 
 [project.scripts]
 bao = "bao_cli.cli:main"
