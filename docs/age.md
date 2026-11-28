@@ -8,7 +8,7 @@ needs the device: the host plugin `age-plugin-bao` hands each X25519 stanza to t
 which opens it and returns only the 16-byte file key.
 
 ```sh
-export BAO_TRANSPORT=serial:/dev/ttyACM0        # the Dabao's serial port
+export BAO_TRANSPORT=hid:/dev/dabao-frames      # the Dabao's frames interface (Linux hidraw)
 age-plugin-bao --identity > bao.txt             # prints the recipient on stderr
 age -r age1... -o notes.age notes.txt           # anyone, no plugin needed
 age -d -i bao.txt notes.age > notes.txt         # age runs age-plugin-bao
@@ -20,7 +20,7 @@ age -d -i bao.txt notes.age > notes.txt         # age runs age-plugin-bao
 | --- | --- | --- |
 | Key service | keystore, PID 3 (`docs/app-identity.md`) | Holds the X25519 key of app `org.bao.age` for purpose `age`, derived from the device master secret. Answers `BaoX25519Public` and `BaoX25519Agree` (shared secret only). |
 | `bao-age` | `apps-dabao/bao-age` (`org.bao.age`, permissions `keys,usb-frames`) | Detached app. Gets the shared secret from the key service and does age's unwrap. Frame protocol in `libs/bao-age-api`. |
-| USB router | usb-bao1x (`docs/usb-router.md`) | Carries frames between the host and `bao-age` on the serial port, addressed by verified identity. |
+| USB router | usb-bao1x (`docs/usb-router.md`) | Carries frames between the host and `bao-age` on the Bao frames HID interface, addressed by verified identity. |
 | `age-plugin-bao` | `tools/age-plugin-bao` (Python, standard library) | age identity plugin (`identity-v1`). |
 
 ## Unwrap on the device
@@ -76,9 +76,9 @@ and developer key fingerprints):
 BAO_AGE_TARGET=org.bao.age@dfe39693 age-plugin-bao --identity > bao.txt
 ```
 
-**Transport** (`BAO_TRANSPORT`): `serial:/dev/ttyACM0` (default), or `board:/path/to/board`,
-which sends each frame line through the bridge (`tools/board console`). The gate logs only
-the verb, result and byte count, not console text.
+**Transport** (`BAO_TRANSPORT`): `hid:/dev/dabao-frames` (default; Linux hidraw, opened
+exclusively), or `board:/path/to/board`, which sends each frame through the bridge
+(`tools/board frame`). The gate logs only the verb, result and byte count.
 
 ## Tests
 
@@ -91,13 +91,15 @@ python3 -m unittest discover -s tests/age -v              # fake device
 BAO_LIVE=1 python3 -m unittest discover -s tests/age -v   # the board, via tools/board
 ```
 
-Board results (2026-11-28, through the USB router), all 9 pass: own stanza found among
-others; two files; stanza for another recipient ignored; tampered body ignored; wrong key
-reported; wrong app identity reported (router: `noapp`); all-zero share refused; Bech32 and
-stanza encoding.
+Board results (2026-11-28, through the USB router's HID interface), all pass: own stanza
+found among others; two files; stanza for another recipient ignored; tampered body ignored;
+wrong key reported; wrong app identity reported (router: `noapp`); all-zero share refused;
+Bech32 and stanza encoding. A tenth test runs the `hid:` transport against a pty acting as a
+hidraw node.
 
 Interop with age v1.3.2 (release tarball, sha256 checked against GitHub's digest), through
-the bridge on 2026-11-28, first with the console relay and again through the USB router:
+the bridge on 2026-11-28: with the console relay, through the router's text lines, and
+through the router's HID interface:
 
 | Test | Result |
 | --- | --- |
@@ -106,8 +108,8 @@ the bridge on 2026-11-28, first with the console relay and again through the USB
 | File for another recipient only | `no identity matched any of the recipients`, exit 1 |
 | The other key decrypts the two-recipient file | works; the Dabao stanza does not interfere |
 
-age prints `waiting on bao plugin...` while the device works (about 2 s per request over
-the bridge).
+age prints `waiting on bao plugin...` while the device works (1-3 s per request over the
+bridge, mostly SSH; milliseconds when attached directly).
 
 Other checks on the board:
 
@@ -123,9 +125,10 @@ Other checks on the board:
 
 ## Limits
 
-- **The serial transport is untested.** Development here goes through the bridge
-  (`board:`); `serial:` needs a run on a host with the board attached.
-- **No confirmation on the device.** Any host program that can open the serial port can ask
+- **The `hid:` transport is tested only against a pty.** Development here goes through the
+  bridge (`board:`); a run on a Linux host with the board attached is still to do. Linux
+  only (hidraw); macOS and Windows need hidapi.
+- **No confirmation on the device.** Any host program that can open the frames interface can ask
   for unwraps. A touch per decryption needs `user-presence` (not built yet).
 - **One identity per device.** Purpose `age` only; more identities would use more purposes.
-- **Slow over the bridge:** each request is one gate call (about 2 s of console idle time).
+- **Slow over the bridge:** each request is one gate call (one SSH connection).

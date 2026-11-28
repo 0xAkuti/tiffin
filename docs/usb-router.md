@@ -3,42 +3,68 @@
 Status: working on the board (2026-11-28). Security-critical: review line by line.
 
 The router gives detached apps a channel to the host without giving them the USB console.
-It lives in usb-bao1x (`services/usb-bao1x/src/router.rs`), a service of the kernel image.
+It lives in usb-bao1x (`services/usb-bao1x/src/router.rs`), a service of the kernel image,
+and has its own USB interface.
 Before it existed, the only host channel was the console's (`host-console`), so the age app
 had to be reached through the console, and the console saw its file keys.
 
-## Why text lines on the serial port
+## Transport: a vendor HID interface
 
-The Dabao is a composite USB device (keyboard and FIDO HID, plus CDC serial), and usb-bao1x
-notes that there are no endpoints left for another interface. The bridge's `console` verb
-also passes only printable ASCII lines of up to 256 bytes. So frames are text lines on the
-existing CDC serial port, next to the console. They work the same on a plain serial port and
-through the bridge.
+The Dabao's USB controller has 8 endpoint slots (EP1-EP4, each IN and OUT), and the image
+already used 6-7: keyboard HID, FIDO HID, console serial port. A second serial port needs 3
+and does not fit (tried: usb-bao1x failed at startup and the board had to be replugged).
+So on dabao the router has its own vendor HID interface, "Bao frames", in place of the boot
+keyboard, which nothing in Bao uses. It takes the keyboard's two slots.
+
+| Interface | What |
+| --- | --- |
+| 0 | Bao frames (vendor usage page `0xFF42`), 64-byte reports both ways |
+| 1 | FIDO (unchanged, unused so far) |
+| 2-3 | console serial port (unchanged) |
+
+Why this over the alternatives:
+
+- Text lines on the console port (the first version) mixed frames into the console's byte
+  stream (in-band `~` prefix, shared with log output, about 1 KiB at most, 256 bytes through
+  the bridge).
+- Vendor commands on the FIDO interface would mix the router into traffic that browsers
+  and a later FIDO2 app own.
+- A bigger endpoint table in the controller driver is an unknown hardware limit and the
+  riskiest change.
+
+HID needs no driver on any OS. On Linux the frames interface is a hidraw node; the bridge's
+udev rule names it `/dev/dabao-frames` and limits it to group `dabao`.
+
+**Reports.** The frame byte stream is cut into 64-byte reports: byte 0 is the number of
+valid bytes (1-63), then the data, zero padded. Linux hidraw writes start with report number
+0 (the interface has no report IDs). Report sending happens only in usb-bao1x's interrupt
+handler, one report per free IN buffer, so long frames go out at the pace the host takes
+them (`services/usb-bao1x/src/bao_hid.rs`, `hw.rs`).
+
+**Frames** (`libs/bao-frames`, host unit tests: `cargo test -p bao-frames`):
 
 ```
-host -> device   ~bao <seq> <target> <base64 payload>
-device -> host   ~bao <seq> ok <len> <base64 payload>
-                 ~bao <seq> err <reason>
+offset size
+ 0     2    magic "BF"
+ 2     1    version (1)
+ 3     1    kind: 1 request (host -> device), 2 ok, 3 err (device -> host)
+ 4     4    seq, u32le, chosen by the host and echoed in the reply
+ 8     1    target length (requests; 0 in replies)
+ 9     1    0
+10     2    payload length, u16le (at most 2048: an ML-KEM-768 ciphertext is 1088)
+12     -    target (ASCII), then payload
+ -     4    CRC-32 (IEEE) of everything before it, u32le
 ```
 
-- `seq`: 1-16 ASCII letters or digits chosen by the host, echoed in the reply. A seq still
-  in use is answered `busy`.
 - `target`: an app id (`org.bao.age`); an app id pinned to an identity prefix of 4-64 hex
   digits (`org.bao.age@dfe39693`); or `-` for the router itself.
-- payload: standard base64, 1-1024 bytes. `len` in the reply lets the host spot a truncated
-  line.
-- reasons: `badframe`, `toolarge`, `noapp`, `ambiguous`, `busy`, `app` (the app answered
-  with an error), `notready` (no app table from the key service yet).
+- An `err` reply's payload is the reason: `badframe` (including a bad CRC), `toolarge`,
+  `noapp`, `ambiguous`, `busy` (seq in use, or queue full), `app` (the app answered with an
+  error), `notready` (no app table from the key service yet).
+- The decoder skips noise and resynchronises at the next magic, so a lost or damaged report
+  costs only its frame.
 
-Wire format and parser: `libs/bao-frames` (host unit tests: `cargo test -p bao-frames`).
-
-## Input path
-
-usb-bao1x used to pass all serial input to the console (keyboard injection) or to a hooked
-listener. Now, in console and no-listener mode, a `LineFilter` takes every line whose first
-byte is `~` out of the stream first. Such a line, and a `\n` right after it, never reach
-the console, so the console can't read frames or be driven by them. Raw listener modes
-(binary, ASCII hooks) are left alone. Frame lines are never logged.
+The console's input and output paths are exactly as before the router.
 
 ## Routing
 
@@ -71,33 +97,40 @@ The target `-` answers `apps` with the table as text, one line per detached app:
 
 This is what the `bao` CLI will list.
 
-## Output path
+## Host side
 
-usb-bao1x writes each reply as one burst `\r\n<line>\r\n` straight to the CDC port, retrying
-short writes for up to about 400 ms. It is single-threaded, so console output (which arrives
-through the log server's USB mirror as separate messages) can't land inside a frame line.
-The host picks out lines starting with `~bao <seq> `.
+- **Bridge:** `tools/board frame < request.bin` → the gate's `frame` verb (`bridge/gate`). It
+  checks the frame header and length, only runs in Xous mode, and writes only to
+  `/dev/dabao-frames` if that node is on the same USB device as the console and its HID
+  report descriptor declares the Bao usage page (never the keyboard or FIDO interface). It
+  prints the reply with the same seq as `FRAME <hex>`. The gate log has no frame contents.
+- **Direct:** `age-plugin-bao` opens the hidraw node itself (`hid:/dev/dabao-frames`), with
+  an exclusive `flock` so two host programs don't take each other's replies.
 
-## Board results (2026-11-28)
+## Board results (2026-11-28, HID transport)
 
 | Test | Result |
 | --- | --- |
-| `~bao 1 - YXBwcw==` (`apps`) | the table: console `0x700`, probe `0x1`, age `0x3`, all with dev key `f8d612f1838b9601` |
-| Console commands after frames | work; frame lines are not echoed by the console |
-| Unknown app; verified app without `usb-frames` (probe) | `noapp` |
-| Uppercase app id; bad base64 | `badframe` |
-| Pinned to a wrong identity / the right one | `noapp` / delivered |
+| `-` `apps` | the table (204 bytes, 4 reports, CRC good): console `0x700`, probe `0x1`, age `0x3`, all with dev key `f8d612f1838b9601` |
+| Console after frames | unaffected |
+| Unknown app; verified app without `usb-frames` (probe); wrong identity pin | `noapp` |
+| Uppercase app id; corrupted CRC | `badframe` |
+| 2000-byte request (32 reports) | delivered whole; `bao-age` answers `BadInput` (it expects 65 bytes) |
 | `probe age`: app without `usb-frames` calls `frame_listen`, forges `frame_reply` | both refused (logged) |
-| `apps-variant impostor`: a second app signed by another key as `org.bao.age` with `usb-frames` | bare `org.bao.age` → `ambiguous`; pinned → the real app |
-| age through the router (`docs/age.md`) | 9/9 plugin tests, age v1.3.2 round trips |
+| `apps-variant impostor` (second `org.bao.age` with `usb-frames`, another developer key) | bare id → `ambiguous`; pinned → the real app; plugin decrypts |
+| age (`docs/age.md`) | 10/10 plugin tests (53 s over the bridge, was 77 s with console lines); age v1.3.2 round trips |
+
+The text-line version (before) passed the same routing tests.
 
 ## Limits
 
-- **Any host program that can open the serial port can talk to every frame app.** Apps must
+- **Any host program that can open the frames interface can talk to every frame app.** Apps must
   treat frames as untrusted input; the router authenticates the app to the host (by
   identity), not the host to the app.
-- **One channel for console and frames.** A human typing a line that starts with `~` loses
-  it to the router.
+- **No USB keyboard on dabao.** The frames interface took its endpoints; an app that wants
+  to type into the host would need another trade.
+- **Host transport is Linux hidraw only** in `age-plugin-bao` (standard library). macOS and
+  Windows need hidapi.
 - **Console echo glitch (pre-existing).** The console's echo of typed input sometimes
   doubles characters (`echo  abbcdef`); commands are parsed correctly. Seen before the
-  router too. Frame lines go out through a different path and were not affected in testing.
+  router; frames use their own interface.

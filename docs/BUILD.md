@@ -77,6 +77,7 @@ Kept as small commits on the `bao` branch of `../xous-core`, on top of the pin a
 | `refactor(dabao-console): drop the age relay` | The console no longer carries age requests. |
 | `feat(bao-probe): check that the usb router refuses apps without usb-frames` | `probe age`. Dev only. |
 | `feat(bao-age): serve age over usb router frames` | `bao-age` is no longer a Xous server; recipient reply carries its identity. |
+| `feat(usb-bao1x): move the usb router to binary frames on a vendor hid interface` | Frames with CRC on a "Bao frames" HID interface in place of the boot keyboard; console path unchanged. |
 
 ## Flashing
 
