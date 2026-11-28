@@ -114,24 +114,24 @@ class CliTest(unittest.TestCase):
     # --- packages ---
 
     def test_info_checks_signatures(self):
-        good = make_package(self.tmp / "hello-1.0.0.tiffin", self.dev)
+        good = make_package(self.tmp / "hello-1.0.0.tfn", self.dev)
         out = self.tiffin("info", str(good))
         self.assertIn("com.example.hello 1.0.0", out)
         self.assertIn("checks       ok", out)
         self.assertIn("hello-cli", out)
         for t in ("meta", "image"):
-            bad = make_package(self.tmp / f"bad-{t}.tiffin", self.dev, tamper=t)
+            bad = make_package(self.tmp / f"bad-{t}.tfn", self.dev, tamper=t)
             self.assertIn("do not install", self.tiffin("info", str(bad), ok=False))
 
     def test_tampered_package_is_not_installed(self):
-        bad = make_package(self.tmp / "bad.tiffin", self.dev, tamper="meta")
+        bad = make_package(self.tmp / "bad.tfn", self.dev, tamper="meta")
         self.assertIn("package signature is invalid", self.tiffin("install", str(bad), "--yes", ok=False))
         self.assertEqual(len(self.device()["apps"]) if (self.tmp / "device.json").exists() else 1, 1)
 
     # --- install, update, remove ---
 
     def test_install_sets_up_owner_and_keeps_the_app(self):
-        pkg = make_package(self.tmp / "hello-1.0.0.tiffin", self.dev)
+        pkg = make_package(self.tmp / "hello-1.0.0.tfn", self.dev)
         out = self.tiffin("install", str(pkg), "--yes")
         self.assertIn("has no owner yet", out)
         self.assertIn("starts at every boot", out)
@@ -143,14 +143,14 @@ class CliTest(unittest.TestCase):
         self.assertEqual(self.tiffin("send", "com.example.hello", "01").strip(), b"\x00hello".hex())
 
     def test_ram_install_needs_no_owner(self):
-        pkg = make_package(self.tmp / "hello-1.0.0.tiffin", self.dev)
+        pkg = make_package(self.tmp / "hello-1.0.0.tfn", self.dev)
         self.assertIn("until the next reboot", self.tiffin("install", str(pkg), "--ram", "--yes"))
         self.assertFalse((self.home / "owner.key").exists())
         self.assertEqual(self.device()["store"], [None, None, None])
 
     def test_update_replaces_and_downgrade_is_refused(self):
-        v1 = make_package(self.tmp / "hello-1.0.0.tiffin", self.dev, code=b"v1")
-        v2 = make_package(self.tmp / "hello-1.1.0.tiffin", self.dev, version="1.1.0", code=b"v2")
+        v1 = make_package(self.tmp / "hello-1.0.0.tfn", self.dev, code=b"v1")
+        v2 = make_package(self.tmp / "hello-1.1.0.tfn", self.dev, version="1.1.0", code=b"v2")
         self.tiffin("install", str(v1), "--yes")
         self.tiffin("install", str(v2), "--yes")
         st = self.device()
@@ -159,19 +159,19 @@ class CliTest(unittest.TestCase):
         self.assertIn("has a newer version", self.tiffin("install", str(v1), "--yes", ok=False))
 
     def test_other_developer_for_the_same_app_is_refused(self):
-        self.tiffin("install", str(make_package(self.tmp / "a.tiffin", self.dev)), "--yes")
+        self.tiffin("install", str(make_package(self.tmp / "a.tfn", self.dev)), "--yes")
         evil = Ed25519PrivateKey.from_private_bytes(b"\x02" * 32)
-        pkg = make_package(self.tmp / "b.tiffin", evil, version="2.0.0")
+        pkg = make_package(self.tmp / "b.tfn", evil, version="2.0.0")
         out = self.tiffin("install", str(pkg), "--yes", ok=False)
         self.assertIn("installed com.example.hello from developer", out)
         self.assertEqual([s["version"] for s in self.device()["store"] if s], [1_000_000])
 
     def test_system_permissions_are_refused(self):
-        pkg = make_package(self.tmp / "sys.tiffin", self.dev, perms=0x103)
+        pkg = make_package(self.tmp / "sys.tfn", self.dev, perms=0x103)
         self.assertIn("system permissions", self.tiffin("install", str(pkg), "--yes", ok=False))
 
     def test_remove(self):
-        self.tiffin("install", str(make_package(self.tmp / "a.tiffin", self.dev)), "--yes")
+        self.tiffin("install", str(make_package(self.tmp / "a.tfn", self.dev)), "--yes")
         self.assertIn("removed", self.tiffin("remove", "com.example.hello", "--yes"))
         st = self.device()
         self.assertEqual(st["store"], [None, None, None])
@@ -180,26 +180,26 @@ class CliTest(unittest.TestCase):
         self.assertIn("part of the firmware", self.tiffin("remove", "io.github.0xakuti.tiffin.dabao-console", "--yes", ok=False))
 
     def test_other_owner_is_refused(self):
-        self.tiffin("install", str(make_package(self.tmp / "a.tiffin", self.dev)), "--yes")
+        self.tiffin("install", str(make_package(self.tmp / "a.tfn", self.dev)), "--yes")
         (self.home / "owner.key").unlink()
         (self.home / "owner.key").write_bytes(b"\x05" * 32)
-        pkg = make_package(self.tmp / "b.tiffin", self.dev, app_id="com.example.other")
+        pkg = make_package(self.tmp / "b.tfn", self.dev, app_id="com.example.other")
         self.assertIn("belongs to owner", self.tiffin("install", str(pkg), "--yes", ok=False))
 
     def test_store_full(self):
         for i in range(3):
-            self.tiffin("install", str(make_package(self.tmp / f"a{i}.tiffin", self.dev, app_id=f"com.example.a{i}")), "--yes")
-        pkg = make_package(self.tmp / "a3.tiffin", self.dev, app_id="com.example.a3")
+            self.tiffin("install", str(make_package(self.tmp / f"a{i}.tfn", self.dev, app_id=f"com.example.a{i}")), "--yes")
+        pkg = make_package(self.tmp / "a3.tfn", self.dev, app_id="com.example.a3")
         self.assertIn("the store is full", self.tiffin("install", str(pkg), "--yes", ok=False))
 
     # --- sources ---
 
     def test_github_release_and_update(self):
-        v1 = make_package(self.tmp / "hello-1.0.0.tiffin", self.dev, code=b"v1")
+        v1 = make_package(self.tmp / "hello-1.0.0.tfn", self.dev, code=b"v1")
         self.release("someone", "hello", "v1.0.0", [v1])
         self.assertIn("release v1.0.0", self.tiffin("install", "github:someone/hello", "--yes"))
         self.assertIn("not newer", self.tiffin("update", "--yes"))
-        v2 = make_package(self.tmp / "hello-1.1.0.tiffin", self.dev, version="1.1.0", code=b"v2")
+        v2 = make_package(self.tmp / "hello-1.1.0.tfn", self.dev, version="1.1.0", code=b"v2")
         self.release("someone", "hello", "v1.1.0", [v2])
         self.assertIn("1.1.0 is running", self.tiffin("update", "--yes"))
         self.assertEqual([s["version"] for s in self.device()["store"] if s], [1_001_000])
@@ -207,8 +207,8 @@ class CliTest(unittest.TestCase):
         self.assertIn("newer version", self.tiffin("install", "github:someone/hello@v1.0.0", "--ram", "--yes", ok=False))
 
     def test_github_release_with_several_apps(self):
-        a = make_package(self.tmp / "tiffin-age-1.0.0.tiffin", self.dev, app_id="io.github.0xakuti.tiffin.age")
-        b = make_package(self.tmp / "tiffin-agent-1.0.0.tiffin", self.dev, app_id="io.github.0xakuti.tiffin.agent")
+        a = make_package(self.tmp / "tiffin-age-1.0.0.tfn", self.dev, app_id="io.github.0xakuti.tiffin.age")
+        b = make_package(self.tmp / "tiffin-agent-1.0.0.tfn", self.dev, app_id="io.github.0xakuti.tiffin.agent")
         self.release("o", "apps", "v1", [a, b])
         self.assertIn("several apps", self.tiffin("info", "github:o/apps", ok=False))
         out = self.tiffin("info", "github:o/apps#tiffin-age")
@@ -217,7 +217,7 @@ class CliTest(unittest.TestCase):
 
     def test_index_search_install_and_pin(self):
         dev = raw(self.dev).hex()
-        pkg = make_package(self.tmp / "tiffin-totp-1.0.0.tiffin", self.dev, app_id="io.github.0xakuti.tiffin.totp")
+        pkg = make_package(self.tmp / "tiffin-totp-1.0.0.tfn", self.dev, app_id="io.github.0xakuti.tiffin.totp")
         self.release("o", "apps", "v1", [pkg])
         self.index([{"name": "totp", "app_id": "io.github.0xakuti.tiffin.totp", "developer": dev, "description": "one-time codes",
                      "source": "github:o/apps", "package": "tiffin-totp"}])
@@ -229,7 +229,7 @@ class CliTest(unittest.TestCase):
         self.assertIn("Someone may be impersonating", self.tiffin("install", "totp", "--yes", ok=False))
 
     def test_plain_http_is_refused(self):
-        self.assertIn("only https", self.tiffin("info", "http://example.com/x.tiffin", ok=False))
+        self.assertIn("only https", self.tiffin("info", "http://example.com/x.tfn", ok=False))
 
 
 class Discovery(unittest.TestCase):

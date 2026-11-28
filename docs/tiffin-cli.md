@@ -9,14 +9,14 @@ tiffin doctor                       # finds the device and checks everything the
 tiffin search [WORDS]               # apps in your indexes
 tiffin info totp                    # show and check, without installing
 tiffin install totp                 # stays on the device, starts at every boot
-tiffin install ./notes-0.1.0.tiffin --ram      # until the next reboot
+tiffin install ./notes-0.1.0.tfn --ram      # until the next reboot
 tiffin update                       # newer releases of what you installed from a source
 tiffin remove io.github.0xakuti.tiffin.totp
 tiffin list
 ```
 
-A source is a `.tiffin` file, an https URL, `github:OWNER/REPO[@TAG][#APP]` (a GitHub
-release's `.tiffin` asset), or an app name from an index. From this checkout without
+A source is a `.tfn` file, an https URL, `github:OWNER/REPO[@TAG][#APP]` (a GitHub
+release's `.tfn` asset), or an app name from an index. From this checkout without
 installing: `tools/tiffin …` (same for `tools/age-plugin-tiffin`, `tools/tiffin-totp`).
 
 ## Finding the device
@@ -87,7 +87,7 @@ packages, system permissions, owner setup and refusal, store full, remove, disco
 
 | Step | Result |
 | --- | --- |
-| `tiffin install hello-0.1.0.tiffin` (built by `cargo tiffin` in its own repository, its own developer key) | kept and running in 25 s; replaced the copy loaded for an earlier test (same identity) |
+| `tiffin install hello-0.1.0.tfn` (built by `cargo tiffin` in its own repository, its own developer key) | kept and running in 25 s; replaced the copy loaded for an earlier test (same identity) |
 | `host/hello.py hello / seal / unseal` (the template's host program) | "hello, Tiffin developers"; a sealed note came back |
 | reflash without age and TOTP in the firmware | hello started from the store by itself |
 | `tiffin search`, `tiffin install totp`, `tiffin install age` (index + GitHub release, served locally) | both kept and running; developer matched the index |

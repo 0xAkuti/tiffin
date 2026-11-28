@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""App packages (.tiffin), tiffin-sdk docs/package-format.md.
+"""App packages (.tfn), tiffin-sdk docs/package-format.md.
 
 Format 2 (cargo tiffin build): tiffin-package.json, manifest.bin, app.img, app.elf and package.sig,
 the developer's signature over all four. Format 1 (older `tiffin package`): no package.sig, so

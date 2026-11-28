@@ -10,7 +10,7 @@ Apps
     tiffin update [APP_ID...] [--yes]    newer releases of the apps you installed from a source
     tiffin remove APP_ID [--yes]         uninstall (its keys stay; reinstalling brings them back)
 
-SOURCE is a .tiffin file, an https URL, github:OWNER/REPO[@TAG][#APP], or an app name from
+SOURCE is a .tfn file, an https URL, github:OWNER/REPO[@TAG][#APP], or an app name from
 an index (`tiffin search`).
 
 Device and setup
@@ -568,19 +568,19 @@ def state_dir():
 def load_state():
     order_file = os.path.join(state_dir(), "order.json")
     order = json.load(open(order_file)) if os.path.exists(order_file) else []
-    return [load_package(os.path.join(state_dir(), f"{a}.tiffin")) for a in order]
+    return [load_package(os.path.join(state_dir(), f"{a}.tfn")) for a in order]
 
 
 def save_state(pkgs):
     d = state_dir()
-    keep = {f"{p.app_id}.tiffin" for p in pkgs}
+    keep = {f"{p.app_id}.tfn" for p in pkgs}
     for p in pkgs:
-        dst = os.path.join(d, f"{p.app_id}.tiffin")
+        dst = os.path.join(d, f"{p.app_id}.tfn")
         if os.path.abspath(p.path) != os.path.abspath(dst):
             shutil.copyfile(p.path, dst)
             p.path = dst
     for f in os.listdir(d):
-        if f.endswith(".tiffin") and f not in keep:
+        if f.endswith(".tfn") and f not in keep:
             os.remove(os.path.join(d, f))
     with open(os.path.join(d, "order.json"), "w") as fh:
         json.dump([p.app_id for p in pkgs], fh, indent=1)
@@ -622,11 +622,11 @@ def build_bundle(pkgs):
     for p in pkgs:
         with open(os.path.join(work, p.name), "wb") as fh:
             fh.write(p.elf)
-        with open(os.path.join(work, p.name + ".tiffinapp"), "wb") as fh:
+        with open(os.path.join(work, p.name + ".tfnapp"), "wb") as fh:
             fh.write(p.manifest_bytes)
         args += ["--inif", f"/out/{p.name}"]
     for p in pkgs:
-        args += ["--manifest", f"{p.name}=/out/{p.name}.tiffinapp"]
+        args += ["--manifest", f"{p.name}=/out/{p.name}.tfnapp"]
     args += ["--detached-offset", DETACHED_OFFSET]
     print("tiffin: building the apps bundle")
     tool("xous-create-detached-app", args, work)
@@ -735,7 +735,7 @@ def remove_bundle(app_id, opts):
 def make_package(name, out):
     need_xous()
     elf = os.path.join(XOUS, REL, name)
-    manifest = elf + ".tiffinapp"
+    manifest = elf + ".tfnapp"
     if not os.path.exists(elf) or not os.path.exists(manifest):
         die(f"no {elf} and {manifest}: build the app with a tiffin.app and TIFFIN_DEV_KEY first")
     image = runtime_image(elf)
@@ -755,7 +755,7 @@ def cmd_package(args):
         args = args[:i] + args[i + 2:]
     if len(args) != 1:
         die("usage: tiffin package NAME [-o OUT]")
-    p = make_package(args[0], out or f"{args[0]}.tiffin")
+    p = make_package(args[0], out or f"{args[0]}.tfn")
     print(f"{p.path}:")
     p.describe()
 
@@ -764,7 +764,7 @@ def cmd_init(args):
     if not args:
         die("usage: tiffin init NAME...  (program names from the xous-core build, console first)")
     tmp = tempfile.mkdtemp()
-    pkgs = [make_package(n, os.path.join(tmp, f"{n}.tiffin")) for n in args]
+    pkgs = [make_package(n, os.path.join(tmp, f"{n}.tfn")) for n in args]
     if pkgs[0].app_id != CONSOLE:
         print(f"note: {CONSOLE} is not first; the bridge needs it to reflash the board")
     save_state(pkgs)

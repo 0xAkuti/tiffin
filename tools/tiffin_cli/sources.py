@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Where packages come from: a file, an https URL, a GitHub release, or a name in an app index.
 
-    ./hello-0.1.0.tiffin
-    https://example.com/hello-0.1.0.tiffin
-    github:OWNER/REPO                 the latest release's .tiffin asset
+    ./hello-0.1.0.tfn
+    https://example.com/hello-0.1.0.tfn
+    github:OWNER/REPO                 the latest release's .tfn asset
     github:OWNER/REPO@v1.2.0          that release
     github:OWNER/REPO#hello           the asset of app `hello` when a release has several
     totp                              an app name (or app id) from an index (tiffin search)
@@ -69,26 +69,26 @@ def fetch(url, limit=MAX_DOWNLOAD, accept=None):
 def download(url, cache_dir):
     data = fetch(url)
     os.makedirs(cache_dir, exist_ok=True)
-    path = os.path.join(cache_dir, hashlib.sha256(data).hexdigest()[:32] + ".tiffin")
+    path = os.path.join(cache_dir, hashlib.sha256(data).hexdigest()[:32] + ".tfn")
     with open(path, "wb") as fh:
         fh.write(data)
     return path
 
 
 def github_asset(owner, repo, tag=None, pick=None):
-    """(download URL, asset name, release tag) of the .tiffin in a release."""
+    """(download URL, asset name, release tag) of the .tfn in a release."""
     api = os.environ.get("TIFFIN_GITHUB_API", "https://api.github.com").rstrip("/")
     path = f"releases/tags/{urllib.parse.quote(tag, safe='')}" if tag else "releases/latest"
     try:
         rel = json.loads(fetch(f"{api}/repos/{owner}/{repo}/{path}", 1 << 20, "application/vnd.github+json"))
     except ValueError:
         raise SourceError(f"github:{owner}/{repo}: unexpected answer from GitHub")
-    assets = [a for a in rel.get("assets", []) if str(a.get("name", "")).endswith(".tiffin")]
+    assets = [a for a in rel.get("assets", []) if str(a.get("name", "")).endswith(".tfn")]
     if pick:
         assets = [a for a in assets if re.match(rf"^{re.escape(pick)}-\d", a["name"])]
     if not assets:
         what = f" for {pick}" if pick else ""
-        raise SourceError(f"github:{owner}/{repo} release {rel.get('tag_name', '?')} has no .tiffin{what}")
+        raise SourceError(f"github:{owner}/{repo} release {rel.get('tag_name', '?')} has no .tfn{what}")
     if len(assets) > 1:
         names = ", ".join(a["name"] for a in assets)
         raise SourceError(f"github:{owner}/{repo} release {rel.get('tag_name')} has several apps ({names}); "
@@ -171,7 +171,7 @@ def resolve(spec, cache_dir, indexes_fn):
         return Resolved(download(url, cache_dir), base, label=f"{base} release {rel} ({name})")
     if spec.startswith("github:"):
         raise SourceError(f"{spec}: want github:OWNER/REPO[@TAG][#APP]")
-    if "/" in spec or spec.endswith(".tiffin"):
+    if "/" in spec or spec.endswith(".tfn"):
         raise SourceError(f"{spec}: no such file")
     entry = lookup(indexes_fn(), spec)
     if entry is None:

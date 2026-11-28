@@ -7,10 +7,10 @@ the next reboot, `tiffin remove` forgets it; `tiffin keep` / `tiffin load` / `ti
 earlier names and still work.
 
 ```sh
-tiffin load tiffin-evil.tiffin        # start an app now; gone after a reboot
+tiffin load tiffin-evil.tfn        # start an app now; gone after a reboot
 tiffin list                        # FROM column: bundle or load
 tiffin unload io.github.0xakuti.tiffin.evil
-tiffin install tiffin-evil.tiffin     # keep it: into the signed bundle, reflash
+tiffin install tiffin-evil.tfn     # keep it: into the signed bundle, reflash
 ```
 
 The feasibility experiment is on xous-core branch `hot-install-exp` (never merge).
@@ -60,7 +60,7 @@ it safe.
 | Piece | Where | What it does |
 | --- | --- | --- |
 | App manager | usb-bao1x `manager.rs`, router target `-` | Receives the image in chunks (ops begin/chunk/commit/unload), hashes it, starts the process, registers its identity, starts it; unloads |
-| Runtime image | `tiffin-sign-app image`, `.tiffin` `app.img` | The boot loader's form of the app: `"TFNI"`, entry point, section table, section data. Its code hash is exactly the one the developer's manifest signs |
+| Runtime image | `tiffin-sign-app image`, `.tfn` `app.img` | The boot loader's form of the app: `"TFNI"`, entry point, section table, section data. Its code hash is exactly the one the developer's manifest signs |
 | Identity | keystore `TiffinRegisterApp` / `TiffinUnregisterApp` (8199/8200, services only) | Verifies the manifest's signature against the hash the manager computed; refuses boot PIDs, system permissions and an identity already running |
 | Kill | kernel `PlatformSpecific(KillProcess = 0x100, pid)` | Services only; never a boot PID or the caller. Same cleanup as a process exiting by itself |
 | Host | `tiffin load` / `tiffin unload`, `tiffinlib.load_app` | Checks and confirms like `tiffin install`, uploads, verifies the identity the device reports |
@@ -123,7 +123,7 @@ The pieces exist: `tools/tiffinlib.py` (frames, transport, manifests), `tools/ti
 install, remove) and app host tools such as `age-plugin-tiffin`. An app manager with a UI would
 add:
 
-- an index of available packages (`.tiffin` plus metadata: description, the host tool or
+- an index of available packages (`.tfn` plus metadata: description, the host tool or
   plugin it needs, e.g. `age-plugin-tiffin` for `io.github.0xakuti.tiffin.age`);
 - "install" = runtime load (fast, until reboot) or "pin" = add to the signed bundle (reflash);
 - "use" = run or install the app's host tool;

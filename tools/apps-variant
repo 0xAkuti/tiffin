@@ -119,8 +119,8 @@ def main():
                  "--inif", f"{REL}/tiffin-age",
                  "--manifest", "tiffin-probe=/out/m.bin", "--manifest", "tiffin-probe=/out/m.bin",
                  # the others keep their real manifests (the console needs host-console)
-                 "--manifest", f"dabao-console={REL}/dabao-console.tiffinapp",
-                 "--manifest", f"tiffin-age={REL}/tiffin-age.tiffinapp",
+                 "--manifest", f"dabao-console={REL}/dabao-console.tfnapp",
+                 "--manifest", f"tiffin-age={REL}/tiffin-age.tfnapp",
                  "--detached-offset", DETACHED_OFFSET],
                 workdir=work,
             )

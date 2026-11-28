@@ -6,7 +6,7 @@ from an index through a (locally served) GitHub release. Security-critical: revi
 ```
  developer                          anywhere (GitHub)                  user's computer + device
  ─────────                          ─────────────────                  ────────────────────────
- cargo tiffin new / build    ──tag──▶  release: app-1.2.0.tiffin   ──▶   tiffin install app
+ cargo tiffin new / build    ──tag──▶  release: app-1.2.0.tfn   ──▶   tiffin install app
    signs with the                    index.json (app → developer)        checks signatures, pins
    developer key                                                         the developer, confirms
                                                                          ── USB ──▶ app manager
@@ -53,8 +53,8 @@ people use is installed: `tiffin install age`.
 ```sh
 cargo tiffin new notes --id com.example.notes   # template with a release workflow
 cargo tiffin keygen                              # once; back it up
-cargo tiffin build                               # signed .tiffin
-tiffin install target/tiffin/notes-0.1.0.tiffin --ram   # try it on the device
+cargo tiffin build                               # signed .tfn
+tiffin install target/tiffin/notes-0.1.0.tfn --ram   # try it on the device
 git tag v0.1.0 && git push --tags             # CI: build --locked, sign, release
 ```
 
