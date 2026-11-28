@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Stands in for `tools/board console LINE` with a Dabao running bao-age: answers USB router
-frames for `org.bao.age` like the device does, with a fixed test key."""
-import base64
+"""Stands in for `tools/board frame` with a Dabao running bao-age: answers USB router
+frames for `org.bao.age` like the device does (`board frame`), with a fixed test key."""
+import struct
 import sys
+import zlib
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
@@ -35,14 +36,20 @@ def answer(payload):
     return b"\x04"
 
 
+def frame(kind, seq, payload):
+    body = b"BF" + bytes([1, kind]) + struct.pack("<IBBH", seq, 0, 0, len(payload)) + payload
+    return body + struct.pack("<I", zlib.crc32(body))
+
+
 if __name__ == "__main__":
-    assert sys.argv[1] == "console"
-    words = sys.argv[2].split(" ")
-    assert words[0] == "~bao" and len(words) == 4
-    print("[console] some unrelated console output")
-    if words[2] not in TARGETS:
-        print(f"\r\n~bao {words[1]} err noapp\r")
+    assert sys.argv[1:] == ["frame"]
+    req = sys.stdin.buffer.read()
+    assert req[:2] == b"BF" and zlib.crc32(req[:-4]) == struct.unpack_from("<I", req, len(req) - 4)[0]
+    seq, tlen = struct.unpack_from("<I", req, 4)[0], req[8]
+    target, payload = req[12:12 + tlen].decode(), req[12 + tlen:-4]
+    if target not in TARGETS:
+        reply = frame(3, seq, b"noapp")
     else:
-        r = answer(base64.b64decode(words[3]))
-        print(f"\r\n~bao {words[1]} ok {len(r)} {base64.b64encode(r).decode()}\r")
-    print("OK console mode=xous bytes=100")
+        reply = frame(2, seq, answer(payload))
+    print("FRAME " + reply.hex())
+    print("OK frame bytes=%d" % len(reply))

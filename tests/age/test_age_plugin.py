@@ -148,3 +148,52 @@ class AgePlugin(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HidTransport(unittest.TestCase):
+    """The `hid:` transport against a pty acting as a hidraw node (writes: report number 0 +
+    64-byte report; reads: 64-byte reports), with the fake device's logic behind it."""
+
+    def test_recipient_over_pty(self):
+        import struct
+        import threading
+        import tty
+        import zlib
+
+        sys.path.insert(0, str(FAKE.parent))
+        import fake_device
+
+        master, slave = os.openpty()
+        tty.setraw(master)
+        tty.setraw(slave)
+
+        def reports(stream):
+            return b"".join(bytes([len(c)]) + c + bytes(63 - len(c))
+                            for c in (stream[i:i + 63] for i in range(0, len(stream), 63)))
+
+        def device():
+            raw, stream = b"", b""
+            while True:
+                raw += os.read(master, 4096)
+                while len(raw) >= 65:
+                    r, raw = raw[:65], raw[65:]
+                    assert r[0] == 0
+                    stream += r[2:2 + r[1]]
+                if len(stream) >= 12:
+                    n = 12 + stream[8] + struct.unpack_from("<H", stream, 10)[0] + 4
+                    if len(stream) >= n:
+                        req = stream[:n]
+                        assert zlib.crc32(req[:-4]) == struct.unpack_from("<I", req, n - 4)[0]
+                        seq = struct.unpack_from("<I", req, 4)[0]
+                        reply = fake_device.frame(2, seq, fake_device.answer(req[12 + req[8]:-4]))
+                        # a stale reply and an empty report first, then the real one
+                        os.write(master, reports(fake_device.frame(2, seq ^ 1, b"stale")) + bytes(64))
+                        os.write(master, reports(reply))
+                        return
+
+        t = threading.Thread(target=device, daemon=True)
+        t.start()
+        pk, app_identity = plugin.Device(f"hid:{os.ttyname(slave)}").recipient()
+        self.assertEqual((pk, app_identity), (fake_device.PK, fake_device.APP_IDENTITY))
+        os.close(slave)
+        os.close(master)

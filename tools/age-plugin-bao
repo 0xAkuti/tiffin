@@ -11,22 +11,24 @@ the stanza and returns only the 16-byte file key; the private key never leaves i
     age -d -i bao.txt file.age > file        # age runs this plugin to decrypt
 
 Put this file on PATH as `age-plugin-bao`. It talks to the device's age app (`org.bao.age`)
-through the USB router on the Dabao's serial port, set by BAO_TRANSPORT:
+through the USB router on the Dabao's "Bao frames" HID interface, set by BAO_TRANSPORT:
 
-    serial:/dev/ttyACM0       the Dabao's serial port (default)
-    board:/path/to/board      the bridge client, `board console LINE` (remote development)
+    hid:/dev/dabao-frames     Linux hidraw node (default; bridge/99-dabao.rules names it and
+                              grants access, otherwise it is one of /dev/hidraw*)
+    board:/path/to/board      the bridge client, `board frame` (remote development)
 
 Standard library only.
 """
 import base64
+import fcntl
 import os
 import re
 import select
+import struct
 import subprocess
 import sys
-import termios
 import time
-import tty
+import zlib
 
 HRP = "age-plugin-bao-"
 CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
@@ -111,58 +113,100 @@ APP_ID = "org.bao.age"
 OP_RECIPIENT, OP_UNWRAP = 1, 2
 ST_OK, ST_NOT_MINE = 0, 1
 ST_NAMES = {3: "NoKey", 4: "BadInput"}
+FRAME_REQUEST, FRAME_OK, FRAME_ERR = 1, 2, 3
+
+
+def frame_encode(kind, seq, target, payload):
+    t = target.encode("ascii")
+    body = b"BF" + bytes([1, kind]) + struct.pack("<IBBH", seq, len(t), 0, len(payload)) + t + payload
+    return body + struct.pack("<I", zlib.crc32(body))
+
+
+def frame_find(buf, seq):
+    """(reply frame for seq or None, bytes consumed). Skips noise, stale and corrupt frames."""
+    i = 0
+    while True:
+        i = buf.find(b"BF", i)
+        if i < 0 or len(buf) - i < 12:
+            return None, max(0, len(buf) - 1) if i < 0 else i
+        tlen, plen = buf[i + 8], struct.unpack_from("<H", buf, i + 10)[0]
+        n = 12 + tlen + plen + 4
+        if len(buf) - i < n:
+            return None, i
+        f = buf[i:i + n]
+        ok = zlib.crc32(f[:-4]) == struct.unpack_from("<I", f, n - 4)[0]
+        if ok and f[2] == 1 and f[3] in (FRAME_OK, FRAME_ERR) and struct.unpack_from("<I", f, 4)[0] == seq:
+            return f, i + n
+        i += n if ok else 2
 
 
 class Device:
     def __init__(self, spec, target=APP_ID):
         kind, _, arg = spec.partition(":")
-        if kind not in ("serial", "board") or not arg:
-            raise RuntimeError(f"BAO_TRANSPORT must be serial:/dev/... or board:/path, not {spec!r}")
+        if kind not in ("hid", "board") or not arg:
+            raise RuntimeError(f"BAO_TRANSPORT must be hid:/dev/hidrawN or board:/path, not {spec!r}")
         self.kind, self.arg, self.target = kind, arg, target
 
     def request(self, payload):
         """Sends one frame to the age app; returns its reply payload."""
-        seq = os.urandom(4).hex()
-        line = f"~bao {seq} {self.target} {base64.b64encode(payload).decode()}"
-        text = self._board(line) if self.kind == "board" else self._serial(line, seq)
-        for raw in text.replace("\r", "\n").split("\n"):
-            words = raw.strip().split(" ")
-            if words[:2] != ["~bao", seq]:
-                continue
-            if len(words) == 5 and words[2] == "ok":
-                data = base64.b64decode(words[4], validate=True)
-                if len(data) != int(words[3]):
-                    raise RuntimeError("truncated reply from the device")
-                return data
-            if len(words) == 4 and words[2] == "err":
-                hint = {"noapp": " (is bao-age in the image?)"}.get(words[3], "")
-                raise RuntimeError(f"USB router: {words[3]}{hint}")
-            raise RuntimeError("malformed reply from the device")
-        raise RuntimeError("no answer from the device")
+        seq = struct.unpack("<I", os.urandom(4))[0]
+        req = frame_encode(FRAME_REQUEST, seq, self.target, payload)
+        reply = self._board(req, seq) if self.kind == "board" else self._hid(req, seq)
+        if reply is None:
+            raise RuntimeError("no answer from the device")
+        data = reply[12 + reply[8]:-4]
+        if reply[3] == FRAME_ERR:
+            why = data.decode("ascii", "replace")
+            hint = {"noapp": " (is bao-age in the image?)"}.get(why, "")
+            raise RuntimeError(f"USB router: {why}{hint}")
+        return data
 
-    def _board(self, line):
-        p = subprocess.run([self.arg, "console", line], capture_output=True, text=True, timeout=TIMEOUT + 30)
+    def _board(self, req, seq):
+        p = subprocess.run([self.arg, "frame"], input=req, capture_output=True, timeout=TIMEOUT + 30)
+        out = p.stdout.decode("ascii", "replace")
         if p.returncode != 0:
-            raise RuntimeError(f"board console failed: {(p.stdout + p.stderr).strip()[-200:]}")
-        return p.stdout
+            raise RuntimeError(f"board frame failed: {(out + p.stderr.decode('ascii', 'replace')).strip()[-200:]}")
+        for line in out.split("\n"):
+            if line.startswith("FRAME "):
+                return frame_find(bytes.fromhex(line[6:].strip()), seq)[0]
+        return None
 
-    def _serial(self, line, seq):
-        fd = os.open(self.arg, os.O_RDWR | os.O_NOCTTY)
+    def _hid(self, req, seq):
+        """Linux hidraw: frame bytes in 64-byte reports (byte 0 = valid bytes, 1-63)."""
+        fd = os.open(self.arg, os.O_RDWR | os.O_NONBLOCK)
         try:
-            tty.setraw(fd)
-            termios.tcflush(fd, termios.TCIFLUSH)
-            os.write(fd, line.encode("ascii") + b"\r")
-            buf, end = b"", time.monotonic() + TIMEOUT
-            mark = f"~bao {seq} ".encode()
-            while time.monotonic() < end:
-                r, _, _ = select.select([fd], [], [], 0.2)
-                if r:
-                    buf += os.read(fd, 4096)
-                    # our reply line, complete
-                    i = buf.find(mark)
-                    if i >= 0 and re.search(rb"[\r\n]", buf[i:]):
+            try:
+                # one host program at a time on the frames interface
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                raise RuntimeError(f"{self.arg} is in use by another program")
+            while select.select([fd], [], [], 0)[0]:
+                try:
+                    if not os.read(fd, 4096):
                         break
-            return buf.decode("ascii", "replace")
+                except BlockingIOError:
+                    break
+            for i in range(0, len(req), 63):
+                c = req[i:i + 63]
+                # report number 0 (no report IDs), then the 64-byte report
+                os.write(fd, b"\0" + bytes([len(c)]) + c + bytes(63 - len(c)))
+            raw, stream, end = b"", b"", time.monotonic() + TIMEOUT
+            while time.monotonic() < end:
+                if not select.select([fd], [], [], 0.2)[0]:
+                    continue
+                try:
+                    raw += os.read(fd, 4096)
+                except BlockingIOError:
+                    continue
+                while len(raw) >= 64:
+                    r, raw = raw[:64], raw[64:]
+                    if 1 <= r[0] <= 63:
+                        stream += r[1:1 + r[0]]
+                f, used = frame_find(stream, seq)
+                if f is not None:
+                    return f
+                stream = stream[used:]
+            return None
         finally:
             os.close(fd)
 
@@ -189,7 +233,7 @@ def device(app_identity=None):
     target = os.environ.get("BAO_AGE_TARGET", APP_ID)
     if app_identity is not None:
         target = f"{APP_ID}@{app_identity.hex()}"
-    return Device(os.environ.get("BAO_TRANSPORT", "serial:/dev/ttyACM0"), target)
+    return Device(os.environ.get("BAO_TRANSPORT", "hid:/dev/dabao-frames"), target)
 
 
 # --- age plugin protocol (age-plugin specification, identity-v1) ---
