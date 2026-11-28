@@ -389,13 +389,15 @@ def install_runtime(spec, keep, yes, force, allow_downgrade=False, expect_newer_
     for a in same:  # the old version stops; the new one starts with the same identity and keys
         device_call(tiffinlib.unload_app, t, a["pid"])
     device_call(tiffinlib.upload, t, p.image)
+    # what `tiffin update` asks again: the spec as given (an index name keeps its developer pin)
+    source = None if os.path.exists(spec) else spec
     if keep:
         device_call(tiffinlib.persist_uploaded, t, p.image, p.manifest_bytes, key.sign)
+        remember(p, source, "kept")  # stored now, even if starting it fails: it starts at boot
     pid, ident = device_call(tiffinlib.start_uploaded, t, p.manifest_bytes)
     if ident != p.identity:
         die(f"the device reports identity {ident[:8].hex()}, expected {p.identity[:8].hex()}")
-    # what `tiffin update` asks again: the spec as given (an index name keeps its developer pin)
-    remember(p, None if os.path.exists(spec) else spec, "kept" if keep else "ram")
+    remember(p, source, "kept" if keep else "ram")
     print(f"tiffin: {p.app_id} {p.version} is running (PID {pid}, {time.monotonic() - t0:.0f} s)"
           + ("; it starts at every boot" if keep else "; until the next reboot"))
     if p.host_tool:
