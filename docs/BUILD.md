@@ -18,8 +18,9 @@ No compiler is needed on the host, only Docker:
 
 ```sh
 tools/xous-build dabao dabao-console --no-timestamp --kernel-feature debug-proc
-# with the isolation probe (docs/day1.md), age (docs/age.md) and TOTP (docs/totp.md):
-tools/xous-build dabao dabao-console bao-probe bao-age bao-totp --no-timestamp --kernel-feature debug-proc
+# with the isolation probe (docs/day1.md), age (docs/age.md), TOTP (docs/totp.md) and the
+# malicious-app demo (docs/malicious-app.md; dev only):
+tools/xous-build dabao dabao-console bao-probe bao-age bao-totp bao-evil --no-timestamp --kernel-feature debug-proc
 ```
 
 Apps with an `apps-dabao/<app>/bao.app` file are signed with the developer key in
@@ -83,6 +84,8 @@ Kept as small commits on the `bao` branch of `../xous-core`, on top of the pin a
 | `feat(bao-otp): add hotp and totp with rfc test vectors` | `libs/bao-otp`. |
 | `feat(bao-totp): add a totp app on sealed secrets` | `apps-dabao/bao-totp` (`org.bao.totp`). See `totp.md`. |
 | `feat(bao-probe): check that sealed blobs stay with their app` | `probe unseal <hex>`. Dev only. |
+| `fix(usb-bao1x): pace frame reports by their in completions` | The frames interface is its own HID class with at most 4 reports in flight (the driver's 8-slot IN ring has no overflow check; long replies were corrupted). |
+| `feat(bao-evil): add a malicious demo app` | `apps-dabao/bao-evil`. Dev only. See `malicious-app.md`. |
 
 ## Flashing
 

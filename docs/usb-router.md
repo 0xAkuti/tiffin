@@ -38,8 +38,12 @@ udev rule names it `/dev/dabao-frames` and limits it to group `dabao`.
 **Reports.** The frame byte stream is cut into 64-byte reports: byte 0 is the number of
 valid bytes (1-63), then the data, zero padded. Linux hidraw writes start with report number
 0 (the interface has no report IDs). Report sending happens only in usb-bao1x's interrupt
-handler, one report per free IN buffer, so long frames go out at the pace the host takes
-them (`services/usb-bao1x/src/bao_hid.rs`, `hw.rs`).
+handler, at most 4 reports in flight, released by each IN completion
+(`services/usb-bao1x/src/bao_hid.rs`, `hw.rs`). The interface is its own small HID class on
+`usb-device` because the xous-usb-hid classes don't report IN completions, and the
+controller driver's IN buffer is an 8-slot ring without an overflow check: the first version
+wrote reports as fast as the driver took them, and replies longer than about 7 reports came
+back corrupted (seen with a 712-byte reply; caught by the frame CRC).
 
 **Frames** (`libs/bao-frames`, host unit tests: `cargo test -p bao-frames`):
 
