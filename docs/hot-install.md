@@ -1,8 +1,15 @@
 # Hot install: loading apps without reflashing
 
-Status: feasibility shown on the board (2026-11-28); design below, not built.
-Experiment: xous-core branch `hot-install-exp` (never merge). Kernel fix from it, on `bao`:
-`fix(kernel): free a terminated process's address space for reuse`.
+Status: working on the board (2026-11-28). Security-critical: review line by line.
+
+```sh
+bao load bao-evil.baopkg        # start an app now; gone after a reboot
+bao list                        # FROM column: bundle or load
+bao unload org.bao.evil
+bao install bao-evil.baopkg     # keep it: into the signed bundle, reflash
+```
+
+The feasibility experiment is on xous-core branch `hot-install-exp` (never merge).
 
 Today `bao install` (`docs/bao-cli.md`) rebuilds and reflashes the apps bundle, which takes
 about 45 s and a reboot. The goal is an app manager that can view, install, uninstall and use
@@ -44,23 +51,66 @@ process's pages through the TLB: every address-space switch flushes it (`flush_m
 So runtime loading works on this hardware and kernel. What's missing is everything that makes
 it safe.
 
-## What a real app manager needs
+## How it works
 
-| Need | Why | Plan |
+| Piece | Where | What it does |
 | --- | --- | --- |
-| A trusted loader in a service | `CreateProcess` is for services only (a new process runs code no signature covers) | The app manager lives in usb-bao1x next to the router, which already receives host frames. No new service, so no PID shifts |
-| Same code hash as the boot path | The developer's manifest signs the code hash of exactly what gets mapped (`docs/app-identity.md`) | Ship the app in the loader's `IniF` form (sections + data), not as an ELF. A Bao stub maps `IniF`; the manager hashes the same bytes with `bao_manifest::code_hash` before handing them over |
-| Identity for runtime apps | The keystore only knows the boot table (`BAO_APPS`) | New keystore op, callable only by the manager's service: register PID → manifest + code hash. The keystore verifies the developer signature (it already does ed25519) and refuses PIDs the loader assigned |
-| No system permissions at runtime | A host program could otherwise install code with `host-console`, `reset` or `keystore-admin` | Runtime apps get `keys`, `usb-frames`, `user-presence` at most; system permissions only through the signed bundle |
-| PID reuse | Permissions and identities are looked up by PID; a reused PID must not inherit the old app's | Only the manager creates app processes, and it re-registers the PID before the new process runs. Permission caches (usb-bao1x, susres) stop caching PIDs above the boot range |
-| Uninstall a running app | No syscall ends another process (`TerminateProcess` is for the caller only) | New kernel call `KillProcess(pid)`, services only, reusing `terminate_process` |
-| Owner approval | Any host program that can open the frames interface could install apps | First: the host tool confirms with the owner, and runtime apps get only their own keys. Better: a touch on the device (`user-presence`, the Dabao's captouch pads) per install |
-| Upload | A 170 KB app is about 85 frames of 2 KB | Router ops `install-begin` / `install-chunk` / `install-commit`. Through the bridge each frame is one SSH call (minutes); a multi-frame gate verb would fix that. Directly over HID it is fast |
-| Persistence | Runtime apps live in RAM and are gone after a reboot | Start RAM-only: the host pushes the app when it needs it (like Tillitis TKey). `bao install` keeps putting apps in the signed bundle for apps that must survive reboots |
-| Names | xous-names keeps a dead app's registered names and refuses to register them again | Bao apps talk to the host through the router and don't need names; xous-names cleanup on process exit is upstream work |
+| App manager | usb-bao1x `manager.rs`, router target `-` | Receives the image in chunks (ops begin/chunk/commit/unload), hashes it, starts the process, registers its identity, starts it; unloads |
+| Runtime image | `bao-sign-app image`, `.baopkg` `app.img` | The boot loader's form of the app: `"BAOI"`, entry point, section table, section data. Its code hash is exactly the one the developer's manifest signs |
+| Identity | keystore `BaoRegisterApp` / `BaoUnregisterApp` (8199/8200, services only) | Verifies the manifest's signature against the hash the manager computed; refuses boot PIDs, system permissions and an identity already running |
+| Kill | kernel `PlatformSpecific(KillProcess = 0x100, pid)` | Services only; never a boot PID or the caller. Same cleanup as a process exiting by itself |
+| Host | `bao load` / `bao unload`, `baolib.load_app` | Checks and confirms like `bao install`, uploads, verifies the identity the device reports |
 
-Keys are not affected by any of this: an app gets the same keys whether it came from the bundle
-or was loaded at runtime, because keys follow the identity (developer key + app id).
+**Starting a process without a race.** `CreateProcess` copies one block into the new process
+and starts it at once. The manager lays the sections out in that block itself (copied sections
+back to back in the data, NOCOPY sections zero, as the boot loader does) and appends a
+9-instruction trampoline as the entry point. The trampoline waits on the server the kernel gives
+every new process. The manager then registers the identity for the new PID and only then sends
+"go"; the trampoline jumps to the app's entry. A reused PID therefore never runs one instruction
+of new code under the previous app's identity. If registration fails, the waiting process is
+killed.
+
+**PID reuse.** Only the manager creates app processes, and it registers each new PID before the
+code runs, replacing any stale entry. The keystore marks runtime PIDs in `BaoPermissionsOf`
+(arg3) and `BaoListApps`, and `AppPermissions` doesn't cache them. The router reloads its app
+table after every load and unload, and `forget(pid)` hands back a frame listen the app was
+blocked in before it is killed.
+
+**What a runtime app can't do:** get `host-console`, `reset` or `keystore-admin` (the keystore
+and the manager both refuse; only the signed bundle grants them), or run beside another copy of
+itself.
+
+## Board results (2026-11-28)
+
+| Test | Result |
+| --- | --- |
+| `bao load bao-evil` (100 KB image) | running as PID 12, verified, the same identity it has from the bundle; 13 s through the bridge (`frames` verb; 197 s with one SSH call per 2 KB frame) |
+| Malicious-app demo against the hot-loaded bao-evil | 21 of 21 attacks stopped, including the MMU fault |
+| `bao unload` | gone from the router (`noapp`); console, age and TOTP unaffected |
+| Load `org.bao.evil2` (same code, other identity) into the reused PID 12 | its own identity `47ee6165…` and its own key (`5342fc37…`, not bao-evil's `214ff542…`) |
+| App asking for `host-console` | refused by the CLI, and by the device when sent directly |
+| Manifest changed after signing | refused by the key service; the waiting process is killed |
+| Loading an app that is already running | refused |
+| App crashes itself, then `bao unload` | stale entry removed; the slot is reused by the next load |
+| Load/unload cycles | RAM in use stable (404 pages after each cycle) |
+
+**Two kernel bugs found on the way.** Upstream's `terminate()` never released a slot's address
+space, so a slot could be used only once (fixed: `fix(kernel): free a terminated process's
+address space for reuse`). And the first version of `KillProcess` restored only the caller's
+page tables after the cleanup, not the kernel's current-PID record; the kernel then acted for
+the freed slot and the system stopped (fixed before commit: restore with `Process::activate`).
+
+## Limits
+
+- **Runtime apps are mapped read-write-execute in one block,** so their code isn't
+  write-protected (bundle apps get per-section permissions). A loader stub inside the new
+  process that maps each section with its own flags would fix it.
+- **RAM only:** a runtime app is gone after a reboot. `bao install` keeps an app.
+- **Owner approval is on the host only.** Any program that can open the frames interface can
+  load apps; they get only their own keys and no system permissions. A touch per load
+  (`user-presence`) is the fix.
+- **Names:** xous-names keeps a dead app's registered names; Bao apps use the router instead.
+- Images up to 256 KB; the laid-out span up to 512 KB.
 
 ## The host side: app manager and UI
 
@@ -75,10 +125,8 @@ add:
 - the same checks as `bao install`: developer fingerprint, permissions, refusing a different
   developer under the same app id, downgrades.
 
-## Order of work
+## Next
 
-1. `KillProcess` for services, and the keystore's runtime registration op.
-2. Bao stub that maps `IniF`; manager in usb-bao1x: upload, hash, verify, spawn, register.
-3. `bao load PKG` / `bao unload APP` in the CLI; board tests: load, use, unload, reload, PID
-   reuse with a different app (must not inherit keys or permissions), an impostor load.
-4. Touch approval; then the UI.
+1. Touch approval for loads (and the `user-presence` permission in general).
+2. A loader stub for per-section memory permissions.
+3. The app manager UI on top of `tools/baolib.py`.

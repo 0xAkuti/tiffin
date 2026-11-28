@@ -14,6 +14,8 @@ bao remove org.bao.probe
 bao package bao-age              # developer: package an app from the xous-core build
 bao init dabao-console bao-probe bao-age   # record what the device runs today
 bao send org.bao.age 01          # developer: one raw frame
+bao load bao-age.baopkg          # start an app now without reflashing (docs/hot-install.md)
+bao unload org.bao.age
 ```
 
 Host library: `tools/baolib.py` (frames, transport, manifests), shared with
@@ -21,14 +23,16 @@ Host library: `tools/baolib.py` (frames, transport, manifests), shared with
 
 ## Packages
 
-A `.baopkg` is a zip: `app.elf`, `manifest.bin` (the 240-byte developer-signed Bao manifest,
+A `.baopkg` is a zip: `app.elf`, `app.img` (the runtime image for `bao load`), `manifest.bin`
+(the 240-byte developer-signed Bao manifest,
 `docs/app-identity.md`) and `bao-package.json` (`{"format": 1, "name": "<program name>"}`).
 `bao package NAME` builds one from `xous-core/target/.../release/NAME` and `NAME.baoapp`.
 
 ## Install
 
-There is no loading of apps while the device runs yet (see `docs/hot-install.md`), so
-installing means rebuilding the signed apps bundle and flashing it. The loader, kernel and
+`bao install` puts an app in the signed apps bundle, so it survives reboots; `bao load` starts
+it at once without reflashing, until the next reboot (`docs/hot-install.md`). Installing means
+rebuilding the signed apps bundle and flashing it. The loader, kernel and
 services stay as they are, and apps keep their keys: keys follow the app identity
 (developer key + app id), not the app's position in the bundle.
 

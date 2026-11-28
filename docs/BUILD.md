@@ -86,6 +86,11 @@ Kept as small commits on the `bao` branch of `../xous-core`, on top of the pin a
 | `feat(bao-probe): check that sealed blobs stay with their app` | `probe unseal <hex>`. Dev only. |
 | `fix(usb-bao1x): pace frame reports by their in completions` | The frames interface is its own HID class with at most 4 reports in flight (the driver's 8-slot IN ring has no overflow check; long replies were corrupted). |
 | `feat(bao-evil): add a malicious demo app` | `apps-dabao/bao-evil`. Dev only. See `malicious-app.md`. |
+| `feat(kernel): let services end processes started at runtime` | `PlatformSpecific(KillProcess = 0x100)`. See `hot-install.md`. |
+| `feat(keystore): register identities for apps loaded at runtime` | `BaoRegisterApp`/`BaoUnregisterApp` (8199/8200); runtime flags in `BaoListApps`/`BaoPermissionsOf`. |
+| `feat(bao1x-hal): don't cache permissions of runtime apps` | `AppPermissions` asks again for runtime PIDs. |
+| `feat(tools): export runtime app images` | `bao-sign-app image`. |
+| `feat(usb-bao1x): load and unload apps at runtime` | The app manager (`manager.rs`). |
 
 ## Flashing
 
