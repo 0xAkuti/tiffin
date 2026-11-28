@@ -85,6 +85,19 @@ Board results (2026-11-28), all 8 pass: own stanza found among others; two files
 another recipient ignored; tampered body ignored; wrong identity reported; all-zero share
 refused; Bech32 and stanza encoding.
 
+Interop with age v1.3.2 (release tarball, sha256 checked against GitHub's digest), through
+the bridge on 2026-11-28:
+
+| Test | Result |
+| --- | --- |
+| Encrypt to an `age-keygen` key and the Dabao, decrypt with `-i bao.txt` | identical output |
+| Armored (`-a`) file | identical output |
+| File for another recipient only | `no identity matched any of the recipients`, exit 1 |
+| The other key decrypts the two-recipient file | works; the Dabao stanza does not interfere |
+
+age prints `waiting on bao plugin...` while the device works (about 2 s per request over
+the bridge).
+
 Other checks on the board:
 
 - Recipient `age12vhxusp9ch5whnxc5v7h92fx6qwvtmaul6klpt6gjsrhnfkgwakssacgys`, unchanged
@@ -95,8 +108,6 @@ Other checks on the board:
 
 ## Limits
 
-- **Not yet run against the real age binary.** The emulator follows the age and plugin specs;
-  an interop run with age v1.2.1 is still to be done.
 - **The serial transport is untested.** Development here goes through the bridge
   (`board:`); `serial:` needs a run on a host with the board attached.
 - **dabao-console sees file keys.** It relays them as text. The USB router will give
