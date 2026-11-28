@@ -395,11 +395,20 @@ def make_frame(kind, seq, target, payload):
     return body + struct.pack("<I", zlib.crc32(body))
 
 
-class FakeFramesPort(threading.Thread):
-    """A second pty standing in for /dev/dabao-frames on the same USB device; answers each
-    request with a stale reply (other seq), noise, then the real one."""
+def to_reports(stream):
+    out = b""
+    for i in range(0, len(stream), 63):
+        c = stream[i:i + 63]
+        out += bytes([len(c)]) + c + bytes(63 - len(c))
+    return out
 
-    def __init__(self, board, iface="1-1:1.4"):
+
+class FakeFramesPort(threading.Thread):
+    """A pty standing in for the hidraw node /dev/dabao-frames on the same USB device: takes
+    writes of report number 0 + 64-byte report, answers each request frame with a stale reply
+    (other seq), an empty report, then the real reply, all as 64-byte reports."""
+
+    def __init__(self, board, iface="1-1:1.0"):
         super().__init__(daemon=True)
         self.master, slave = os.openpty()
         import tty
@@ -408,50 +417,73 @@ class FakeFramesPort(threading.Thread):
         name = os.path.basename(os.ttyname(slave))
         ttydir = os.path.join(board.sysfs, "class", "tty", name)
         os.makedirs(ttydir, exist_ok=True)
-        ifdir = os.path.join(board.usbdev, iface)
-        os.makedirs(ifdir, exist_ok=True)
-        os.symlink(ifdir, os.path.join(ttydir, "device"))
+        # hidraw sits below the HID device, which sits below the USB interface
+        hiddir = os.path.join(board.usbdev, iface, "0003:1D50:6197.0001")
+        os.makedirs(hiddir, exist_ok=True)
+        with open(os.path.join(hiddir, "report_descriptor"), "wb") as fh:
+            fh.write(bytes([0x06, 0x42, 0xFF, 0x09, 0x01, 0xA1, 0x01]))
+        os.symlink(hiddir, os.path.join(ttydir, "device"))
         self.link = os.path.join(board.root, "dabao-frames")
         os.symlink(os.ttyname(slave), self.link)
         self.received = []
         self.start()
 
     def run(self):
-        buf = b""
+        raw, stream = b"", b""
         while True:
             try:
-                buf += os.read(self.master, 4096)
+                raw += os.read(self.master, 4096)
             except OSError:
                 return
-            if len(buf) >= 12:
-                n = 12 + buf[8] + struct.unpack_from("<H", buf, 10)[0] + 4
-                if len(buf) >= n:
-                    req, buf = buf[:n], buf[n:]
+            while len(raw) >= 65:
+                rep, raw = raw[:65], raw[65:]
+                assert rep[0] == 0 and 1 <= rep[1] <= 63
+                stream += rep[2:2 + rep[1]]
+            if len(stream) >= 12:
+                n = 12 + stream[8] + struct.unpack_from("<H", stream, 10)[0] + 4
+                if len(stream) >= n:
+                    req, stream = stream[:n], stream[n:]
                     self.received.append(req)
                     seq = struct.unpack_from("<I", req, 4)[0]
-                    os.write(self.master, make_frame(2, seq + 1, "", b"stale") + b"\r\nnoise")
-                    os.write(self.master, make_frame(2, seq, "", b"pong:" + req[12 + req[8]:-4]))
+                    os.write(self.master, to_reports(make_frame(2, seq + 1, "", b"stale")) + bytes(64))
+                    os.write(self.master, to_reports(make_frame(2, seq, "", b"pong:" + req[12 + req[8]:-4] + bytes(100))))
+
+
+def frames_env(env, mode, iface="1-1:1.0", elsewhere=False):
+    e = env(mode=mode)
+    fp = FakeFramesPort(e.board, iface=iface)
+    if elsewhere:
+        # move the frames port's interface under another USB device
+        name = os.path.basename(os.ttyname(fp.slave))
+        link = os.path.join(e.board.sysfs, "class", "tty", name, "device")
+        usb2 = os.path.join(e.board.sysfs, "devices", "usb2", "2-1")
+        other = os.path.join(usb2, iface, "0003:1D50:6197.0002")
+        os.makedirs(other)
+        with open(os.path.join(other, "report_descriptor"), "wb") as fh:
+            fh.write(bytes([0x06, 0x42, 0xFF, 0x09, 0x01]))
+        with open(os.path.join(usb2, "idVendor"), "w") as fh:
+            fh.write("1d50\n")
+        os.unlink(link)
+        os.symlink(other, link)
+    text = e.cfg.read_text().replace("[gate]\n", f"[gate]\nframes_device = {fp.link}\nframe_timeout = 3\n")
+    e.cfg.write_text(text)
+    return e, fp
 
 
 def test_frame_round_trip(env):
-    e = env(mode="xous")
-    fp = FakeFramesPort(e.board)
-    text = e.cfg.read_text().replace("[gate]\n", f"[gate]\nframes_device = {fp.link}\nframe_timeout = 3\n")
-    e.cfg.write_text(text)
-    req = make_frame(1, 42, "org.bao.age", b"\x01")
+    e, fp = frames_env(env, "xous")
+    # a request longer than one report
+    req = make_frame(1, 42, "org.bao.age", b"\x01" * 150)
     rc, last, text = gate(e, "frame", req)
     assert rc == 0, text
     hexline = [l for l in text.split("\n") if l.startswith("FRAME ")][0]
     reply = bytes.fromhex(hexline[6:])
-    assert struct.unpack_from("<I", reply, 4)[0] == 42 and reply[12:-4] == b"pong:\x01"
+    assert struct.unpack_from("<I", reply, 4)[0] == 42 and reply[12:-4] == b"pong:" + b"\x01" * 150 + bytes(100)
     assert fp.received == [req]
 
 
 def test_frame_rejects_bad_input(env):
-    e = env(mode="xous")
-    fp = FakeFramesPort(e.board)
-    text = e.cfg.read_text().replace("[gate]\n", f"[gate]\nframes_device = {fp.link}\nframe_timeout = 3\n")
-    e.cfg.write_text(text)
+    e, fp = frames_env(env, "xous")
     ok = make_frame(1, 1, "a", b"x")
     for bad in (b"XX" + ok[2:], ok[:-1], make_frame(2, 1, "", b"x"), b""):
         rc, last, text = gate(e, "frame", bad)
@@ -459,22 +491,6 @@ def test_frame_rejects_bad_input(env):
     rc, last, _ = gate(e, "frame", b"BF" + b"\0" * 5000)
     assert rc == 1 and "TOO_LARGE" in last
     assert fp.received == []
-
-
-def frames_env(env, mode, iface="1-1:1.4", elsewhere=False):
-    e = env(mode=mode)
-    fp = FakeFramesPort(e.board, iface=iface)
-    if elsewhere:
-        # move the frames port's interface under another USB device
-        name = os.path.basename(os.ttyname(fp.slave))
-        link = os.path.join(e.board.sysfs, "class", "tty", name, "device")
-        other = os.path.join(e.board.sysfs, "devices", "usb2", "2-1", iface)
-        os.makedirs(other)
-        os.unlink(link)
-        os.symlink(other, link)
-    text = e.cfg.read_text().replace("[gate]\n", f"[gate]\nframes_device = {fp.link}\nframe_timeout = 3\n")
-    e.cfg.write_text(text)
-    return e, fp
 
 
 def test_frame_needs_xous(env):
@@ -485,5 +501,16 @@ def test_frame_needs_xous(env):
 
 def test_frame_refuses_port_on_other_device(env):
     e, fp = frames_env(env, "xous", elsewhere=True)
+    rc, last, _ = gate(e, "frame", make_frame(1, 1, "a", b"x"))
+    assert rc == 1 and "NO_DEVICE" in last and fp.received == []
+
+
+def test_frame_refuses_other_hid_interface(env):
+    # e.g. the keyboard's hidraw on firmware without the router: FIDO/keyboard usage pages
+    e, fp = frames_env(env, "xous")
+    name = os.path.basename(os.ttyname(fp.slave))
+    desc = os.path.join(os.path.realpath(os.path.join(e.board.sysfs, "class", "tty", name, "device")), "report_descriptor")
+    with open(desc, "wb") as fh:
+        fh.write(bytes([0x05, 0x01, 0x09, 0x06, 0xA1, 0x01]))  # Generic Desktop, Keyboard
     rc, last, _ = gate(e, "frame", make_frame(1, 1, "a", b"x"))
     assert rc == 1 and "NO_DEVICE" in last and fp.received == []

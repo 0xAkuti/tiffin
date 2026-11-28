@@ -25,6 +25,7 @@ import hashlib
 import json
 import os
 import re
+import select
 import signal
 import struct
 import subprocess
@@ -118,7 +119,7 @@ class Config:
             return float(s(sec, key, str(default)))
 
         self.device = s(g, "device", "/dev/dabao")
-        # Bao USB router: the Dabao's second serial port (99-dabao.rules, interface 4)
+        # Bao USB router: the Dabao's vendor HID interface (99-dabao.rules, hidraw, interface 0)
         self.frames_device = s(g, "frames_device", "/dev/dabao-frames")
         self.frame_timeout = f(g, "frame_timeout", 10.0)
         self.state_dir = s(g, "state_dir", "/var/lib/dabao-bridge")
@@ -609,7 +610,10 @@ def verb_bio_load(cfg, args, ctx):
 
 # Bao USB router frames (xous-core libs/bao-frames): magic "BF", version 1, kind, seq u32le,
 # target len u8, 0, payload len u16le, target, payload, CRC-32. The gate checks only the
-# header and length; the device checks the CRC and everything else.
+# header and length; the device checks the CRC and everything else. On the wire (hidraw) the
+# frame bytes travel in 64-byte reports: byte 0 = valid bytes (1-63), then the data.
+REPORT_LEN = 64
+REPORT_DATA = REPORT_LEN - 1
 FRAME_MAGIC = b"BF"
 FRAME_HEADER = 12
 FRAME_MAX = 4096
@@ -625,16 +629,39 @@ def frame_total(buf):
     return FRAME_HEADER + tlen + plen + 4
 
 
-def same_usb_device(cfg, a, b):
-    def usbdev(path):
-        name = os.path.basename(os.path.realpath(path))
-        iface = os.path.realpath(os.path.join(cfg.sysfs_root, "class", "tty", name, "device"))
-        return os.path.dirname(iface)
+def usb_device_dir(cfg, path):
+    """sysfs directory of the USB device a tty or hidraw node belongs to, or None."""
+    name = os.path.basename(os.path.realpath(path))
+    subsystem = "hidraw" if name.startswith("hidraw") else "tty"
+    d = os.path.realpath(os.path.join(cfg.sysfs_root, "class", subsystem, name, "device"))
+    root = os.path.realpath(cfg.sysfs_root)
+    while d.startswith(root) and d != root:
+        if os.path.exists(os.path.join(d, "idVendor")):
+            return d
+        d = os.path.dirname(d)
+    return None
 
+
+# The Bao frames interface's report descriptor starts with Usage Page (Vendor 0xFF42).
+BAO_HID_DESCRIPTOR_PREFIX = bytes([0x06, 0x42, 0xFF, 0x09, 0x01])
+
+
+def is_bao_frames_hid(cfg, path):
+    """True if the node's HID report descriptor declares the Bao frames usage page, so the
+    gate never writes to the keyboard or FIDO interface."""
+    name = os.path.basename(os.path.realpath(path))
+    subsystem = "hidraw" if name.startswith("hidraw") else "tty"
+    desc = os.path.join(cfg.sysfs_root, "class", subsystem, name, "device", "report_descriptor")
     try:
-        return usbdev(a) == usbdev(b)
+        with open(desc, "rb") as fh:
+            return fh.read(len(BAO_HID_DESCRIPTOR_PREFIX)) == BAO_HID_DESCRIPTOR_PREFIX
     except OSError:
         return False
+
+
+def same_usb_device(cfg, a, b):
+    da, db = usb_device_dir(cfg, a), usb_device_dir(cfg, b)
+    return da is not None and da == db
 
 
 def verb_frame(cfg, args, ctx):
@@ -647,8 +674,6 @@ def verb_frame(cfg, args, ctx):
     if frame_total(data) != len(data):
         raise GateError("BAD_FRAME", "frame length does not match its header")
     seq = data[4:8]
-    import serial  # pyserial
-
     with BoardLock(cfg):
         info = require_device(cfg)
         if info["mode"] != "xous":
@@ -657,40 +682,68 @@ def verb_frame(cfg, args, ctx):
             raise GateError("NO_DEVICE", f"{cfg.frames_device} not present (firmware without the USB router?)")
         if not same_usb_device(cfg, cfg.frames_device, cfg.device):
             raise GateError("NO_DEVICE", f"{cfg.frames_device} is not on the same USB device as {cfg.device}")
+        if not is_bao_frames_hid(cfg, cfg.frames_device):
+            raise GateError("NO_DEVICE", f"{cfg.frames_device} is not the Bao frames interface (firmware without the USB router?)")
         try:
-            ser = serial.Serial(cfg.frames_device, cfg.baud, timeout=0.1, write_timeout=2.0, exclusive=True)
-        except (serial.SerialException, OSError) as e:
-            raise GateError("SERIAL", f"cannot open frames port: {e.__class__.__name__}")
-        buf = bytearray()
+            fd = os.open(cfg.frames_device, os.O_RDWR | os.O_NONBLOCK | os.O_NOCTTY)
+        except OSError as e:
+            raise GateError("SERIAL", f"cannot open frames device: {e.__class__.__name__}")
         reply = None
         try:
-            ser.reset_input_buffer()
-            ser.write(data)
-            ser.flush()
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                raise GateError("BUSY", "frames device is in use")
+            # drop stale reports
+            while select.select([fd], [], [], 0)[0]:
+                try:
+                    if not os.read(fd, 4096):
+                        break
+                except BlockingIOError:
+                    break
+            for i in range(0, len(data), REPORT_DATA):
+                chunk = data[i:i + REPORT_DATA]
+                report = bytes([len(chunk)]) + chunk + bytes(REPORT_DATA - len(chunk))
+                # hidraw: report number 0 (the interface has no report IDs), then the report
+                os.write(fd, b"\0" + report)
+            raw, stream = bytearray(), bytearray()
             deadline = time.monotonic() + cfg.frame_timeout
             while reply is None and time.monotonic() < deadline:
-                buf += ser.read(4096)
+                if not select.select([fd], [], [], 0.1)[0]:
+                    continue
+                try:
+                    raw += os.read(fd, 4096)
+                except BlockingIOError:
+                    continue
+                while len(raw) >= REPORT_LEN:
+                    r, raw = raw[:REPORT_LEN], raw[REPORT_LEN:]
+                    if 1 <= r[0] <= REPORT_DATA:
+                        stream += r[1:1 + r[0]]
                 while True:
-                    i = buf.find(FRAME_MAGIC)
+                    i = stream.find(FRAME_MAGIC)
                     if i < 0:
-                        del buf[:-1]
+                        del stream[:-1]
                         break
-                    del buf[:i]
-                    n = frame_total(buf)
-                    if n is None or n > FRAME_MAX + 64 or len(buf) < n:
-                        if n is not None and n > FRAME_MAX + 64:
-                            del buf[:2]
-                            continue
+                    del stream[:i]
+                    n = frame_total(stream)
+                    if n is None:
                         break
-                    f = bytes(buf[:n])
-                    del buf[:n]
+                    if n > FRAME_MAX + 64:
+                        del stream[:2]
+                        continue
+                    if len(stream) < n:
+                        break
+                    f = bytes(stream[:n])
+                    del stream[:n]
                     if f[3] in (FRAME_OK, FRAME_ERR) and f[4:8] == seq:
                         reply = f
                         break
+        except GateError:
+            raise
         except Exception as e:
-            raise GateError("SERIAL", f"serial error: {e.__class__.__name__}")
+            raise GateError("SERIAL", f"frames device error: {e.__class__.__name__}")
         finally:
-            ser.close()
+            os.close(fd)
     if reply is None:
         raise GateError("TIMEOUT", "no reply frame from the device")
     out("FRAME " + reply.hex())
