@@ -152,6 +152,10 @@ Implemented in `services/keystore/src/platform/baosec/{store,bao}.rs`.
   - `BaoX25519Agree` (8194): X25519 with a peer public key; returns the shared secret, never
     the private key. An all-zero result (low-order peer point) is refused.
   Results: `Ok`, `NoIdentity`, `NoPermission`, `BadInput`, `NotReady` (no master secret).
+- **Sealed storage** (`BaoSeal` 8197 / `BaoUnseal` 8198, `keystore_api::bao::SealOp`): up to 256
+  bytes of an app's data encrypted under `derive(identity, "seal", purpose)` with
+  AES-256-GCM-SIV; only the same identity and purpose can unseal. The app keeps the blob
+  wherever it likes (TOTP: on the host). See `docs/totp.md`.
 
 Board results (`probe keys`): public key for `probe` is stable across a SoC reset and an
 apps reflash; purpose `other` gives a different key; agreement with a test peer matches the

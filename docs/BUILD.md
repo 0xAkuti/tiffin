@@ -18,8 +18,8 @@ No compiler is needed on the host, only Docker:
 
 ```sh
 tools/xous-build dabao dabao-console --no-timestamp --kernel-feature debug-proc
-# with the isolation probe (docs/day1.md) and the age app (docs/age.md):
-tools/xous-build dabao dabao-console bao-probe bao-age --no-timestamp --kernel-feature debug-proc
+# with the isolation probe (docs/day1.md), age (docs/age.md) and TOTP (docs/totp.md):
+tools/xous-build dabao dabao-console bao-probe bao-age bao-totp --no-timestamp --kernel-feature debug-proc
 ```
 
 Apps with an `apps-dabao/<app>/bao.app` file are signed with the developer key in
@@ -79,6 +79,10 @@ Kept as small commits on the `bao` branch of `../xous-core`, on top of the pin a
 | `feat(bao-age): serve age over usb router frames` | `bao-age` is no longer a Xous server; recipient reply carries its identity. |
 | `feat(usb-bao1x): move the usb router to binary frames on a vendor hid interface` | Frames with CRC on a "Bao frames" HID interface in place of the boot keyboard; console path unchanged. |
 | `fix(kernel): free a terminated process's address space for reuse` | `terminate()` cleared no mapping, so a freed slot could never be reused (and a failed reuse leaked the slot). See `hot-install.md`. |
+| `feat(keystore): seal and unseal app secrets under the app identity` | `BaoSeal`/`BaoUnseal` (8197/8198), AES-256-GCM-SIV under a per-identity key. |
+| `feat(bao-otp): add hotp and totp with rfc test vectors` | `libs/bao-otp`. |
+| `feat(bao-totp): add a totp app on sealed secrets` | `apps-dabao/bao-totp` (`org.bao.totp`). See `totp.md`. |
+| `feat(bao-probe): check that sealed blobs stay with their app` | `probe unseal <hex>`. Dev only. |
 
 ## Flashing
 
