@@ -1,0 +1,197 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Host library for Bao: USB router frames (docs/usb-router.md) and app manifests
+(docs/app-identity.md). Used by `tools/bao` and `tools/age-plugin-bao`.
+
+Standard library only, except manifest signature checking, which needs the `cryptography`
+package (Debian: python3-cryptography); without it `verify_manifest` reports that it could
+not check.
+"""
+import fcntl
+import hashlib
+import os
+import select
+import struct
+import subprocess
+import time
+import zlib
+
+TIMEOUT = 15.0
+DEFAULT_TRANSPORT = "hid:/dev/dabao-frames"
+FRAME_REQUEST, FRAME_OK, FRAME_ERR = 1, 2, 3
+ROUTER = "-"
+
+
+class RouterError(RuntimeError):
+    """The router answered `err <reason>`."""
+
+    def __init__(self, reason):
+        hint = {"noapp": " (no such app with usb-frames in the image)",
+                "ambiguous": " (two apps claim this id; pin one with app@<identity prefix>)"}.get(reason, "")
+        super().__init__(f"USB router: {reason}{hint}")
+        self.reason = reason
+
+
+# --- frames ---
+
+def frame_encode(kind, seq, target, payload):
+    t = target.encode("ascii")
+    body = b"BF" + bytes([1, kind]) + struct.pack("<IBBH", seq, len(t), 0, len(payload)) + t + payload
+    return body + struct.pack("<I", zlib.crc32(body))
+
+
+def frame_find(buf, seq):
+    """(reply frame for seq or None, bytes consumed). Skips noise, stale and corrupt frames."""
+    i = 0
+    while True:
+        i = buf.find(b"BF", i)
+        if i < 0 or len(buf) - i < 12:
+            return None, max(0, len(buf) - 1) if i < 0 else i
+        tlen, plen = buf[i + 8], struct.unpack_from("<H", buf, i + 10)[0]
+        n = 12 + tlen + plen + 4
+        if len(buf) - i < n:
+            return None, i
+        f = buf[i:i + n]
+        ok = zlib.crc32(f[:-4]) == struct.unpack_from("<I", f, n - 4)[0]
+        if ok and f[2] == 1 and f[3] in (FRAME_OK, FRAME_ERR) and struct.unpack_from("<I", f, 4)[0] == seq:
+            return f, i + n
+        i += n if ok else 2
+
+
+class Transport:
+    """`hid:/dev/hidrawN` (Linux hidraw, the Dabao's Bao frames interface) or
+    `board:/path/to/board` (the bridge client, `board frame`)."""
+
+    def __init__(self, spec=None):
+        spec = spec or os.environ.get("BAO_TRANSPORT", DEFAULT_TRANSPORT)
+        kind, _, arg = spec.partition(":")
+        if kind not in ("hid", "board") or not arg:
+            raise RuntimeError(f"BAO_TRANSPORT must be hid:/dev/hidrawN or board:/path, not {spec!r}")
+        self.kind, self.arg = kind, arg
+
+    def request(self, target, payload):
+        """Sends one frame to `target`; returns the reply payload or raises RouterError."""
+        seq = struct.unpack("<I", os.urandom(4))[0]
+        req = frame_encode(FRAME_REQUEST, seq, target, payload)
+        reply = self._board(req, seq) if self.kind == "board" else self._hid(req, seq)
+        if reply is None:
+            raise RuntimeError("no answer from the device")
+        data = reply[12 + reply[8]:-4]
+        if reply[3] == FRAME_ERR:
+            raise RouterError(data.decode("ascii", "replace"))
+        return data
+
+    def _board(self, req, seq):
+        p = subprocess.run([self.arg, "frame"], input=req, capture_output=True, timeout=TIMEOUT + 30)
+        out = p.stdout.decode("ascii", "replace")
+        if p.returncode != 0:
+            raise RuntimeError(f"board frame failed: {(out + p.stderr.decode('ascii', 'replace')).strip()[-200:]}")
+        for line in out.split("\n"):
+            if line.startswith("FRAME "):
+                return frame_find(bytes.fromhex(line[6:].strip()), seq)[0]
+        return None
+
+    def _hid(self, req, seq):
+        """Linux hidraw: frame bytes in 64-byte reports (byte 0 = valid bytes, 1-63)."""
+        fd = os.open(self.arg, os.O_RDWR | os.O_NONBLOCK)
+        try:
+            try:
+                # one host program at a time on the frames interface
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                raise RuntimeError(f"{self.arg} is in use by another program")
+            while select.select([fd], [], [], 0)[0]:
+                try:
+                    if not os.read(fd, 4096):
+                        break
+                except BlockingIOError:
+                    break
+            for i in range(0, len(req), 63):
+                c = req[i:i + 63]
+                # report number 0 (no report IDs), then the 64-byte report
+                os.write(fd, b"\0" + bytes([len(c)]) + c + bytes(63 - len(c)))
+            raw, stream, end = b"", b"", time.monotonic() + TIMEOUT
+            while time.monotonic() < end:
+                if not select.select([fd], [], [], 0.2)[0]:
+                    continue
+                try:
+                    raw += os.read(fd, 4096)
+                except BlockingIOError:
+                    continue
+                while len(raw) >= 64:
+                    r, raw = raw[:64], raw[64:]
+                    if 1 <= r[0] <= 63:
+                        stream += r[1:1 + r[0]]
+                f, used = frame_find(stream, seq)
+                if f is not None:
+                    return f
+                stream = stream[used:]
+            return None
+        finally:
+            os.close(fd)
+
+
+def device_apps(transport):
+    """The router's app table: list of dicts (pid, status, app_id, version, permissions,
+    identity and dev key hex prefixes)."""
+    text = transport.request(ROUTER, b"apps").decode("ascii", "replace")
+    apps = []
+    for line in text.splitlines():
+        f = line.split(" ")
+        if len(f) == 7:
+            apps.append({"pid": int(f[0]), "status": f[1], "app_id": None if f[2] == "-" else f[2],
+                         "version": int(f[3]), "permissions": int(f[4], 16),
+                         "identity": f[5], "dev_key": f[6]})
+    return apps
+
+
+# --- manifests (libs/bao-manifest) ---
+
+MANIFEST_LEN = 240
+PERMS = [("keys", 1), ("usb-frames", 2), ("user-presence", 4),
+         ("host-console", 1 << 8), ("reset", 1 << 9), ("keystore-admin", 1 << 10)]
+# what each permission means to an owner deciding whether to install
+PERM_HELP = {
+    "keys": "its own keys in the key service",
+    "usb-frames": "talk to host programs through the USB router",
+    "user-presence": "ask for a touch",
+    "host-console": "SYSTEM: the USB console, type into the host",
+    "reset": "SYSTEM: reset the chip",
+    "keystore-admin": "SYSTEM: raw key store access (wrap oracle, other key slots)",
+}
+SYSTEM_PERMS = 0xFF00
+
+
+def perm_names(bits):
+    names = [n for n, b in PERMS if bits & b]
+    unknown = bits & ~sum(b for _, b in PERMS)
+    return names + ([f"unknown:{unknown:#x}"] if unknown else [])
+
+
+def parse_manifest(m):
+    if len(m) != MANIFEST_LEN:
+        raise ValueError(f"manifest is {len(m)} bytes, not {MANIFEST_LEN}")
+    fmt, version, perms, id_len = struct.unpack_from("<4I", m, 0)
+    if fmt != 1 or not 1 <= id_len <= 64:
+        raise ValueError("unsupported manifest")
+    app_id = m[16:16 + id_len].decode("ascii")
+    d = {"format": fmt, "version": version, "permissions": perms, "app_id": app_id,
+         "dev_pubkey": m[80:112], "code_hash": m[112:176], "signature": m[176:240]}
+    d["message"] = (b"bao.app.v1\0" + struct.pack("<4I", fmt, version, perms, id_len) + m[16:16 + id_len]
+                    + d["dev_pubkey"] + d["code_hash"])
+    d["identity"] = hashlib.sha512(b"bao.id.v1\0" + d["dev_pubkey"] + struct.pack("<I", id_len)
+                                   + m[16:16 + id_len]).digest()[:32]
+    return d
+
+
+def verify_manifest(d):
+    """True / False, or None if the `cryptography` package is missing."""
+    try:
+        from cryptography.exceptions import InvalidSignature
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    except ImportError:
+        return None
+    try:
+        Ed25519PublicKey.from_public_bytes(d["dev_pubkey"]).verify(d["signature"], d["message"])
+        return True
+    except InvalidSignature:
+        return False
