@@ -80,11 +80,47 @@ class Transport:
             raise RouterError(data.decode("ascii", "replace"))
         return data
 
-    def _board(self, req, seq):
-        p = subprocess.run([self.arg, "frame"], input=req, capture_output=True, timeout=TIMEOUT + 30)
+    def request_many(self, items):
+        """Sends (target, payload) requests in order; returns their reply payloads. Through the
+        bridge this is one `frames` call instead of one SSH connection per frame."""
+        if self.kind != "board":
+            return [self.request(t, p) for t, p in items]
+        seqs = [struct.unpack("<I", os.urandom(4))[0] for _ in items]
+        reqs = [frame_encode(FRAME_REQUEST, q, t, p) for q, (t, p) in zip(seqs, items)]
+        out = self._gate("frames", b"".join(reqs))
+        frames = [bytes.fromhex(l[6:].strip()) for l in out.split("\n") if l.startswith("FRAME ")]
+        if len(frames) != len(items):
+            raise RuntimeError(f"bridge: {len(frames)} of {len(items)} replies ({out.strip().splitlines()[-1:]})")
+        replies = []
+        for q, f in zip(seqs, frames):
+            f = frame_find(f, q)[0]
+            if f is None:
+                raise RuntimeError("corrupt reply from the device")
+            data = f[12 + f[8]:-4]
+            if f[3] == FRAME_ERR:
+                raise RouterError(data.decode("ascii", "replace"))
+            replies.append(data)
+        return replies
+
+    def _gate(self, verb, data):
+        """One gate call; retried while ssh itself fails (exit 255: the gate never saw it)."""
+        for attempt in range(4):
+            try:
+                p = subprocess.run([self.arg, verb], input=data, capture_output=True, timeout=TIMEOUT + 180)
+            except subprocess.TimeoutExpired:
+                p = None
+            if p is not None and p.returncode != 255:
+                break
+            if attempt == 3:
+                raise RuntimeError("the bridge is unreachable (ssh failed four times)")
+            time.sleep(15 * (attempt + 1))
         out = p.stdout.decode("ascii", "replace")
         if p.returncode != 0:
-            raise RuntimeError(f"board frame failed: {(out + p.stderr.decode('ascii', 'replace')).strip()[-200:]}")
+            raise RuntimeError(f"board {verb} failed: {(out + p.stderr.decode('ascii', 'replace')).strip()[-200:]}")
+        return out
+
+    def _board(self, req, seq):
+        out = self._gate("frame", req)
         for line in out.split("\n"):
             if line.startswith("FRAME "):
                 return frame_find(bytes.fromhex(line[6:].strip()), seq)[0]
@@ -132,15 +168,16 @@ class Transport:
 
 def device_apps(transport):
     """The router's app table: list of dicts (pid, status, app_id, version, permissions,
-    identity and dev key hex prefixes)."""
+    identity and dev key hex prefixes, runtime: loaded by the app manager)."""
     text = transport.request(ROUTER, b"apps").decode("ascii", "replace")
     apps = []
     for line in text.splitlines():
         f = line.split(" ")
-        if len(f) == 7:
+        if len(f) in (7, 8):
             apps.append({"pid": int(f[0]), "status": f[1], "app_id": None if f[2] == "-" else f[2],
                          "version": int(f[3]), "permissions": int(f[4], 16),
-                         "identity": f[5], "dev_key": f[6]})
+                         "identity": f[5], "dev_key": f[6],
+                         "runtime": len(f) == 8 and f[7] == "runtime"})
     return apps
 
 
@@ -195,3 +232,36 @@ def verify_manifest(d):
         return True
     except InvalidSignature:
         return False
+
+
+# --- app manager (docs/hot-install.md) ---
+
+MGR_BEGIN, MGR_CHUNK, MGR_COMMIT, MGR_UNLOAD = 0x10, 0x11, 0x12, 0x13
+MGR_STATUS = {1: "bad request", 2: "image too large", 3: "bad image (or the manifest is for other code)",
+              4: "refused by the key service (signature, system permissions, or already running)",
+              5: "out of memory or process slots", 6: "not an app loaded at runtime"}
+CHUNK = 2043  # frame payload 2048 minus op and offset
+
+
+def _mgr(transport, payload):
+    r = transport.request(ROUTER, payload)
+    if not r or r[0] != 0:
+        raise RuntimeError(f"app manager: {MGR_STATUS.get(r[0] if r else -1, 'no answer')}")
+    return r[1:]
+
+
+def load_app(transport, image, manifest, progress=None):
+    """Uploads a runtime image and starts it. Returns (pid, identity)."""
+    reqs = [bytes([MGR_BEGIN]) + struct.pack("<I", len(image))]
+    reqs += [bytes([MGR_CHUNK]) + struct.pack("<I", off) + image[off:off + CHUNK] for off in range(0, len(image), CHUNK)]
+    for r in transport.request_many([(ROUTER, q) for q in reqs]):
+        if not r or r[0] != 0:
+            raise RuntimeError(f"app manager: {MGR_STATUS.get(r[0] if r else -1, 'no answer')}")
+    if progress:
+        progress(len(image), len(image))
+    r = _mgr(transport, bytes([MGR_COMMIT]) + manifest)
+    return r[0], r[1:33]
+
+
+def unload_app(transport, pid):
+    _mgr(transport, bytes([MGR_UNLOAD, pid]))

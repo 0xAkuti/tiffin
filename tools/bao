@@ -6,14 +6,17 @@
     bao info PKG                      show and check a package
     bao install PKG [--yes] [--no-flash] [--allow-downgrade] [--force]
     bao remove APP_ID [--yes] [--no-flash] [--force]
+    bao load PKG [--yes]              start an app now, without reflashing (until reboot)
+    bao unload APP_ID|PID             stop an app started with `bao load`
     bao package NAME [-o OUT]         package an app from the xous-core build output
     bao init NAME...                  set the installed apps from the build output
     bao send TARGET HEX               one raw frame to an app (developer tool)
 
-A package (.baopkg) is a zip with `app.elf`, `manifest.bin` (the developer-signed Bao
-manifest) and `bao-package.json`. Apps are installed by rebuilding the signed apps bundle and
-flashing it; the kernel and services are not touched, and apps keep their keys (keys follow
-the app identity, docs/app-identity.md).
+A package (.baopkg) is a zip with `app.elf`, `app.img` (the runtime image, for `bao load`),
+`manifest.bin` (the developer-signed Bao manifest) and `bao-package.json`. `install` puts the
+app in the signed apps bundle and reflashes (it survives reboots); `load` hands it to the
+device's app manager, which starts it at once (docs/hot-install.md). Either way the app gets
+the same keys: keys follow the app identity (docs/app-identity.md).
 
 Environment:
     BAO_TRANSPORT   hid:/dev/dabao-frames (default) or board:/path/to/tools/board
@@ -57,6 +60,7 @@ class Package:
                 meta = json.loads(z.read("bao-package.json"))
                 self.elf = z.read("app.elf")
                 self.manifest_bytes = z.read("manifest.bin")
+                self.image = z.read("app.img") if "app.img" in z.namelist() else None
         except (OSError, KeyError, zipfile.BadZipFile, ValueError) as e:
             die(f"{path}: not a Bao package ({e})")
         if meta.get("format") != 1 or not isinstance(meta.get("name"), str):
@@ -85,14 +89,28 @@ class Package:
             out(f"    {n}: {baolib.PERM_HELP.get(n, 'unknown permission')}")
 
 
+def runtime_image(elf_path):
+    """The runtime image of an ELF (bao-sign-app image, in the builder image)."""
+    work = tempfile.mkdtemp(prefix="bao-img-", dir=os.path.join(XOUS, "target"))
+    try:
+        shutil.copy(elf_path, os.path.join(work, "app.elf"))
+        tool("bao-sign-app", ["image", "/out/app.elf", "/out/app.img"], work)
+        with open(os.path.join(work, "app.img"), "rb") as fh:
+            return fh.read()
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def make_package(name, out):
     elf = os.path.join(XOUS, REL, name)
     manifest = elf + ".baoapp"
     if not os.path.exists(elf) or not os.path.exists(manifest):
         die(f"no {elf} and {manifest}: build the app with a bao.app and BAO_DEV_KEY first")
+    image = runtime_image(elf)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("bao-package.json", json.dumps({"format": 1, "name": name}))
         z.write(elf, "app.elf")
+        z.writestr("app.img", image)
         z.write(manifest, "manifest.bin")
     return Package(out)
 
@@ -229,13 +247,13 @@ def cmd_list(args):
         apps = None
         print(f"device: not reachable ({e})")
     if apps is not None:
-        print(f"{'PID':>3}  {'APP':28} {'VER':>3}  {'DEVELOPER':16}  {'IDENTITY':16}  STATUS / PERMISSIONS")
+        print(f"{'PID':>3}  {'APP':28} {'VER':>3}  {'DEVELOPER':16}  {'IDENTITY':16}  {'FROM':7}  STATUS / PERMISSIONS")
         for a in apps:
             perms = ",".join(baolib.perm_names(a["permissions"])) or "-"
             print(f"{a['pid']:>3}  {(a['app_id'] or '?'):28} {a['version']:>3}  {a['dev_key']:16}  "
-                  f"{a['identity']:16}  {a['status']} / {perms}")
+                  f"{a['identity']:16}  {'load' if a['runtime'] else 'bundle':7}  {a['status']} / {perms}")
         local = {(p.app_id, p.m["identity"][:8].hex()) for p in pkgs}
-        dev = {(a["app_id"], a["identity"]) for a in apps if a["app_id"]}
+        dev = {(a["app_id"], a["identity"]) for a in apps if a["app_id"] and not a["runtime"]}
         if pkgs and local != dev:
             print("note: the device differs from the local set (bao init, or flash the bundle again)")
     if not pkgs:
@@ -313,6 +331,68 @@ def cmd_remove(args):
     apply([p for p in pkgs if p is not target], opts, expect_absent=target.app_id)
 
 
+def cmd_load(args):
+    rest, opts = split_opts(args, ("--yes",))
+    if len(rest) != 1:
+        die("usage: bao load PKG [--yes]")
+    p = Package(rest[0])
+    print(f"Load {rest[0]} now (until the next reboot; `bao install` keeps it):")
+    p.describe()
+    if p.signature_ok is False:
+        die("the developer signature is invalid; refusing")
+    if p.m["permissions"] & baolib.SYSTEM_PERMS:
+        die("apps with system permissions can only be installed in the signed bundle (bao install)")
+    t = baolib.Transport()
+    running = [a for a in baolib.device_apps(t) if a["app_id"] == p.app_id]
+    if any(a["identity"] == p.m["identity"][:8].hex() for a in running):
+        die(f"{p.app_id} from this developer is already running; `bao unload` it first")
+    if running:
+        print(f"  WARNING: another developer's {p.app_id} is running ({running[0]['dev_key']}); host tools "
+              "that use the bare app id will see two and refuse until you pin one")
+    if not confirm(f"load {p.app_id}?", "--yes" in opts):
+        die("cancelled")
+    image = p.image or runtime_image_from_bytes(p.elf)
+    t0 = time.monotonic()
+
+    def progress(done, total):
+        print(f"\r  uploading {done * 100 // total:3d}% ({done}/{total} bytes)", end="", flush=True)
+
+    try:
+        pid, ident = baolib.load_app(t, image, p.manifest_bytes, progress)
+    except RuntimeError as e:
+        print()
+        die(str(e))
+    print()
+    if ident != p.m["identity"]:
+        die(f"the device reports identity {ident[:8].hex()}, expected {p.m['identity'][:8].hex()}")
+    print(f"bao: {p.app_id} v{p.m['version']} is running as PID {pid} "
+          f"(identity {ident[:8].hex()}, {time.monotonic() - t0:.0f} s)")
+
+
+def runtime_image_from_bytes(elf):
+    with tempfile.NamedTemporaryFile(dir=os.path.join(XOUS, "target"), suffix=".elf", delete=False) as fh:
+        fh.write(elf)
+    try:
+        return runtime_image(fh.name)
+    finally:
+        os.remove(fh.name)
+
+
+def cmd_unload(args):
+    if len(args) != 1:
+        die("usage: bao unload APP_ID|PID")
+    t = baolib.Transport()
+    loaded = [a for a in baolib.device_apps(t) if a["runtime"] and (a["app_id"] == args[0] or str(a["pid"]) == args[0])]
+    if not loaded:
+        die(f"no app started with `bao load` matches {args[0]} (bao list)")
+    for a in loaded:
+        try:
+            baolib.unload_app(t, a["pid"])
+        except RuntimeError as e:
+            die(str(e))
+        print(f"bao: stopped {a['app_id']} (PID {a['pid']})")
+
+
 def cmd_package(args):
     out = None
     if "-o" in args:
@@ -352,7 +432,7 @@ def cmd_send(args):
 
 
 COMMANDS = {"list": cmd_list, "info": cmd_info, "install": cmd_install, "remove": cmd_remove,
-            "package": cmd_package, "init": cmd_init, "send": cmd_send}
+            "load": cmd_load, "unload": cmd_unload, "package": cmd_package, "init": cmd_init, "send": cmd_send}
 
 
 def main():
