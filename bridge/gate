@@ -664,82 +664,111 @@ def same_usb_device(cfg, a, b):
     return da is not None and da == db
 
 
+FRAMES_MAX_BYTES = 1024 * 1024
+FRAMES_MAX_COUNT = 1024
+
+
+def split_frames(data):
+    """Request frames back to back; each header and length checked. Returns the list."""
+    frames, i = [], 0
+    while i < len(data):
+        f = data[i:]
+        if f[:2] != FRAME_MAGIC or len(f) < FRAME_HEADER or f[2] != 1 or f[3] != FRAME_REQUEST:
+            raise GateError("BAD_FRAME", f"frame {len(frames)} is not a Bao request frame")
+        n = frame_total(f)
+        if n > FRAME_MAX or n > len(f):
+            raise GateError("BAD_FRAME", f"frame {len(frames)} length does not match its header")
+        frames.append(bytes(f[:n]))
+        i += n
+        if len(frames) > FRAMES_MAX_COUNT:
+            raise GateError("TOO_LARGE", f"more than {FRAMES_MAX_COUNT} frames")
+    return frames
+
+
+def open_frames(cfg):
+    """The frames device, checked and locked. Call with the board lock held."""
+    info = require_device(cfg)
+    if info["mode"] != "xous":
+        raise GateError("DENIED", f"frames need Xous (mode {info['mode']})")
+    if not os.path.exists(cfg.frames_device):
+        raise GateError("NO_DEVICE", f"{cfg.frames_device} not present (firmware without the USB router?)")
+    if not same_usb_device(cfg, cfg.frames_device, cfg.device):
+        raise GateError("NO_DEVICE", f"{cfg.frames_device} is not on the same USB device as {cfg.device}")
+    if not is_bao_frames_hid(cfg, cfg.frames_device):
+        raise GateError("NO_DEVICE", f"{cfg.frames_device} is not the Bao frames interface (firmware without the USB router?)")
+    try:
+        fd = os.open(cfg.frames_device, os.O_RDWR | os.O_NONBLOCK | os.O_NOCTTY)
+    except OSError as e:
+        raise GateError("SERIAL", f"cannot open frames device: {e.__class__.__name__}")
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        raise GateError("BUSY", "frames device is in use")
+    # drop stale reports
+    while select.select([fd], [], [], 0)[0]:
+        try:
+            if not os.read(fd, 4096):
+                break
+        except BlockingIOError:
+            break
+    return fd
+
+
+def exchange(cfg, fd, data):
+    """Sends one request frame as reports; returns the reply with the same seq, or None."""
+    seq = data[4:8]
+    for i in range(0, len(data), REPORT_DATA):
+        chunk = data[i:i + REPORT_DATA]
+        report = bytes([len(chunk)]) + chunk + bytes(REPORT_DATA - len(chunk))
+        # hidraw: report number 0 (the interface has no report IDs), then the report
+        os.write(fd, b"\0" + report)
+    raw, stream = bytearray(), bytearray()
+    deadline = time.monotonic() + cfg.frame_timeout
+    while time.monotonic() < deadline:
+        if not select.select([fd], [], [], 0.1)[0]:
+            continue
+        try:
+            raw += os.read(fd, 4096)
+        except BlockingIOError:
+            continue
+        while len(raw) >= REPORT_LEN:
+            r, raw = raw[:REPORT_LEN], raw[REPORT_LEN:]
+            if 1 <= r[0] <= REPORT_DATA:
+                stream += r[1:1 + r[0]]
+        while True:
+            i = stream.find(FRAME_MAGIC)
+            if i < 0:
+                del stream[:-1]
+                break
+            del stream[:i]
+            n = frame_total(stream)
+            if n is None:
+                break
+            if n > FRAME_MAX + 64:
+                del stream[:2]
+                continue
+            if len(stream) < n:
+                break
+            f = bytes(stream[:n])
+            del stream[:n]
+            if f[3] in (FRAME_OK, FRAME_ERR) and f[4:8] == seq:
+                return f
+    return None
+
+
 def verb_frame(cfg, args, ctx):
     if args:
         raise GateError("USAGE", "frame  (one request frame on stdin)")
     data = read_stdin(FRAME_MAX)
     ctx["bytes"] = len(data)
-    if data[:2] != FRAME_MAGIC or len(data) < FRAME_HEADER or data[2] != 1 or data[3] != FRAME_REQUEST:
-        raise GateError("BAD_FRAME", "not a Bao request frame")
-    if frame_total(data) != len(data):
+    frames = split_frames(data)
+    if len(frames) != 1:
         raise GateError("BAD_FRAME", "frame length does not match its header")
-    seq = data[4:8]
     with BoardLock(cfg):
-        info = require_device(cfg)
-        if info["mode"] != "xous":
-            raise GateError("DENIED", f"frames need Xous (mode {info['mode']})")
-        if not os.path.exists(cfg.frames_device):
-            raise GateError("NO_DEVICE", f"{cfg.frames_device} not present (firmware without the USB router?)")
-        if not same_usb_device(cfg, cfg.frames_device, cfg.device):
-            raise GateError("NO_DEVICE", f"{cfg.frames_device} is not on the same USB device as {cfg.device}")
-        if not is_bao_frames_hid(cfg, cfg.frames_device):
-            raise GateError("NO_DEVICE", f"{cfg.frames_device} is not the Bao frames interface (firmware without the USB router?)")
+        fd = open_frames(cfg)
         try:
-            fd = os.open(cfg.frames_device, os.O_RDWR | os.O_NONBLOCK | os.O_NOCTTY)
-        except OSError as e:
-            raise GateError("SERIAL", f"cannot open frames device: {e.__class__.__name__}")
-        reply = None
-        try:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except OSError:
-                raise GateError("BUSY", "frames device is in use")
-            # drop stale reports
-            while select.select([fd], [], [], 0)[0]:
-                try:
-                    if not os.read(fd, 4096):
-                        break
-                except BlockingIOError:
-                    break
-            for i in range(0, len(data), REPORT_DATA):
-                chunk = data[i:i + REPORT_DATA]
-                report = bytes([len(chunk)]) + chunk + bytes(REPORT_DATA - len(chunk))
-                # hidraw: report number 0 (the interface has no report IDs), then the report
-                os.write(fd, b"\0" + report)
-            raw, stream = bytearray(), bytearray()
-            deadline = time.monotonic() + cfg.frame_timeout
-            while reply is None and time.monotonic() < deadline:
-                if not select.select([fd], [], [], 0.1)[0]:
-                    continue
-                try:
-                    raw += os.read(fd, 4096)
-                except BlockingIOError:
-                    continue
-                while len(raw) >= REPORT_LEN:
-                    r, raw = raw[:REPORT_LEN], raw[REPORT_LEN:]
-                    if 1 <= r[0] <= REPORT_DATA:
-                        stream += r[1:1 + r[0]]
-                while True:
-                    i = stream.find(FRAME_MAGIC)
-                    if i < 0:
-                        del stream[:-1]
-                        break
-                    del stream[:i]
-                    n = frame_total(stream)
-                    if n is None:
-                        break
-                    if n > FRAME_MAX + 64:
-                        del stream[:2]
-                        continue
-                    if len(stream) < n:
-                        break
-                    f = bytes(stream[:n])
-                    del stream[:n]
-                    if f[3] in (FRAME_OK, FRAME_ERR) and f[4:8] == seq:
-                        reply = f
-                        break
-        except GateError:
-            raise
+            reply = exchange(cfg, fd, frames[0])
         except Exception as e:
             raise GateError("SERIAL", f"frames device error: {e.__class__.__name__}")
         finally:
@@ -748,6 +777,32 @@ def verb_frame(cfg, args, ctx):
         raise GateError("TIMEOUT", "no reply frame from the device")
     out("FRAME " + reply.hex())
     return f"bytes={len(reply)}"
+
+
+def verb_frames(cfg, args, ctx):
+    """Several request frames in one call (uploads): each sent after the previous reply."""
+    if args:
+        raise GateError("USAGE", "frames  (request frames back to back on stdin)")
+    data = read_stdin(FRAMES_MAX_BYTES)
+    ctx["bytes"] = len(data)
+    frames = split_frames(data)
+    done = 0
+    with BoardLock(cfg):
+        fd = open_frames(cfg)
+        try:
+            for f in frames:
+                reply = exchange(cfg, fd, f)
+                if reply is None:
+                    raise GateError("TIMEOUT", f"no reply to frame {done} of {len(frames)}")
+                out("FRAME " + reply.hex())
+                done += 1
+        except GateError:
+            raise
+        except Exception as e:
+            raise GateError("SERIAL", f"frames device error: {e.__class__.__name__}")
+        finally:
+            os.close(fd)
+    return f"frames={done}"
 
 
 def verb_log(cfg, args, ctx):
@@ -786,6 +841,7 @@ VERBS = {
     "console": (verb_console, None),
     "bio-load": (verb_bio_load, None),
     "frame": (verb_frame, None),
+    "frames": (verb_frames, None),
     "log": (verb_log, 30),
     "reset": (verb_reset, None),
 }
@@ -800,6 +856,8 @@ def time_budget(cfg, verb):
         "console": base + cfg.console_timeout,
         "bio-load": base + 60 + cfg.bio_timeout,
         "frame": base + cfg.frame_timeout,
+        # an upload: up to FRAMES_MAX_COUNT round trips of milliseconds each
+        "frames": base + 120 + cfg.frame_timeout,
         "reset": base + cfg.off_seconds + cfg.boot_timeout,
     }[verb]
 

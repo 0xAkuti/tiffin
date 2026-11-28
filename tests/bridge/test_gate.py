@@ -514,3 +514,16 @@ def test_frame_refuses_other_hid_interface(env):
         fh.write(bytes([0x05, 0x01, 0x09, 0x06, 0xA1, 0x01]))  # Generic Desktop, Keyboard
     rc, last, _ = gate(e, "frame", make_frame(1, 1, "a", b"x"))
     assert rc == 1 and "NO_DEVICE" in last and fp.received == []
+
+
+def test_frames_batch(env):
+    e, fp = frames_env(env, "xous")
+    reqs = [make_frame(1, 100 + i, "org.bao.age", bytes([i]) * (50 + 40 * i)) for i in range(5)]
+    rc, last, text = gate(e, "frames", b"".join(reqs))
+    assert rc == 0 and "frames=5" in last, text
+    replies = [bytes.fromhex(l[6:]) for l in text.split("\n") if l.startswith("FRAME ")]
+    assert [struct.unpack_from("<I", r, 4)[0] for r in replies] == [100, 101, 102, 103, 104]
+    assert fp.received == reqs
+    # a bad frame anywhere refuses the whole batch before anything is sent
+    rc, last, _ = gate(e, "frames", reqs[0] + b"XX" + reqs[1][2:])
+    assert rc == 1 and "BAD_FRAME" in last and len(fp.received) == 5
