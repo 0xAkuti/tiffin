@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bao-cli"
+version = "0.1.0"
+description = "Install and use apps on Bao devices: the bao command, age-plugin-bao and bao-totp"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.9"
+dependencies = [
+    "cryptography>=41",
+    # Linux talks to the device through hidraw; elsewhere through hidapi
+    "hidapi>=0.14; sys_platform != 'linux'",
+]
+
+[project.urls]
+Repository = "https://github.com/OWNER/bao"
+
+[project.scripts]
+bao = "bao_cli.cli:main"
+age-plugin-bao = "bao_cli.age_plugin:main"
+bao-totp = "bao_cli.totp:main"
+
+[tool.setuptools]
+package-dir = { "" = "tools" }
+packages = ["bao_cli"]
+py-modules = ["baolib"]
