@@ -91,6 +91,9 @@ Kept as small commits on the `bao` branch of `../xous-core`, on top of the pin a
 | `feat(bao1x-hal): don't cache permissions of runtime apps` | `AppPermissions` asks again for runtime PIDs. |
 | `feat(tools): export runtime app images` | `bao-sign-app image`. |
 | `feat(usb-bao1x): load and unload apps at runtime` | The app manager (`manager.rs`). |
+| `feat(loader): reserve an rram region for the bao app store` | Store at the end of the kernel region, reserved for the keystore; xtask checks the kernel stays below it. See `app-store.md`. |
+| `feat(keystore): keep owner-approved apps in an rram app store` | `BaoStore` (8201): owner key, challenge, persist, remove, list, read. |
+| `feat(usb-bao1x): persist apps and start them at boot` | Manager ops 0x14-0x19; stored apps start at boot. |
 
 ## Flashing
 

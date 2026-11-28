@@ -105,7 +105,8 @@ the freed slot and the system stopped (fixed before commit: restore with `Proces
 - **Runtime apps are mapped read-write-execute in one block,** so their code isn't
   write-protected (bundle apps get per-section permissions). A loader stub inside the new
   process that maps each section with its own flags would fix it.
-- **RAM only:** a runtime app is gone after a reboot. `bao install` keeps an app.
+- **RAM only** unless kept: `bao keep` stores an app on the device, signed by the owner
+  (`docs/app-store.md`); `bao install` puts it in the signed bundle.
 - **Owner approval is on the host only.** Any program that can open the frames interface can
   load apps; they get only their own keys and no system permissions. A touch per load
   (`user-presence`) is the fix.

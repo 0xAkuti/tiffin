@@ -16,6 +16,9 @@ bao init dabao-console bao-probe bao-age   # record what the device runs today
 bao send org.bao.age 01          # developer: one raw frame
 bao load bao-age.baopkg          # start an app now without reflashing (docs/hot-install.md)
 bao unload org.bao.age
+bao owner init && bao owner enroll   # once (docs/app-store.md)
+bao keep bao-age.baopkg          # load and keep: starts at every boot, owner-signed
+bao forget org.bao.age
 ```
 
 Host library: `tools/baolib.py` (frames, transport, manifests), shared with
