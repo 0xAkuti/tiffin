@@ -381,3 +381,109 @@ def test_bio_load_size_cap(env):
     e = env(mode="xous")
     rc, last, _ = gate(e, "bio-load", b"\x00" * 0xF01)
     assert last.startswith("ERR TOO_LARGE")
+
+
+# -- frames (Bao USB router, docs/usb-router.md) ---------------------------
+
+import struct  # noqa: E402
+import zlib  # noqa: E402
+
+
+def make_frame(kind, seq, target, payload):
+    t = target.encode()
+    body = b"BF" + bytes([1, kind]) + struct.pack("<IBBH", seq, len(t), 0, len(payload)) + t + payload
+    return body + struct.pack("<I", zlib.crc32(body))
+
+
+class FakeFramesPort(threading.Thread):
+    """A second pty standing in for /dev/dabao-frames on the same USB device; answers each
+    request with a stale reply (other seq), noise, then the real one."""
+
+    def __init__(self, board, iface="1-1:1.4"):
+        super().__init__(daemon=True)
+        self.master, slave = os.openpty()
+        import tty
+        tty.setraw(slave)
+        self.slave = slave
+        name = os.path.basename(os.ttyname(slave))
+        ttydir = os.path.join(board.sysfs, "class", "tty", name)
+        os.makedirs(ttydir, exist_ok=True)
+        ifdir = os.path.join(board.usbdev, iface)
+        os.makedirs(ifdir, exist_ok=True)
+        os.symlink(ifdir, os.path.join(ttydir, "device"))
+        self.link = os.path.join(board.root, "dabao-frames")
+        os.symlink(os.ttyname(slave), self.link)
+        self.received = []
+        self.start()
+
+    def run(self):
+        buf = b""
+        while True:
+            try:
+                buf += os.read(self.master, 4096)
+            except OSError:
+                return
+            if len(buf) >= 12:
+                n = 12 + buf[8] + struct.unpack_from("<H", buf, 10)[0] + 4
+                if len(buf) >= n:
+                    req, buf = buf[:n], buf[n:]
+                    self.received.append(req)
+                    seq = struct.unpack_from("<I", req, 4)[0]
+                    os.write(self.master, make_frame(2, seq + 1, "", b"stale") + b"\r\nnoise")
+                    os.write(self.master, make_frame(2, seq, "", b"pong:" + req[12 + req[8]:-4]))
+
+
+def test_frame_round_trip(env):
+    e = env(mode="xous")
+    fp = FakeFramesPort(e.board)
+    text = e.cfg.read_text().replace("[gate]\n", f"[gate]\nframes_device = {fp.link}\nframe_timeout = 3\n")
+    e.cfg.write_text(text)
+    req = make_frame(1, 42, "org.bao.age", b"\x01")
+    rc, last, text = gate(e, "frame", req)
+    assert rc == 0, text
+    hexline = [l for l in text.split("\n") if l.startswith("FRAME ")][0]
+    reply = bytes.fromhex(hexline[6:])
+    assert struct.unpack_from("<I", reply, 4)[0] == 42 and reply[12:-4] == b"pong:\x01"
+    assert fp.received == [req]
+
+
+def test_frame_rejects_bad_input(env):
+    e = env(mode="xous")
+    fp = FakeFramesPort(e.board)
+    text = e.cfg.read_text().replace("[gate]\n", f"[gate]\nframes_device = {fp.link}\nframe_timeout = 3\n")
+    e.cfg.write_text(text)
+    ok = make_frame(1, 1, "a", b"x")
+    for bad in (b"XX" + ok[2:], ok[:-1], make_frame(2, 1, "", b"x"), b""):
+        rc, last, text = gate(e, "frame", bad)
+        assert rc == 1 and ("BAD_FRAME" in last or "EMPTY" in last), (bad, last)
+    rc, last, _ = gate(e, "frame", b"BF" + b"\0" * 5000)
+    assert rc == 1 and "TOO_LARGE" in last
+    assert fp.received == []
+
+
+def frames_env(env, mode, iface="1-1:1.4", elsewhere=False):
+    e = env(mode=mode)
+    fp = FakeFramesPort(e.board, iface=iface)
+    if elsewhere:
+        # move the frames port's interface under another USB device
+        name = os.path.basename(os.ttyname(fp.slave))
+        link = os.path.join(e.board.sysfs, "class", "tty", name, "device")
+        other = os.path.join(e.board.sysfs, "devices", "usb2", "2-1", iface)
+        os.makedirs(other)
+        os.unlink(link)
+        os.symlink(other, link)
+    text = e.cfg.read_text().replace("[gate]\n", f"[gate]\nframes_device = {fp.link}\nframe_timeout = 3\n")
+    e.cfg.write_text(text)
+    return e, fp
+
+
+def test_frame_needs_xous(env):
+    e, fp = frames_env(env, "bootloader")
+    rc, last, _ = gate(e, "frame", make_frame(1, 1, "a", b"x"))
+    assert rc == 1 and "DENIED" in last and fp.received == []
+
+
+def test_frame_refuses_port_on_other_device(env):
+    e, fp = frames_env(env, "xous", elsewhere=True)
+    rc, last, _ = gate(e, "frame", make_frame(1, 1, "a", b"x"))
+    assert rc == 1 and "NO_DEVICE" in last and fp.received == []

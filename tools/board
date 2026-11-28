@@ -7,6 +7,7 @@
 #   tools/board flash FILE.uf2 [MORE.uf2 ...]   # several files are concatenated (UF2 allows it)
 #   tools/board flash-build [XOUS_TARGET_DIR]   # loader.uf2 + xous.uf2 + apps.uf2 in one go
 #   tools/board console LINE...
+#   tools/board frame < request.bin             # one USB router frame (docs/usb-router.md)
 #   tools/board bio-load FILE.bin [--quantum 350MHz] [--pads PC0,PC2]
 #   tools/board bio-load --clear
 #   tools/board log [N]
@@ -19,7 +20,7 @@ HOST="${DABAO_HOST:-dabao-host}"
 SSH_OPTS=(-T -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15
           -o ServerAliveCountMax=4 -o ForwardAgent=no -o ClearAllForwardings=yes)
 
-usage() { sed -n '3,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '3,16p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 gate() { ssh "${SSH_OPTS[@]}" "$HOST" -- "$@"; }
 
 check_uf2() {
@@ -49,6 +50,9 @@ case $verb in
     console)
         [[ $# -ge 1 ]] || usage
         gate console "$*" </dev/null ;;
+    frame)
+        [[ $# -eq 0 ]] || usage
+        gate frame ;;
     flash)
         [[ $# -ge 1 ]] || usage
         for f in "$@"; do check_uf2 "$f"; done

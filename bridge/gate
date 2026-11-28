@@ -118,6 +118,9 @@ class Config:
             return float(s(sec, key, str(default)))
 
         self.device = s(g, "device", "/dev/dabao")
+        # Bao USB router: the Dabao's second serial port (99-dabao.rules, interface 4)
+        self.frames_device = s(g, "frames_device", "/dev/dabao-frames")
+        self.frame_timeout = f(g, "frame_timeout", 10.0)
         self.state_dir = s(g, "state_dir", "/var/lib/dabao-bridge")
         self.spool_dir = s(g, "spool_dir", "/var/lib/dabao-bridge/spool")
         self.log_file = s(g, "log_file", "/var/log/dabao-bridge/gate.log")
@@ -604,6 +607,96 @@ def verb_bio_load(cfg, args, ctx):
     return "cleared" if clear else f"bytes={len(data)} sha256={ctx['sha256']}"
 
 
+# Bao USB router frames (xous-core libs/bao-frames): magic "BF", version 1, kind, seq u32le,
+# target len u8, 0, payload len u16le, target, payload, CRC-32. The gate checks only the
+# header and length; the device checks the CRC and everything else.
+FRAME_MAGIC = b"BF"
+FRAME_HEADER = 12
+FRAME_MAX = 4096
+FRAME_REQUEST, FRAME_OK, FRAME_ERR = 1, 2, 3
+
+
+def frame_total(buf):
+    """Total length of the frame starting at buf[0], or None if the header is incomplete."""
+    if len(buf) < FRAME_HEADER:
+        return None
+    tlen = buf[8]
+    (plen,) = struct.unpack_from("<H", buf, 10)
+    return FRAME_HEADER + tlen + plen + 4
+
+
+def same_usb_device(cfg, a, b):
+    def usbdev(path):
+        name = os.path.basename(os.path.realpath(path))
+        iface = os.path.realpath(os.path.join(cfg.sysfs_root, "class", "tty", name, "device"))
+        return os.path.dirname(iface)
+
+    try:
+        return usbdev(a) == usbdev(b)
+    except OSError:
+        return False
+
+
+def verb_frame(cfg, args, ctx):
+    if args:
+        raise GateError("USAGE", "frame  (one request frame on stdin)")
+    data = read_stdin(FRAME_MAX)
+    ctx["bytes"] = len(data)
+    if data[:2] != FRAME_MAGIC or len(data) < FRAME_HEADER or data[2] != 1 or data[3] != FRAME_REQUEST:
+        raise GateError("BAD_FRAME", "not a Bao request frame")
+    if frame_total(data) != len(data):
+        raise GateError("BAD_FRAME", "frame length does not match its header")
+    seq = data[4:8]
+    import serial  # pyserial
+
+    with BoardLock(cfg):
+        info = require_device(cfg)
+        if info["mode"] != "xous":
+            raise GateError("DENIED", f"frames need Xous (mode {info['mode']})")
+        if not os.path.exists(cfg.frames_device):
+            raise GateError("NO_DEVICE", f"{cfg.frames_device} not present (firmware without the USB router?)")
+        if not same_usb_device(cfg, cfg.frames_device, cfg.device):
+            raise GateError("NO_DEVICE", f"{cfg.frames_device} is not on the same USB device as {cfg.device}")
+        try:
+            ser = serial.Serial(cfg.frames_device, cfg.baud, timeout=0.1, write_timeout=2.0, exclusive=True)
+        except (serial.SerialException, OSError) as e:
+            raise GateError("SERIAL", f"cannot open frames port: {e.__class__.__name__}")
+        buf = bytearray()
+        reply = None
+        try:
+            ser.reset_input_buffer()
+            ser.write(data)
+            ser.flush()
+            deadline = time.monotonic() + cfg.frame_timeout
+            while reply is None and time.monotonic() < deadline:
+                buf += ser.read(4096)
+                while True:
+                    i = buf.find(FRAME_MAGIC)
+                    if i < 0:
+                        del buf[:-1]
+                        break
+                    del buf[:i]
+                    n = frame_total(buf)
+                    if n is None or n > FRAME_MAX + 64 or len(buf) < n:
+                        if n is not None and n > FRAME_MAX + 64:
+                            del buf[:2]
+                            continue
+                        break
+                    f = bytes(buf[:n])
+                    del buf[:n]
+                    if f[3] in (FRAME_OK, FRAME_ERR) and f[4:8] == seq:
+                        reply = f
+                        break
+        except Exception as e:
+            raise GateError("SERIAL", f"serial error: {e.__class__.__name__}")
+        finally:
+            ser.close()
+    if reply is None:
+        raise GateError("TIMEOUT", "no reply frame from the device")
+    out("FRAME " + reply.hex())
+    return f"bytes={len(reply)}"
+
+
 def verb_log(cfg, args, ctx):
     n = 50
     if len(args) > 1:
@@ -639,6 +732,7 @@ VERBS = {
     "flash": (verb_flash, None),  # computed from config
     "console": (verb_console, None),
     "bio-load": (verb_bio_load, None),
+    "frame": (verb_frame, None),
     "log": (verb_log, 30),
     "reset": (verb_reset, None),
 }
@@ -652,6 +746,7 @@ def time_budget(cfg, verb):
         "flash": base + 60 + cfg.upload_timeout + 3 * cfg.boot_timeout + cfg.off_seconds,
         "console": base + cfg.console_timeout,
         "bio-load": base + 60 + cfg.bio_timeout,
+        "frame": base + cfg.frame_timeout,
         "reset": base + cfg.off_seconds + cfg.boot_timeout,
     }[verb]
 

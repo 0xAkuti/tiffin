@@ -34,6 +34,7 @@ one hub port's power-control file. It never hands input to a shell.
 | `flash <name>.uf2` | UF2 on stdin | Validates **every** block (magics, Baochip-1x family `0xa7d76373`, payload size, address inside the RRAM range boot1 accepts) and the size cap before touching the board. Gets the board into boot1, uploads with `uf2send.py`, sends `boot`, waits for Xous to enumerate. Several UF2 files may be concatenated into one upload. |
 | `console <line>` | — | Sends one line (printable ASCII, max 256 bytes), returns output until 1.5 s idle or 10 s. In boot1, only an allowlist of read-only commands plus `boot`/`reset` is accepted (see below). |
 | `bio-load [--clear] [--quantum F] [--pads PX0,PX1]` | BIO `.bin` on stdin | Runs `bio_loader.py` (needs Xous with dabao-console running). Max 3840 bytes. |
+| `frame` | one Bao USB router request frame on stdin | Xous only. Writes it to `/dev/dabao-frames` (the second serial port, which must be on the same USB device as `/dev/dabao`), prints the reply with the same seq as `FRAME <hex>`. Max 4096 bytes; checks the frame header and length, the device checks the rest (`docs/usb-router.md`). |
 | `log [n]` | — | Last n (max 500) lines of the gate's JSON log. |
 | `reset` | — | Power-cycles the configured hub port; `ERR NOT_CONFIGURED` otherwise. |
 
