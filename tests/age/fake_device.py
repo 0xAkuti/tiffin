@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Stands in for `tools/board console LINE` with a Dabao running bao-age: answers
-`age recipient` and `age unwrap SHARE BODY` like dabao-console does, with a fixed test key."""
+"""Stands in for `tools/board console LINE` with a Dabao running bao-age: answers USB router
+frames for `org.bao.age` like the device does, with a fixed test key."""
+import base64
 import sys
 
 from cryptography.exceptions import InvalidTag
@@ -13,49 +14,35 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 KEY = X25519PrivateKey.from_private_bytes(bytes(range(32)))
 PK = KEY.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
-CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+APP_IDENTITY = bytes(range(100, 132))
+TARGETS = ("org.bao.age", "org.bao.age@" + APP_IDENTITY.hex())
 
 
-def bech32(hrp, data):
-    acc = bits = 0
-    d5 = []
-    for b in data:
-        acc, bits = acc << 8 | b, bits + 8
-        while bits >= 5:
-            bits -= 5
-            d5.append(acc >> bits & 31)
-    if bits:
-        d5.append(acc << (5 - bits) & 31)
-    chk = 1
-    for v in [ord(c) >> 5 for c in hrp] + [0] + [ord(c) & 31 for c in hrp] + d5 + [0] * 6:
-        top = chk >> 25
-        chk = (chk & 0x1FFFFFF) << 5 ^ v
-        for i, g in enumerate((0x3B6A57B2, 0x26508E6D, 0x1EA119FA, 0x3D4233DD, 0x2A1462B3)):
-            chk ^= g if (top >> i) & 1 else 0
-    chk ^= 1
-    return hrp + "1" + "".join(CHARSET[v] for v in d5) + "".join(CHARSET[chk >> 5 * (5 - i) & 31] for i in range(6))
-
-
-def answer(words):
-    if words == ["age", "recipient"]:
-        return "recipient " + bech32("age", PK)
-    if len(words) == 4 and words[:2] == ["age", "unwrap"]:
-        share, body = bytes.fromhex(words[2]), bytes.fromhex(words[3])
+def answer(payload):
+    """The age app's reply to one frame payload."""
+    if payload == b"\x01":
+        return b"\x00" + PK + APP_IDENTITY
+    if len(payload) == 65 and payload[0] == 2:
+        share, body = payload[1:33], payload[33:]
         shared = KEY.exchange(X25519PublicKey.from_public_bytes(share)) if any(share) else b"\0" * 32
         if not any(shared):
-            return "error BadInput"
+            return b"\x04"  # the key service refuses low-order shares: BadInput
         wrap = HKDF(SHA256(), 32, share + PK, b"age-encryption.org/v1/X25519").derive(shared)
         try:
-            return "file-key " + ChaCha20Poly1305(wrap).decrypt(b"\0" * 12, body, None).hex()
+            return b"\x00" + ChaCha20Poly1305(wrap).decrypt(b"\0" * 12, body, None)
         except InvalidTag:
-            return "error NotMine"
-    return "error BadInput"
+            return b"\x01"
+    return b"\x04"
 
 
 if __name__ == "__main__":
     assert sys.argv[1] == "console"
-    line = sys.argv[2]
-    print(f"{line}[console] {line}")
-    print("age: " + answer(line.split()))
-    print()
+    words = sys.argv[2].split(" ")
+    assert words[0] == "~bao" and len(words) == 4
+    print("[console] some unrelated console output")
+    if words[2] not in TARGETS:
+        print(f"\r\n~bao {words[1]} err noapp\r")
+    else:
+        r = answer(base64.b64decode(words[3]))
+        print(f"\r\n~bao {words[1]} ok {len(r)} {base64.b64encode(r).decode()}\r")
     print("OK console mode=xous bytes=100")

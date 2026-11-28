@@ -86,14 +86,14 @@ class AgePlugin(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.dev = plugin.Device(transport())
-        cls.pk = cls.dev.recipient()
-        cls.identity = plugin.identity_string(cls.pk)
+        cls.pk, cls.app_identity = cls.dev.recipient()
+        cls.identity = plugin.identity_string(cls.pk, cls.app_identity)
 
     def test_bech32_roundtrip(self):
         r = plugin.bech32_encode("age", self.pk)
         self.assertTrue(r.startswith("age1"))
         self.assertEqual(plugin.recipient_key(r), self.pk)
-        self.assertEqual(plugin.identity_key(self.identity), self.pk)
+        self.assertEqual(plugin.identity_parse(self.identity), (self.pk, self.app_identity))
         self.assertTrue(self.identity.startswith("AGE-PLUGIN-BAO-1"))
 
     def test_unwraps_own_stanza_among_others(self):
@@ -117,9 +117,17 @@ class AgePlugin(unittest.TestCase):
         self.assertEqual(run_plugin(self.identity, [[(args, body)]]), [])
 
     def test_wrong_identity(self):
-        other = plugin.identity_string(raw(X25519PrivateKey.generate().public_key()))
+        other = plugin.identity_string(raw(X25519PrivateKey.generate().public_key()), self.app_identity)
         cmds = run_plugin(other, [[x25519_stanza(self.pk, os.urandom(16))]])
         self.assertEqual(cmds[0][0], ["error", "identity", "0"])
+        self.assertEqual(len(cmds), 1)
+
+    def test_wrong_app_identity(self):
+        # pinned to an app identity the device doesn't have: the router finds no such app
+        other = plugin.identity_string(self.pk, bytes(32))
+        cmds = run_plugin(other, [[x25519_stanza(self.pk, os.urandom(16))]])
+        self.assertEqual(cmds[0][0], ["error", "identity", "0"])
+        self.assertIn(b"noapp", cmds[0][1])
         self.assertEqual(len(cmds), 1)
 
     def test_low_order_share_refused(self):

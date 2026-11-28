@@ -10,9 +10,10 @@ the stanza and returns only the 16-byte file key; the private key never leaves i
     age -r age1... -o file.age file          # anyone encrypts, plain age
     age -d -i bao.txt file.age > file        # age runs this plugin to decrypt
 
-Put this file on PATH as `age-plugin-bao`. The device is reached through BAO_TRANSPORT:
+Put this file on PATH as `age-plugin-bao`. It talks to the device's age app (`org.bao.age`)
+through the USB router on the Dabao's serial port, set by BAO_TRANSPORT:
 
-    serial:/dev/ttyACM0       the dabao-console serial port (default)
+    serial:/dev/ttyACM0       the Dabao's serial port (default)
     board:/path/to/board      the bridge client, `board console LINE` (remote development)
 
 Standard library only.
@@ -30,7 +31,6 @@ import tty
 HRP = "age-plugin-bao-"
 CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
 TIMEOUT = 15.0
-AGE_LINE = re.compile(r"^age: (\S+)(?: (.*))?$")
 
 
 # --- Bech32 (BIP 173, without the 90 character limit, as age uses it) ---
@@ -85,15 +85,17 @@ def bech32_decode(s):
     return hrp, bytes(_convert(d5[:-6], 5, 8, False))
 
 
-def identity_string(pk):
-    return bech32_encode(HRP, pk).upper()
+def identity_string(pk, app_identity):
+    """The plugin identity: the device's X25519 public key and the age app's identity."""
+    return bech32_encode(HRP, pk + app_identity).upper()
 
 
-def identity_key(s):
+def identity_parse(s):
+    """(public key, app identity) of a plugin identity."""
     hrp, data = bech32_decode(s)
-    if hrp != HRP or len(data) != 32:
+    if hrp != HRP or len(data) != 64:
         raise ValueError("not an age-plugin-bao identity")
-    return data
+    return data[:32], data[32:]
 
 
 def recipient_key(s):
@@ -103,23 +105,40 @@ def recipient_key(s):
     return data
 
 
-# --- Transport to the device ---
+# --- Transport to the device: USB router frames (docs/usb-router.md) ---
+
+APP_ID = "org.bao.age"
+OP_RECIPIENT, OP_UNWRAP = 1, 2
+ST_OK, ST_NOT_MINE = 0, 1
+ST_NAMES = {3: "NoKey", 4: "BadInput"}
+
 
 class Device:
-    def __init__(self, spec):
+    def __init__(self, spec, target=APP_ID):
         kind, _, arg = spec.partition(":")
         if kind not in ("serial", "board") or not arg:
             raise RuntimeError(f"BAO_TRANSPORT must be serial:/dev/... or board:/path, not {spec!r}")
-        self.kind, self.arg = kind, arg
+        self.kind, self.arg, self.target = kind, arg, target
 
-    def call(self, line):
-        """Sends one console line; returns (verb, rest) of the first `age:` reply line."""
-        text = self._board(line) if self.kind == "board" else self._serial(line)
+    def request(self, payload):
+        """Sends one frame to the age app; returns its reply payload."""
+        seq = os.urandom(4).hex()
+        line = f"~bao {seq} {self.target} {base64.b64encode(payload).decode()}"
+        text = self._board(line) if self.kind == "board" else self._serial(line, seq)
         for raw in text.replace("\r", "\n").split("\n"):
-            m = AGE_LINE.match(raw.strip())
-            if m:
-                return m.group(1), m.group(2) or ""
-        raise RuntimeError("no answer from the device (is bao-age in the image?)")
+            words = raw.strip().split(" ")
+            if words[:2] != ["~bao", seq]:
+                continue
+            if len(words) == 5 and words[2] == "ok":
+                data = base64.b64decode(words[4], validate=True)
+                if len(data) != int(words[3]):
+                    raise RuntimeError("truncated reply from the device")
+                return data
+            if len(words) == 4 and words[2] == "err":
+                hint = {"noapp": " (is bao-age in the image?)"}.get(words[3], "")
+                raise RuntimeError(f"USB router: {words[3]}{hint}")
+            raise RuntimeError("malformed reply from the device")
+        raise RuntimeError("no answer from the device")
 
     def _board(self, line):
         p = subprocess.run([self.arg, "console", line], capture_output=True, text=True, timeout=TIMEOUT + 30)
@@ -127,43 +146,50 @@ class Device:
             raise RuntimeError(f"board console failed: {(p.stdout + p.stderr).strip()[-200:]}")
         return p.stdout
 
-    def _serial(self, line):
+    def _serial(self, line, seq):
         fd = os.open(self.arg, os.O_RDWR | os.O_NOCTTY)
         try:
             tty.setraw(fd)
             termios.tcflush(fd, termios.TCIFLUSH)
             os.write(fd, line.encode("ascii") + b"\r")
             buf, end = b"", time.monotonic() + TIMEOUT
+            mark = f"~bao {seq} ".encode()
             while time.monotonic() < end:
                 r, _, _ = select.select([fd], [], [], 0.2)
                 if r:
                     buf += os.read(fd, 4096)
-                    lines = buf.decode("utf-8", "replace").replace("\r", "\n").split("\n")
-                    # a complete `age:` line ends the exchange
-                    if any(AGE_LINE.match(l.strip()) for l in lines[:-1]):
+                    # our reply line, complete
+                    i = buf.find(mark)
+                    if i >= 0 and re.search(rb"[\r\n]", buf[i:]):
                         break
-            return buf.decode("utf-8", "replace")
+            return buf.decode("ascii", "replace")
         finally:
             os.close(fd)
 
     def recipient(self):
-        verb, rest = self.call("age recipient")
-        if verb != "recipient":
-            raise RuntimeError(f"device: {verb} {rest}")
-        return recipient_key(rest)
+        """(X25519 public key, app identity) of the age app."""
+        r = self.request(bytes([OP_RECIPIENT]))
+        if len(r) != 65 or r[0] != ST_OK:
+            raise RuntimeError(f"device: {ST_NAMES.get(r[0], r[0]) if r else 'empty reply'}")
+        return r[1:33], r[33:]
 
     def unwrap(self, share, body):
         """The file key, or None if the stanza is not for this device."""
-        verb, rest = self.call(f"age unwrap {share.hex()} {body.hex()}")
-        if verb == "file-key" and re.fullmatch(r"[0-9a-f]{32}", rest):
-            return bytes.fromhex(rest)
-        if verb == "error" and rest == "NotMine":
+        r = self.request(bytes([OP_UNWRAP]) + share + body)
+        if len(r) == 17 and r[0] == ST_OK:
+            return r[1:]
+        if r == bytes([ST_NOT_MINE]):
             return None
-        raise RuntimeError(f"device: {verb} {rest}")
+        raise RuntimeError(f"device: {ST_NAMES.get(r[0], r[0]) if r else 'empty reply'}")
 
 
-def device():
-    return Device(os.environ.get("BAO_TRANSPORT", "serial:/dev/ttyACM0"))
+def device(app_identity=None):
+    """The age app; pinned to `app_identity` if given (docs/usb-router.md). Without a pin,
+    BAO_AGE_TARGET may name it, e.g. org.bao.age@1a2b3c4d when two apps claim the id."""
+    target = os.environ.get("BAO_AGE_TARGET", APP_ID)
+    if app_identity is not None:
+        target = f"{APP_ID}@{app_identity.hex()}"
+    return Device(os.environ.get("BAO_TRANSPORT", "serial:/dev/ttyACM0"), target)
 
 
 # --- age plugin protocol (age-plugin specification, identity-v1) ---
@@ -226,19 +252,21 @@ def identity_v1(inp, out):
         # anything else (grease, later extensions) is ignored, as the spec asks
 
     try:
-        keys = [identity_key(i) for i in identities]
+        parsed = [identity_parse(i) for i in identities]
     except ValueError as e:
         send(inp, out, ["error", "identity", "0"], str(e).encode())
         write_stanza(out, ["done"])
         return
+    # one Dabao per plugin run: the first identity (age passes ours only)
+    pk, app_identity = parsed[0]
     try:
-        dev = device()
-        dev_key = dev.recipient()
+        dev = device(app_identity)
+        dev_key, dev_identity = dev.recipient()
     except Exception as e:
-        send(inp, out, ["error", "internal"], f"Dabao: {e}".encode())
+        send(inp, out, ["error", "identity", "0"], f"Dabao: {e}".encode())
         write_stanza(out, ["done"])
         return
-    if dev_key not in keys:
+    if (dev_key, dev_identity) != (pk, app_identity):
         send(inp, out, ["error", "identity", "0"], b"the connected Dabao does not hold this identity")
         write_stanza(out, ["done"])
         return
@@ -273,20 +301,31 @@ def recipient_v1(inp, out):
 
 
 def main():
-    args = sys.argv[1:]
+    try:
+        run(sys.argv[1:])
+    except RuntimeError as e:
+        hint = ""
+        if "ambiguous" in str(e):
+            hint = ("\nTwo apps claim org.bao.age. Pick the one signed by the key you trust, e.g.\n"
+                    "BAO_AGE_TARGET=org.bao.age@<identity prefix> age-plugin-bao --identity")
+        sys.exit(f"age-plugin-bao: {e}{hint}")
+
+
+def run(args):
     if args == ["--age-plugin=identity-v1"]:
         identity_v1(sys.stdin, sys.stdout)
     elif args == ["--age-plugin=recipient-v1"]:
         recipient_v1(sys.stdin, sys.stdout)
     elif args == ["--identity"]:
-        pk = device().recipient()
+        pk, app_identity = device().recipient()
         recipient = bech32_encode("age", pk)
         print(f"# created: {time.strftime('%Y-%m-%dT%H:%M:%S%z')}")
+        print(f"# app: {APP_ID}@{app_identity.hex()}")
         print(f"# recipient: {recipient}")
-        print(identity_string(pk))
+        print(identity_string(pk, app_identity))
         print(f"Recipient: {recipient}", file=sys.stderr)
     elif args == ["--recipient"]:
-        print(bech32_encode("age", device().recipient()))
+        print(bech32_encode("age", device().recipient()[0]))
     else:
         sys.exit(__doc__)
 
