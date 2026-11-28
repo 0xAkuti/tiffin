@@ -1,91 +1,103 @@
 # bao CLI
 
-Status: working on the board through the bridge (2026-11-28).
-
-`tools/bao` manages which apps a Dabao runs. Using an app is the job of that app's own host
-tool (`age` with `age-plugin-bao`, later a TOTP client), which talks to it through the USB
-router (`docs/usb-router.md`).
+Status: working on the board (2026-11-28). The design of the whole app system is in
+`docs/apps.md`.
 
 ```sh
-bao list                         # what the device runs, from the router's app table
-bao info bao-age.baopkg          # show and check a package
-bao install bao-age.baopkg       # check, confirm, rebuild the bundle, flash, verify
-bao remove org.bao.probe
-bao package bao-age              # developer: package an app from the xous-core build
-bao init dabao-console bao-probe bao-age   # record what the device runs today
-bao send org.bao.age 01          # developer: one raw frame
-bao load bao-age.baopkg          # start an app now without reflashing (docs/hot-install.md)
-bao unload org.bao.age
-bao owner init && bao owner enroll   # once (docs/app-store.md)
-bao keep bao-age.baopkg          # load and keep: starts at every boot, owner-signed
-bao forget org.bao.age
+pipx install git+https://github.com/OWNER/bao    # bao, age-plugin-bao, bao-totp
+bao doctor                       # finds the device and checks everything the CLI needs
+bao search [WORDS]               # apps in your indexes
+bao info totp                    # show and check, without installing
+bao install totp                 # stays on the device, starts at every boot
+bao install ./notes-0.1.0.baopkg --ram      # until the next reboot
+bao update                       # newer releases of what you installed from a source
+bao remove org.bao.totp
+bao list
 ```
 
-Host library: `tools/baolib.py` (frames, transport, manifests), shared with
-`age-plugin-bao`. Standard library plus `python3-cryptography` for signature checks.
+A source is a `.baopkg` file, an https URL, `github:OWNER/REPO[@TAG][#APP]` (a GitHub
+release's `.baopkg` asset), or an app name from an index. From this checkout without
+installing: `tools/bao …` (same for `tools/age-plugin-bao`, `tools/bao-totp`).
 
-## Packages
+## Finding the device
 
-A `.baopkg` is a zip: `app.elf`, `app.img` (the runtime image for `bao load`), `manifest.bin`
-(the 240-byte developer-signed Bao manifest,
-`docs/app-identity.md`) and `bao-package.json` (`{"format": 1, "name": "<program name>"}`).
-`bao package NAME` builds one from `xous-core/target/.../release/NAME` and `NAME.baoapp`.
+No configuration: on Linux the CLI looks for the hidraw node whose report descriptor is the
+Bao frames interface (usage page 0xFF42); elsewhere it asks hidapi for `1d50:6197` with that
+usage page. `bao doctor` reports what it found. Linux gives hidraw nodes to root only by
+default; `bao doctor` prints the one-line udev rule that lets the logged-in user use the
+device (`TAG+="uaccess"`). `BAO_TRANSPORT` overrides: `hid:/dev/hidrawN`, `usb:<hidapi path>`,
+or `board:/path/to/tools/board` (the development bridge).
 
 ## Install
 
-`bao install` puts an app in the signed apps bundle, so it survives reboots; `bao load` starts
-it at once without reflashing, until the next reboot (`docs/hot-install.md`). Installing means
-rebuilding the signed apps bundle and flashing it. The loader, kernel and
-services stay as they are, and apps keep their keys: keys follow the app identity
-(developer key + app id), not the app's position in the bundle.
+1. **Resolve** the source; downloads go to `$BAO_HOME/cache` (https only, 8 MiB at most).
+2. **Check** the package (`bao-sdk/docs/package-format.md`): the manifest signature, that
+   `app.img` is the signed code, the package signature over metadata and ELF, that the metadata
+   matches the manifest. Any failure: refused.
+3. **Show** app id, version, description, developer fingerprint, identity, each permission in
+   plain words, and the host tool the app needs.
+4. **Trust**: the first install of an app id records its developer (`$BAO_HOME/trust.json`);
+   a package for that id from another developer is refused (`--force` to accept). An index
+   entry names the developer too, and a package signed by anyone else is refused.
+5. **Device checks**: system permissions are refused (only firmware has them); not older than
+   the version running or kept (an old version gets the same keys, so a known bug in it would
+   leak them; `--allow-downgrade` for `--ram` only); an app in the firmware is updated with
+   the firmware. Another developer's app with the same id: warned (host tools see `ambiguous`).
+6. **Confirm** (`--yes` to skip).
+7. **Owner**: the first kept install asks to make this computer the device's owner, creates
+   `$BAO_HOME/owner.key` and enrolls it. A device owned by another key is refused.
+8. **Install**: the old version (if running) stops, the image is uploaded, stored (signed by
+   the owner over the device's challenge) and started; the device must report the expected
+   identity. The source is recorded for `bao update`.
 
-`bao install PKG`:
+`bao remove` removes a kept app from the store (owner-signed) and stops it. Its keys stay in
+the key service: installing the same app again brings back access to its sealed data.
 
-1. Checks the developer signature (refuses an invalid one) and shows app id, version,
-   developer key fingerprint, identity, code hash and each permission with what it allows.
-   System permissions (`host-console`, `reset`, `keystore-admin`) get a warning.
-2. Compares with the installed set:
-   - same app id, same developer: an update; it keeps its keys. Older versions are refused
-     unless `--allow-downgrade` (an old version may have known bugs).
-   - same app id, **different developer**: refused unless `--force`. It would be a different
-     app (no access to the installed one's keys) that could impersonate it to host programs
-     that don't pin the identity.
-   - more than 8 apps (the loader's identity table): refused.
-3. Asks for confirmation (`--yes` to skip).
-4. Builds the bundle with xous-core's tools in the builder image: `xous-create-detached-app`
-   (which also checks each manifest's code hash against its ELF) and `xous-sign-image` with
-   the owner key (on dabao, the public developer key).
-5. Flashes it (with `BAO_TRANSPORT=board:…` through the bridge; otherwise it prints the
-   file to flash), waits for the device, and checks that the router lists the app as
-   verified with the expected identity.
+## Local state (`BAO_HOME`, default `~/.local/share/bao`)
 
-`bao remove APP_ID` does the same without that app. Its keys stay in the key service and come
-back if the same app is installed again. dabao-console can't be removed without `--force`:
-the bridge needs its console to reboot the board for flashing.
+| File | What |
+| --- | --- |
+| `owner.key` | the owner key (mode 600). Back it up: without it, the device's apps can't be changed |
+| `trust.json` | app id → developer key, from the first install |
+| `installed.json` | app id → source, version, where (kept, ram, firmware), for `bao update` |
+| `config.json` | `indexes`: index URLs (`bao index add/remove`) |
+| `cache/` | downloaded packages and the last copy of each index |
 
-The installed set (packages and their order) lives in `$BAO_HOME` (default
-`~/.local/share/bao`), because the gate can't read the flash back. `bao list` says when the
-device and the local set differ.
+## Developer commands
+
+| Command | What |
+| --- | --- |
+| `bao send TARGET HEX` | one raw frame, e.g. `bao send com.example.notes 01` |
+| `bao unload APP_ID\|PID` | stop an installed app until the next boot |
+| `bao install PKG --bundle` | put an app into the firmware's signed apps bundle and reflash (needs a xous-core checkout and Docker; `--no-flash` writes the bundle only) |
+| `bao remove APP_ID --bundle` | the same without it (dabao-console only with `--force`: the bridge needs its console) |
+| `bao package NAME`, `bao init NAME...` | packages from the xous-core build (format 1), the bundle's record |
+
+Building and signing apps is `cargo bao` (bao-sdk). `load` and `keep` from earlier versions
+still work (`install --ram`, `install`).
+
+## Tests
+
+`python3 -m unittest discover -s tests/cli` runs the CLI against a fake device with the app
+manager's and store's checks (`tests/cli/fake_bao.py`) and a local web server for GitHub
+releases and an index: install, update, downgrade, other developer, index pin, tampered
+packages, system permissions, owner setup and refusal, store full, remove, discovery.
 
 ## Board results (2026-11-28, through the bridge)
 
 | Step | Result |
 | --- | --- |
-| `bao list` | console, probe, age with developer `f8d612f1838b9601`, identities, permissions |
-| `bao remove org.bao.probe` | bundle rebuilt and flashed in 47 s; age moved from PID 10 to 9 and still decrypts with the same key |
-| install tampered package (version flipped after signing) | refused: invalid signature |
-| install probe v1, then v2 (same developer) | installed and verified; v2 has the same identity and the same X25519 key as v1 (`1480deee…`) |
-| install v1 over v2 | refused (downgrade) |
-| install the probe signed by another key as `org.bao.probe` | refused, with the reason |
-| `bao remove org.bao.dabao-console` | refused |
+| `bao install hello-0.1.0.baopkg` (built by `cargo bao` in its own repository, its own developer key) | kept and running in 25 s; replaced the copy loaded for an earlier test (same identity) |
+| `host/hello.py hello / seal / unseal` (the template's host program) | "hello, Bao developers"; a sealed note came back |
+| reflash without age and TOTP in the firmware | hello started from the store by itself |
+| `bao search`, `bao install totp`, `bao install age` (index + GitHub release, served locally) | both kept and running; developer matched the index |
+| TOTP blob and age file made by the old firmware apps | opened by the SDK-built apps (same identity, same keys); code matched an independent computation |
+| live age tests (`BAO_LIVE=1 tests/age`) against the kept age | 10 of 10 |
 
 ## Limits
 
-- Needs this repo's xous-core checkout and Docker to build bundles; a released CLI would ship
-  the two bundle tools.
-- Flashing outside the bridge is left to the user (uf2send or the UF2 drive).
-- The owner key is the public developer key on dabao, so anyone who can flash can install
-  anything; the checks above protect an owner from mistakes and impostor packages, not from
-  someone with the board in hand.
-- Anti-rollback here is only in the CLI (local state); the device itself doesn't refuse old
-  versions yet.
+- Three kept apps per device; images up to 256 KB.
+- `--bundle` needs xous-core and Docker; flashing outside the bridge is left to the UF2 drive.
+- hidapi (macOS, Windows) is untested on hardware.
+- Anti-rollback for `--ram` is in the CLI only; another host program can load an old version
+  until the next reboot (revisit 41).
