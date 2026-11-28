@@ -13,12 +13,12 @@ had to be reached through the console, and the console saw its file keys.
 The Dabao's USB controller has 8 endpoint slots (EP1-EP4, each IN and OUT), and the image
 already used 6-7: keyboard HID, FIDO HID, console serial port. A second serial port needs 3
 and does not fit (tried: usb-bao1x failed at startup and the board had to be replugged).
-So on dabao the router has its own vendor HID interface, "Bao frames", in place of the boot
-keyboard, which nothing in Bao uses. It takes the keyboard's two slots.
+So on dabao the router has its own vendor HID interface, "Tiffin frames", in place of the boot
+keyboard, which nothing in Tiffin uses. It takes the keyboard's two slots.
 
 | Interface | What |
 | --- | --- |
-| 0 | Bao frames (vendor usage page `0xFF42`), 64-byte reports both ways |
+| 0 | Tiffin frames (vendor usage page `0xFF42`), 64-byte reports both ways |
 | 1 | FIDO (unchanged, unused so far) |
 | 2-3 | console serial port (unchanged) |
 
@@ -39,13 +39,13 @@ udev rule names it `/dev/dabao-frames` and limits it to group `dabao`.
 valid bytes (1-63), then the data, zero padded. Linux hidraw writes start with report number
 0 (the interface has no report IDs). Report sending happens only in usb-bao1x's interrupt
 handler, at most 4 reports in flight, released by each IN completion
-(`services/usb-bao1x/src/bao_hid.rs`, `hw.rs`). The interface is its own small HID class on
+(`services/usb-bao1x/src/tiffin_hid.rs`, `hw.rs`). The interface is its own small HID class on
 `usb-device` because the xous-usb-hid classes don't report IN completions, and the
 controller driver's IN buffer is an 8-slot ring without an overflow check: the first version
 wrote reports as fast as the driver took them, and replies longer than about 7 reports came
 back corrupted (seen with a 712-byte reply; caught by the frame CRC).
 
-**Frames** (`libs/bao-frames`, host unit tests: `cargo test -p bao-frames`):
+**Frames** (`libs/tiffin-frames`, host unit tests: `cargo test -p tiffin-frames`):
 
 ```
 offset size
@@ -60,8 +60,8 @@ offset size
  -     4    CRC-32 (IEEE) of everything before it, u32le
 ```
 
-- `target`: an app id (`org.bao.age`); an app id pinned to an identity prefix of 4-64 hex
-  digits (`org.bao.age@dfe39693`); or `-` for the router itself.
+- `target`: an app id (`io.github.0xakuti.tiffin.age`); an app id pinned to an identity prefix of 4-64 hex
+  digits (`io.github.0xakuti.tiffin.age@dfe39693`); or `-` for the router itself.
 - An `err` reply's payload is the reason: `badframe` (including a bad CRC), `toolarge`,
   `noapp`, `ambiguous`, `busy` (seq in use, or queue full), `app` (the app answered with an
   error), `notready` (no app table from the key service yet).
@@ -72,7 +72,7 @@ The console's input and output paths are exactly as before the router.
 
 ## Routing
 
-On first use the router reads the key service's app table (`BaoListApps`, 8196: every
+On first use the router reads the key service's app table (`TiffinListApps`, 8196: every
 detached app's PID, status, app id, version, permissions, identity and developer key; public,
 the signed bundle has the same facts). The table is fixed for the boot, because boot PIDs
 are never reassigned.
@@ -96,19 +96,19 @@ The target `-` answers `apps` with the table as text, one line per detached app:
 
 ```
 <pid> <status> <app id> <version> <permissions> <identity prefix> <dev key prefix>
-10 verified org.bao.age 1 0x3 dfe39693f0b6cbdb f8d612f1838b9601
+10 verified io.github.0xakuti.tiffin.age 1 0x3 dfe39693f0b6cbdb f8d612f1838b9601
 ```
 
-This is what the `bao` CLI will list.
+This is what the `tiffin` CLI will list.
 
 ## Host side
 
 - **Bridge:** `tools/board frame < request.bin` → the gate's `frame` verb (`bridge/gate`). It
   checks the frame header and length, only runs in Xous mode, and writes only to
   `/dev/dabao-frames` if that node is on the same USB device as the console and its HID
-  report descriptor declares the Bao usage page (never the keyboard or FIDO interface). It
+  report descriptor declares the Tiffin usage page (never the keyboard or FIDO interface). It
   prints the reply with the same seq as `FRAME <hex>`. The gate log has no frame contents.
-- **Direct:** `age-plugin-bao` opens the hidraw node itself (`hid:/dev/dabao-frames`), with
+- **Direct:** `age-plugin-tiffin` opens the hidraw node itself (`hid:/dev/dabao-frames`), with
   an exclusive `flock` so two host programs don't take each other's replies.
 
 ## Board results (2026-11-28, HID transport)
@@ -119,9 +119,9 @@ This is what the `bao` CLI will list.
 | Console after frames | unaffected |
 | Unknown app; verified app without `usb-frames` (probe); wrong identity pin | `noapp` |
 | Uppercase app id; corrupted CRC | `badframe` |
-| 2000-byte request (32 reports) | delivered whole; `bao-age` answers `BadInput` (it expects 65 bytes) |
+| 2000-byte request (32 reports) | delivered whole; `tiffin-age` answers `BadInput` (it expects 65 bytes) |
 | `probe age`: app without `usb-frames` calls `frame_listen`, forges `frame_reply` | both refused (logged) |
-| `apps-variant impostor` (second `org.bao.age` with `usb-frames`, another developer key) | bare id → `ambiguous`; pinned → the real app; plugin decrypts |
+| `apps-variant impostor` (second `io.github.0xakuti.tiffin.age` with `usb-frames`, another developer key) | bare id → `ambiguous`; pinned → the real app; plugin decrypts |
 | age (`docs/age.md`) | 10/10 plugin tests (53 s over the bridge, was 77 s with console lines); age v1.3.2 round trips |
 
 The text-line version (before) passed the same routing tests.
@@ -133,7 +133,7 @@ The text-line version (before) passed the same routing tests.
   identity), not the host to the app.
 - **No USB keyboard on dabao.** The frames interface took its endpoints; an app that wants
   to type into the host would need another trade.
-- **Host transport is Linux hidraw only** in `age-plugin-bao` (standard library). macOS and
+- **Host transport is Linux hidraw only** in `age-plugin-tiffin` (standard library). macOS and
   Windows need hidapi.
 - **Console echo glitch (pre-existing).** The console's echo of typed input sometimes
   doubles characters (`echo  abbcdef`); commands are parsed correctly. Seen before the

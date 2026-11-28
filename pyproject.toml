@@ -3,9 +3,9 @@ requires = ["setuptools>=64"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "bao-cli"
+name = "tiffin-cli"
 version = "0.1.0"
-description = "Install and use apps on Bao devices: the bao command, age-plugin-bao and bao-totp"
+description = "Install and use apps on Tiffin devices: the tiffin command, age-plugin-tiffin and tiffin-totp"
 readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.9"
@@ -16,14 +16,14 @@ dependencies = [
 ]
 
 [project.urls]
-Repository = "https://github.com/0xAkuti/bao"
+Repository = "https://github.com/0xAkuti/tiffin"
 
 [project.scripts]
-bao = "bao_cli.cli:main"
-age-plugin-bao = "bao_cli.age_plugin:main"
-bao-totp = "bao_cli.totp:main"
+tiffin = "tiffin_cli.cli:main"
+age-plugin-tiffin = "tiffin_cli.age_plugin:main"
+tiffin-totp = "tiffin_cli.totp:main"
 
 [tool.setuptools]
 package-dir = { "" = "tools" }
-packages = ["bao_cli"]
-py-modules = ["baolib"]
+packages = ["tiffin_cli"]
+py-modules = ["tiffinlib"]

@@ -383,7 +383,7 @@ def test_bio_load_size_cap(env):
     assert last.startswith("ERR TOO_LARGE")
 
 
-# -- frames (Bao USB router, docs/usb-router.md) ---------------------------
+# -- frames (Tiffin USB router, docs/usb-router.md) ---------------------------
 
 import struct  # noqa: E402
 import zlib  # noqa: E402
@@ -473,7 +473,7 @@ def frames_env(env, mode, iface="1-1:1.0", elsewhere=False):
 def test_frame_round_trip(env):
     e, fp = frames_env(env, "xous")
     # a request longer than one report
-    req = make_frame(1, 42, "org.bao.age", b"\x01" * 150)
+    req = make_frame(1, 42, "io.github.0xakuti.tiffin.age", b"\x01" * 150)
     rc, last, text = gate(e, "frame", req)
     assert rc == 0, text
     hexline = [l for l in text.split("\n") if l.startswith("FRAME ")][0]
@@ -518,7 +518,7 @@ def test_frame_refuses_other_hid_interface(env):
 
 def test_frames_batch(env):
     e, fp = frames_env(env, "xous")
-    reqs = [make_frame(1, 100 + i, "org.bao.age", bytes([i]) * (50 + 40 * i)) for i in range(5)]
+    reqs = [make_frame(1, 100 + i, "io.github.0xakuti.tiffin.age", bytes([i]) * (50 + 40 * i)) for i in range(5)]
     rc, last, text = gate(e, "frames", b"".join(reqs))
     assert rc == 0 and "frames=5" in last, text
     replies = [bytes.fromhex(l[6:]) for l in text.split("\n") if l.startswith("FRAME ")]

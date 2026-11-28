@@ -19,12 +19,12 @@ Reached through the bridge on 2026-11-27 (`tools/board console audit`):
   the dabao `KEY_SLOTS` (`THE_FLAG_1, ROOT_SEED, RMA_KEY, NUISANCE_KEYS_0/1, CHAFF_KEYS`) with
   a constant, and boot1 stops fixing key ACLs. Neither the counter nor the factory secrets
   can be restored. This is expected for every developer board.
-- **Design consequence:** on a developer board `ROOT_SEED` is a known constant, so the Bao
+- **Design consequence:** on a developer board `ROOT_SEED` is a known constant, so the Tiffin
   key service must not derive app keys from it. The app-key slot range (used by `AppKeyOp`)
   is not in `KEY_SLOTS` and is not erased. The key service should generate its own master
   secret there on first boot, in a slot whose ACL limits it to Fw0 (PID 3), and mix
   `DEVELOPER_MODE` into the KDF as upstream recommends.
-- **Board (bao-probe, 2026-11-27):** the app-key slots' hardware ACL is `raw=0`, i.e.
+- **Board (tiffin-probe, 2026-11-27):** the app-key slots' hardware ACL is `raw=0`, i.e.
   `PartitionAccess::Open` ("disables ... all other security controls"). COREUSER does not
   protect them at all. A value written through `AppKeyOp` survives a SoC reset and boot1's
   `erase_secrets()`. So the slots persist, but the key service must set a Fw0-only ACL on its
@@ -32,13 +32,13 @@ Reached through the bridge on 2026-11-27 (`tools/board console audit`):
 - Confirmed after the first flash and a replug: the audit shows `Next stage: key 3/3 (dev )`,
   `Erase proof: erased` and `== IN DEVELOPER MODE ==`. The boot0 and boot1 partition hashes
   are unchanged from the factory audit, and `boot` from the boot1 console brings Xous back.
-- Stock dabao-console has no reboot command. Bao's build adds `reboot` (SoC reset through
+- Stock dabao-console has no reboot command. Tiffin's build adds `reboot` (SoC reset through
   the hal-service's suspend/resume server); with bootwait on, the board is back in boot1
   about 8 s later. With `xous_reboot_cmd = reboot` in the gate, an apps-only flash starting
   from Xous takes 42 s end to end, without anyone at the board.
 
-Board answers come from `bao-probe`, an unprivileged detached app (PID 9) on the xous-core
-`bao` branch, triggered by the console command
+Board answers come from `tiffin-probe`, an unprivileged detached app (PID 9) on the xous-core
+`tiffin` branch, triggered by the console command
 `probe [map|keys|keys-write|usb|bio|pl230|sce|all]`.
 
 | # | Check | Status | Answer |
@@ -72,7 +72,7 @@ Section 7 describes the lockdown that closes the holes in checks 2-5, rerun on t
   All blocks carry family `0xa7d76373` and pass the gate's checks. Through the gate and the
   real `uf2send.py` against the simulated board, the concatenated 6063-block bundle uploads
   and boots in 63 s. Real USB timing is still to be measured.
-- Detached apps: `tools/xous-build dabao dabao-console bao-probe ...` builds two;
+- Detached apps: `tools/xous-build dabao dabao-console tiffin-probe ...` builds two;
   `apps.uf2` grows to 1811 blocks. An apps-only reflash from Xous takes 49 s, hands-free.
 
 ## 2. Mapping someone else's physical memory
@@ -106,7 +106,7 @@ region" (the MMIO list the loader passes in) has one owner PID.
 - COREUSER maps, but `protect=1`: boot1 locked it. Read back: `control=3 status=181
   map_lo=04030201 map_hi=00070605 uservalue=3ffef`. Whether a write is really ignored is
   untested.
-- Fix direction: a boot-time service (the Bao key service, or an early "claimer") maps every
+- Fix direction: a boot-time service (the Tiffin key service, or an early "claimer") maps every
   sensitive range before any app runs. This needs no kernel change.
 
 ## 3. BIO and DMA
@@ -159,7 +159,7 @@ and a segment of the SCE's RAM (`scedma.sv`; func 0 = AXI to segment, 1 = back; 
   PKE input segment, then into its own page, and returned the full secret. No service was
   asked for anything.
 - Fix: a boot-time service claims the SCE ranges (global, DMA, AES, PKE, hash, segment RAM).
-  The Bao key service is the natural owner, since it may want the engine for its own crypto.
+  The Tiffin key service is the natural owner, since it may want the engine for its own crypto.
   Separately, `v2p` should be limited to the calling process, or compiled out.
 
 **Board (`probe pl230`):** mapped, but the engine is clock-gated; no transfer happens.
@@ -190,7 +190,7 @@ Software (`services/keystore`, the baosec platform is used for dabao too):
   message envelope (`kernel/src/syscall.rs:268`, `MessageSender::pid()`), and the kernel
   tracks process names from the image.
 
-**Consequence for the design:** the Bao key service should live *in* the PID-3 trusted
+**Consequence for the design:** the Tiffin key service should live *in* the PID-3 trusted
 process (extend or replace the keystore) rather than be another client of it. Then:
 
 1. Hardware: only PID 3 can read slots (COREUSER).
@@ -218,14 +218,14 @@ serial hooks (they would cut off the remote console until a reboot).
   of Xous. There is **one CDC port and one serial listener at a time**: `SerialHookAscii`,
   `SerialHookBinary` or `SerialHookConsole`; a second hook is rejected ("Double-listener").
   By default dabao-console holds the console hook.
-- So apps can't share the port directly. Bao needs the **USB router** from the plan: one
+- So apps can't share the port directly. Tiffin needs the **USB router** from the plan: one
   process holds `SerialHookBinary`, speaks a framed protocol to the host CLI, and forwards
   each frame to the target app by IPC.
 - **Same confused-deputy pattern:** `usb-bao1x` registers its name with unlimited
   connections and doesn't check callers. Any app can hook serial, or call
   `SendString`/`SendKeyCode` and **type keystrokes into the host**. Xous's standard
   defence is a connection limit at name registration (`register_name(name, Some(n))`) so
-  that only boot-time services get a connection. Bao should do this for usb, keystore and
+  that only boot-time services get a connection. Tiffin should do this for usb, keystore and
   hal-service, and give apps access only through the router and the key service.
 - The suspend/resume server (`_Suspend/resume manager_`, in `bao1x-hal-service`) is also
   registered with unlimited connections, so any process can reset the chip
@@ -251,16 +251,16 @@ Measured on the board (`tools/board console test freemem` / `test proc`, stock
 | | **total** | **1064 KiB** | |
 
 About 0.9 MiB is left, less the loader's page tables. A minimal Rust Xous process costs
-70 to 100 KiB, so Bao has room for the key service, the USB router and roughly six small
+70 to 100 KiB, so Tiffin has room for the key service, the USB router and roughly six small
 apps, or fewer if dabao-console is dropped from the release image. There is no swap on dabao.
 
-With bao-probe loaded (a std app linking the keystore, usb and BIO clients), the probe
+With tiffin-probe loaded (a std app linking the keystore, usb and BIO clients), the probe
 measures 88 KiB and the total is 1152 KiB.
 PIDs match ASIDs, so COREUSER's PID 3 mapping applies to the keystore as built.
 
 ## 7. Lockdown (2026-11-27)
 
-Patches on the xous-core `bao` branch (listed in `BUILD.md`), flashed as one image, then
+Patches on the xous-core `tiffin` branch (listed in `BUILD.md`), flashed as one image, then
 `probe map|keys|bio|sce|pl230|usb` rerun from the same unprivileged app (PID 9).
 
 | Hole | Fix | Where | Board result |
@@ -296,7 +296,7 @@ returns `MemoryInUse` for any reused slot, after `create_process` has already ma
 `Allocated`. So on this kernel a takeover fails, but any app can hang the system with
 exit + spawn. Fixed on dabao: the kernel refuses `CreateProcess` from non-system PIDs
 (`probe spawn-app` → `AccessDenied`; the console's `probe spawn` still gets PID 10).
-The slot cleanup bug is fixed on the `bao` branch (`fix(kernel): free a terminated process's address space for reuse`, `docs/hot-install.md`); still to report upstream.
+The slot cleanup bug is fixed on the `tiffin` branch (`fix(kernel): free a terminated process's address space for reuse`, `docs/hot-install.md`); still to report upstream.
 
 **Still open:**
 
@@ -308,7 +308,7 @@ The slot cleanup bug is fixed on the `bao` branch (`fix(kernel): free a terminat
 - A refused message is handed back unprocessed, so some client stubs report a stale value
   as success (`get_ephemeral_key` "returned 24 bytes" of zeros, `LinkStatus` "Default").
   No data crosses; the server log shows the refusal.
-- The trust boundary is "image services + console". Bao's own apps will reach keys and USB
+- The trust boundary is "image services + console". Tiffin's own apps will reach keys and USB
   only through the key service and the USB router, which apply per-app policy.
 - Pages that are mapped and unmapped by a trusted service return to "unowned". The services
   above keep their mappings for life, so this does not arise today.

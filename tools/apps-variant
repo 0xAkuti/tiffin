@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Build apps images with broken Bao manifests, to test that the key service refuses them
+"""Build apps images with broken Tiffin manifests, to test that the key service refuses them
 (docs/app-identity.md). Test tool; the images it makes are signed with the dev bundle key.
 
     tools/apps-variant <variant> <out.uf2>
 
-Variants (all act on the bao-probe manifest, app index 1):
+Variants (all act on the tiffin-probe manifest, app index 1):
   tamper       flip the app version after signing: the signature must fail
-  foreign-key  re-sign "org.bao.probe" with another key: verifies, but must get a
+  foreign-key  re-sign "io.github.0xakuti.tiffin.probe" with another key: verifies, but must get a
                different identity (no access to the real app's keys)
   wrong-code   a correctly signed manifest for dabao-console's code: code hash must fail
   duplicate    two valid manifests for the probe: both must be rejected
-  impostor     the probe's code signed by another key as "org.bao.age" with usb-frames:
+  impostor     the probe's code signed by another key as "io.github.0xakuti.tiffin.age" with usb-frames:
                the USB router must refuse the bare app id as ambiguous
 
-Needs a normal build first (tools/xous-build dabao dabao-console bao-probe ...): it starts
+Needs a normal build first (tools/xous-build dabao dabao-console tiffin-probe ...): it starts
 from target/.../app-presign.img and the built ELFs, and runs the signing tools in the
 builder image.
 """
@@ -27,9 +27,9 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 XOUS = os.path.abspath(os.environ.get("XOUS_CORE", os.path.join(ROOT, "..", "xous-core")))
-IMAGE = "bao-xous-build:1.98.1-2"
+IMAGE = "tiffin-xous-build:1.98.1-2"
 REL = "target/riscv32imac-unknown-xous-elf/release"
-KEY = os.path.join(ROOT, ".keys", "bao-dev.key")
+KEY = os.path.join(ROOT, ".keys", "tiffin-dev.key")
 # APP_RRAM_START - KERNEL_START (xtask create_detached_image)
 DETACHED_OFFSET = str(0x260000)
 PROBE_INDEX = 1
@@ -38,7 +38,7 @@ TAG_LEN = 4 + MANIFEST_LEN
 
 
 def docker(args, keydir=None, workdir=None):
-    cmd = ["docker", "run", "--rm", "--init", "-v", f"{XOUS}:/work", "-v", "bao-xous-cargo-home:/home/builder/.cargo"]
+    cmd = ["docker", "run", "--rm", "--init", "-v", f"{XOUS}:/work", "-v", "tiffin-xous-cargo-home:/home/builder/.cargo"]
     if keydir:
         cmd += ["-v", f"{keydir}:/keys"]
     if workdir:
@@ -59,22 +59,22 @@ def crc16_x25(data):
     return crc ^ 0xFFFF
 
 
-def find_baoa(img, index):
-    """Offset of the BaoA tag for `index` in an unsigned apps image (tags start at 0)."""
+def find_tfna(img, index):
+    """Offset of the TfnA tag for `index` in an unsigned apps image (tags start at 0)."""
     off = 0
     while off + 8 <= 4096:
         name = img[off:off + 4]
         words = struct.unpack_from("<H", img, off + 6)[0]
-        if name == b"BaoA" and struct.unpack_from("<I", img, off + 8)[0] == index:
+        if name == b"TfnA" and struct.unpack_from("<I", img, off + 8)[0] == index:
             return off
         if name == b"PNam" or words == 0:
             break
         off += 8 + words * 4
-    sys.exit(f"no BaoA tag for app {index} in app-presign.img; build with the dev key first")
+    sys.exit(f"no TfnA tag for app {index} in app-presign.img; build with the dev key first")
 
 
 def replace_manifest(img, index, manifest):
-    off = find_baoa(img, index)
+    off = find_tfna(img, index)
     assert len(manifest) == MANIFEST_LEN
     data = struct.pack("<I", index) + manifest
     img[off + 8:off + 8 + TAG_LEN] = data
@@ -83,7 +83,7 @@ def replace_manifest(img, index, manifest):
 
 def sign(work, keyfile, elf, app_id, perms="keys"):
     """Sign `elf` (path inside /work) as app_id v1 with keyfile (in work); returns the manifest."""
-    tool("bao-sign-app", ["sign", f"/out/{keyfile}", elf, app_id, "1", perms, "/out/m.bin"], workdir=work)
+    tool("tiffin-sign-app", ["sign", f"/out/{keyfile}", elf, app_id, "1", perms, "/out/m.bin"], workdir=work)
     with open(os.path.join(work, "m.bin"), "rb") as f:
         return f.read()
 
@@ -99,28 +99,28 @@ def main():
         shutil.copy(KEY, os.path.join(work, "dev.key"))
         presign = os.path.join(work, "app-presign.img")
         if variant == "tamper":
-            tag = find_baoa(img, PROBE_INDEX)
+            tag = find_tfna(img, PROBE_INDEX)
             img[tag + 8 + 4 + 4] ^= 1  # manifest byte 4: app_version, a signed field
             struct.pack_into("<H", img, tag + 4, crc16_x25(bytes(img[tag + 8:tag + 8 + TAG_LEN])))
         elif variant == "foreign-key":
-            tool("bao-sign-app", ["keygen", "/out/attacker.key"], workdir=work)
-            replace_manifest(img, PROBE_INDEX, sign(work, "attacker.key", f"{REL}/bao-probe", "org.bao.probe"))
+            tool("tiffin-sign-app", ["keygen", "/out/attacker.key"], workdir=work)
+            replace_manifest(img, PROBE_INDEX, sign(work, "attacker.key", f"{REL}/tiffin-probe", "io.github.0xakuti.tiffin.probe"))
         elif variant == "impostor":
-            tool("bao-sign-app", ["keygen", "/out/attacker.key"], workdir=work)
-            m = sign(work, "attacker.key", f"{REL}/bao-probe", "org.bao.age", "keys,usb-frames")
+            tool("tiffin-sign-app", ["keygen", "/out/attacker.key"], workdir=work)
+            m = sign(work, "attacker.key", f"{REL}/tiffin-probe", "io.github.0xakuti.tiffin.age", "keys,usb-frames")
             replace_manifest(img, PROBE_INDEX, m)
         elif variant == "wrong-code":
-            replace_manifest(img, PROBE_INDEX, sign(work, "dev.key", f"{REL}/dabao-console", "org.bao.probe"))
+            replace_manifest(img, PROBE_INDEX, sign(work, "dev.key", f"{REL}/dabao-console", "io.github.0xakuti.tiffin.probe"))
         elif variant == "duplicate":
-            m = sign(work, "dev.key", f"{REL}/bao-probe", "org.bao.probe")
+            m = sign(work, "dev.key", f"{REL}/tiffin-probe", "io.github.0xakuti.tiffin.probe")
             tool(
                 "xous-create-detached-app",
-                ["/out/app-presign.img", "--inif", f"{REL}/dabao-console", "--inif", f"{REL}/bao-probe",
-                 "--inif", f"{REL}/bao-age",
-                 "--manifest", "bao-probe=/out/m.bin", "--manifest", "bao-probe=/out/m.bin",
+                ["/out/app-presign.img", "--inif", f"{REL}/dabao-console", "--inif", f"{REL}/tiffin-probe",
+                 "--inif", f"{REL}/tiffin-age",
+                 "--manifest", "tiffin-probe=/out/m.bin", "--manifest", "tiffin-probe=/out/m.bin",
                  # the others keep their real manifests (the console needs host-console)
-                 "--manifest", f"dabao-console={REL}/dabao-console.baoapp",
-                 "--manifest", f"bao-age={REL}/bao-age.baoapp",
+                 "--manifest", f"dabao-console={REL}/dabao-console.tiffinapp",
+                 "--manifest", f"tiffin-age={REL}/tiffin-age.tiffinapp",
                  "--detached-offset", DETACHED_OFFSET],
                 workdir=work,
             )

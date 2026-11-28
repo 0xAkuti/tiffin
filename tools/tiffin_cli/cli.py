@@ -1,37 +1,37 @@
 # SPDX-License-Identifier: Apache-2.0
-"""bao: install and manage the apps on a Bao device (docs/bao-cli.md).
+"""tiffin: install and manage the apps on a Tiffin device (docs/tiffin-cli.md).
 
 Apps
-    bao list                          what the device runs and keeps
-    bao search [WORDS]                apps in your app indexes
-    bao info SOURCE                   show and check a package without installing it
-    bao install SOURCE [--yes]        install an app; it stays on the device and starts at
+    tiffin list                          what the device runs and keeps
+    tiffin search [WORDS]                apps in your app indexes
+    tiffin info SOURCE                   show and check a package without installing it
+    tiffin install SOURCE [--yes]        install an app; it stays on the device and starts at
                                       every boot (no reflash). --ram: only until the next reboot
-    bao update [APP_ID...] [--yes]    newer releases of the apps you installed from a source
-    bao remove APP_ID [--yes]         uninstall (its keys stay; reinstalling brings them back)
+    tiffin update [APP_ID...] [--yes]    newer releases of the apps you installed from a source
+    tiffin remove APP_ID [--yes]         uninstall (its keys stay; reinstalling brings them back)
 
-SOURCE is a .baopkg file, an https URL, github:OWNER/REPO[@TAG][#APP], or an app name from
-an index (`bao search`).
+SOURCE is a .tiffin file, an https URL, github:OWNER/REPO[@TAG][#APP], or an app name from
+an index (`tiffin search`).
 
 Device and setup
-    bao doctor                        find the device and check everything this CLI needs
-    bao owner [show|init|enroll]      the owner key that signs app store changes (install
+    tiffin doctor                        find the device and check everything this CLI needs
+    tiffin owner [show|init|enroll]      the owner key that signs app store changes (install
                                       sets it up the first time)
-    bao index [list|add URL|remove URL]
+    tiffin index [list|add URL|remove URL]
 
-Developers (also see `cargo bao` in bao-sdk)
-    bao send TARGET HEX               one raw frame to an app
-    bao unload APP_ID|PID             stop an app until the next reboot (or until it's loaded again)
-    bao install PKG --bundle [--no-flash] [--allow-downgrade] [--force]
-    bao remove APP_ID --bundle ...    the firmware's signed apps bundle (reflash; needs a
+Developers (also see `cargo tiffin` in tiffin-sdk)
+    tiffin send TARGET HEX               one raw frame to an app
+    tiffin unload APP_ID|PID             stop an app until the next reboot (or until it's loaded again)
+    tiffin install PKG --bundle [--no-flash] [--allow-downgrade] [--force]
+    tiffin remove APP_ID --bundle ...    the firmware's signed apps bundle (reflash; needs a
                                       xous-core checkout and Docker)
-    bao package NAME [-o OUT]         package an app from the xous-core build output
-    bao init NAME...                  record the bundle's apps from the build output
+    tiffin package NAME [-o OUT]         package an app from the xous-core build output
+    tiffin init NAME...                  record the bundle's apps from the build output
 
 Environment
-    BAO_TRANSPORT  unset: the Bao device plugged into this computer; hid:/dev/hidrawN,
+    TIFFIN_TRANSPORT  unset: the Tiffin device plugged into this computer; hid:/dev/hidrawN,
                    usb:PATH (hidapi) or board:/path/to/board (remote development bridge)
-    BAO_HOME       local state (default ~/.local/share/bao): owner.key (keep it safe), the
+    TIFFIN_HOME       local state (default ~/.local/share/tiffin): owner.key (keep it safe), the
                    developers you trust per app, indexes, downloads
     XOUS_CORE      xous-core checkout for --bundle and package/init
 """
@@ -44,26 +44,26 @@ import tempfile
 import time
 import zipfile
 
-import baolib
+import tiffinlib
 
 from . import __version__
 from . import sources
 from .package import Package, PackageError, host_tool_line
 
-HOME = os.environ.get("BAO_HOME", os.path.join(os.path.expanduser("~"), ".local", "share", "bao"))
+HOME = os.environ.get("TIFFIN_HOME", os.path.join(os.path.expanduser("~"), ".local", "share", "tiffin"))
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 XOUS = os.path.abspath(os.environ.get("XOUS_CORE", os.path.join(REPO, "..", "xous-core")))
-IMAGE = "bao-xous-build:1.98.1-2"
+IMAGE = "tiffin-xous-build:1.98.1-2"
 REL = "target/riscv32imac-unknown-xous-elf/release"
 DETACHED_OFFSET = str(0x260000)  # APP_RRAM_START - KERNEL_START (xtask create_detached_image)
 MAX_APPS = 8  # loader/src/identity.rs
-CONSOLE = "org.bao.dabao-console"  # the bridge needs it to reboot the board for flashing
-UDEV_RULE = ('# Bao devices: the logged-in user may use them (bao CLI and app host tools)\n'
+CONSOLE = "io.github.0xakuti.tiffin.dabao-console"  # the bridge needs it to reboot the board for flashing
+UDEV_RULE = ('# Tiffin devices: the logged-in user may use them (tiffin CLI and app host tools)\n'
              'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="6197", TAG+="uaccess"\n')
 
 
 def die(msg):
-    sys.exit(f"bao: {msg}")
+    sys.exit(f"tiffin: {msg}")
 
 
 def load_package(path):
@@ -99,10 +99,10 @@ def split_opts(args, allowed):
 
 
 def transport():
-    t = baolib.Transport()
+    t = tiffinlib.Transport()
     try:
         t.resolve()
-    except baolib.NoDevice as e:
+    except tiffinlib.NoDevice as e:
         die(str(e))
     return t
 
@@ -114,7 +114,7 @@ def device_call(fn, *a):
         die(str(e))
 
 
-# --- local state (BAO_HOME) ---
+# --- local state (TIFFIN_HOME) ---
 
 def _json_path(name):
     return os.path.join(HOME, name)
@@ -208,7 +208,7 @@ def owner_key(required=True):
             seed = fh.read()
     except FileNotFoundError:
         if required:
-            die(f"no owner key ({owner_key_path()}); run `bao owner init`")
+            die(f"no owner key ({owner_key_path()}); run `tiffin owner init`")
         return None
     if len(seed) != 32:
         die(f"{owner_key_path()} is not an owner key")
@@ -226,14 +226,14 @@ def create_owner_key():
     with os.fdopen(fd, "wb") as fh:
         fh.write(os.urandom(32))
     k = owner_key()
-    print(f"bao: owner key {owner_pub(k)[:8].hex()} created in {owner_key_path()}")
+    print(f"tiffin: owner key {owner_pub(k)[:8].hex()} created in {owner_key_path()}")
     print("     Back it up: without it, the apps kept on your device can't be changed.")
     return k
 
 
 def ensure_owner(t, yes):
     """The owner key that may change this device's store; sets one up on first use."""
-    enrolled, cur = device_call(baolib.owner_info, t)
+    enrolled, cur = device_call(tiffinlib.owner_info, t)
     k = owner_key(required=False)
     if enrolled:
         if k is None:
@@ -248,8 +248,8 @@ def ensure_owner(t, yes):
         die("cancelled (or install with --ram: until the next reboot, no owner needed)")
     if k is None:
         k = create_owner_key()
-    device_call(baolib.enroll_owner, t, owner_pub(k))
-    print(f"bao: the device's app store now belongs to owner {owner_pub(k)[:8].hex()}")
+    device_call(tiffinlib.enroll_owner, t, owner_pub(k))
+    print(f"tiffin: the device's app store now belongs to owner {owner_pub(k)[:8].hex()}")
     return k
 
 
@@ -263,20 +263,20 @@ def cmd_owner(args):
     t = transport()
     if sub == "enroll":
         k = owner_key()
-        enrolled, cur = device_call(baolib.owner_info, t)
+        enrolled, cur = device_call(tiffinlib.owner_info, t)
         if enrolled:
             die(f"the device already has owner {cur[:8].hex()}" + (" (this key)" if cur == owner_pub(k) else ""))
-        device_call(baolib.enroll_owner, t, owner_pub(k))
+        device_call(tiffinlib.enroll_owner, t, owner_pub(k))
         print(f"the device's app store now belongs to owner {owner_pub(k)[:8].hex()}")
     elif sub == "show":
-        enrolled, cur = device_call(baolib.owner_info, t)
-        print(f"device owner: {cur[:8].hex() if enrolled else 'none yet (bao install sets one up)'}")
+        enrolled, cur = device_call(tiffinlib.owner_info, t)
+        print(f"device owner: {cur[:8].hex() if enrolled else 'none yet (tiffin install sets one up)'}")
         k = owner_key(required=False)
         if k is not None:
             mine = owner_pub(k)
             print(f"this computer's owner key: {mine[:8].hex()}" + (" (the device's owner)" if enrolled and mine == cur else ""))
     else:
-        die("usage: bao owner init|enroll|show")
+        die("usage: tiffin owner init|enroll|show")
 
 
 # --- commands: apps ---
@@ -289,13 +289,13 @@ def place_of(a, kept):
 
 def cmd_list(args):
     t = transport()
-    apps = device_call(baolib.device_apps, t)
-    stored = device_call(baolib.stored_apps, t)
+    apps = device_call(tiffinlib.device_apps, t)
+    stored = device_call(tiffinlib.stored_apps, t)
     kept = {s["identity"][:8].hex() for s in stored}
     inst = read_json("installed.json", {})
     print(f"{'PID':>3}  {'APP':28} {'VERSION':>9}  {'DEVELOPER':16}  {'WHERE':8}  PERMISSIONS")
     for a in apps:
-        perms = ",".join(baolib.perm_names(a["permissions"])) or "-"
+        perms = ",".join(tiffinlib.perm_names(a["permissions"])) or "-"
         rec = inst.get(a["app_id"] or "", {})
         ver = rec.get("version") if rec.get("app_version") == a["version"] else None
         status = "" if a["status"] == "verified" else f"  ({a['status']})"
@@ -316,14 +316,14 @@ def cmd_search(args):
             print(f"(index {url}: {err}{'; using the last copy' if i else ''})")
     hits = sources.search(idx, args)
     if not hits:
-        print("no apps found" + (" (bao index add URL to add an index)" if not index_urls() else ""))
+        print("no apps found" + (" (tiffin index add URL to add an index)" if not index_urls() else ""))
     for _, a in hits:
         print(f"{a['name']:16} {a['app_id']:28} developer {a['developer'][:16]}  {a.get('description', '')}")
 
 
 def cmd_info(args):
     if len(args) != 1:
-        die("usage: bao info SOURCE")
+        die("usage: tiffin info SOURCE")
     r = resolve(args[0])
     p = load_package(r.path)
     print(f"{r.label}:")
@@ -341,7 +341,7 @@ def cmd_info(args):
 def cmd_install(args):
     rest, opts = split_opts(args, ("--yes", "--ram", "--bundle", "--force", "--allow-downgrade", "--no-flash"))
     if len(rest) != 1:
-        die("usage: bao install SOURCE [--ram | --bundle] [--yes] [--force]")
+        die("usage: tiffin install SOURCE [--ram | --bundle] [--yes] [--force]")
     if "--bundle" in opts:
         return install_bundle(rest[0], opts)
     install_runtime(rest[0], keep="--ram" not in opts, yes="--yes" in opts, force="--force" in opts,
@@ -352,19 +352,19 @@ def install_runtime(spec, keep, yes, force, allow_downgrade=False, expect_newer_
     r = resolve(spec)
     p, warnings = checked_package(r.path)
     if p.image is None:
-        die(f"{r.label}: no app.img in this (old) package; rebuild it with `cargo bao build`")
+        die(f"{r.label}: no app.img in this (old) package; rebuild it with `cargo tiffin build`")
     print(f"Install {r.label}" + ("" if keep else " until the next reboot") + ":")
     p.describe()
     for w in warnings:
         print(f"  note         {w}")
-    if p.permissions & baolib.SYSTEM_PERMS:
+    if p.permissions & tiffinlib.SYSTEM_PERMS:
         die("apps with system permissions can only be part of the firmware (--bundle)")
     if expect_newer_than is not None and p.app_version <= expect_newer_than:
-        print(f"bao: {p.app_id} {p.version} is not newer than the installed one")
+        print(f"tiffin: {p.app_id} {p.version} is not newer than the installed one")
         return
     trust_check(p, r.pin, force)
     t = transport()
-    apps = device_call(baolib.device_apps, t)
+    apps = device_call(tiffinlib.device_apps, t)
     same = [a for a in apps if a["app_id"] == p.app_id and a["identity"] == p.identity[:8].hex()]
     other = [a for a in apps if a["app_id"] == p.app_id and a["identity"] != p.identity[:8].hex()]
     if any(not a["runtime"] for a in same):
@@ -372,7 +372,7 @@ def install_runtime(spec, keep, yes, force, allow_downgrade=False, expect_newer_
     if other:
         print(f"  WARNING: another developer's {p.app_id} is on the device ({other[0]['dev_key']}); programs that "
               "use the bare app id will refuse until one is removed")
-    stored = [s for s in device_call(baolib.stored_apps, t) if s["identity"] == p.identity]
+    stored = [s for s in device_call(tiffinlib.stored_apps, t) if s["identity"] == p.identity]
     newest = max([a["version"] for a in same] + [s["version"] for s in stored], default=0)
     # every version of an app has the same keys: an old version with a known bug could leak them
     if p.app_version < newest and (keep or not allow_downgrade):
@@ -385,16 +385,16 @@ def install_runtime(spec, keep, yes, force, allow_downgrade=False, expect_newer_
     key = ensure_owner(t, yes) if keep else None
     t0 = time.monotonic()
     for a in same:  # the old version stops; the new one starts with the same identity and keys
-        device_call(baolib.unload_app, t, a["pid"])
-    device_call(baolib.upload, t, p.image)
+        device_call(tiffinlib.unload_app, t, a["pid"])
+    device_call(tiffinlib.upload, t, p.image)
     if keep:
-        device_call(baolib.persist_uploaded, t, p.image, p.manifest_bytes, key.sign)
-    pid, ident = device_call(baolib.start_uploaded, t, p.manifest_bytes)
+        device_call(tiffinlib.persist_uploaded, t, p.image, p.manifest_bytes, key.sign)
+    pid, ident = device_call(tiffinlib.start_uploaded, t, p.manifest_bytes)
     if ident != p.identity:
         die(f"the device reports identity {ident[:8].hex()}, expected {p.identity[:8].hex()}")
-    # what `bao update` asks again: the spec as given (an index name keeps its developer pin)
+    # what `tiffin update` asks again: the spec as given (an index name keeps its developer pin)
     remember(p, None if os.path.exists(spec) else spec, "kept" if keep else "ram")
-    print(f"bao: {p.app_id} {p.version} is running (PID {pid}, {time.monotonic() - t0:.0f} s)"
+    print(f"tiffin: {p.app_id} {p.version} is running (PID {pid}, {time.monotonic() - t0:.0f} s)"
           + ("; it starts at every boot" if keep else "; until the next reboot"))
     if p.host_tool:
         print("     to use it from this computer: " + host_tool_line(p.host_tool))
@@ -409,9 +409,9 @@ def cmd_update(args):
     for app_id in todo:
         rec = inst.get(app_id)
         if not rec or not rec.get("source"):
-            print(f"bao: {app_id}: not installed from a source; install the new package directly")
+            print(f"tiffin: {app_id}: not installed from a source; install the new package directly")
             continue
-        print(f"bao: checking {app_id} ({rec['source']})")
+        print(f"tiffin: checking {app_id} ({rec['source']})")
         install_runtime(rec["source"], keep=rec.get("place") != "ram", yes="--yes" in opts,
                         force="--force" in opts, expect_newer_than=rec.get("app_version", 0))
 
@@ -419,29 +419,29 @@ def cmd_update(args):
 def cmd_remove(args):
     rest, opts = split_opts(args, ("--yes", "--bundle", "--no-flash", "--force"))
     if len(rest) != 1:
-        die("usage: bao remove APP_ID [--yes]")
+        die("usage: tiffin remove APP_ID [--yes]")
     if "--bundle" in opts:
         return remove_bundle(rest[0], opts)
     app_id = rest[0]
     t = transport()
-    stored = [s for s in device_call(baolib.stored_apps, t) if s["app_id"] == app_id]
-    running = [a for a in device_call(baolib.device_apps, t) if a["app_id"] == app_id]
+    stored = [s for s in device_call(tiffinlib.stored_apps, t) if s["app_id"] == app_id]
+    running = [a for a in device_call(tiffinlib.device_apps, t) if a["app_id"] == app_id]
     if not stored and not any(a["runtime"] for a in running):
         if running:
-            die(f"{app_id} is part of the firmware (bao remove --bundle, developers)")
-        die(f"{app_id} is not on the device (bao list)")
+            die(f"{app_id} is part of the firmware (tiffin remove --bundle, developers)")
+        die(f"{app_id} is not on the device (tiffin list)")
     print(f"Remove {app_id}. Its keys stay on the device: installing the same app again brings back its data.")
     if not confirm(f"remove {app_id}?", "--yes" in opts):
         die("cancelled")
     if stored:
         key = ensure_owner(t, True)
         for s in stored:
-            device_call(baolib.forget_app, t, s["identity"], key.sign)
+            device_call(tiffinlib.forget_app, t, s["identity"], key.sign)
     for a in running:
         if a["runtime"]:
-            device_call(baolib.unload_app, t, a["pid"])
+            device_call(tiffinlib.unload_app, t, a["pid"])
     forget_installed(app_id)
-    print(f"bao: {app_id} removed")
+    print(f"tiffin: {app_id} removed")
 
 
 def cmd_index(args):
@@ -463,7 +463,7 @@ def cmd_index(args):
             print(f"{url}  {i.get('name', '') if i else ''}  {n} apps" + (f"  ({err})" if err else ""))
         return
     else:
-        die("usage: bao index [list | add URL | remove URL]")
+        die("usage: tiffin index [list | add URL | remove URL]")
     cfg["indexes"] = urls
     write_json("config.json", cfg)
     print("indexes: " + (", ".join(urls) or "none"))
@@ -474,26 +474,26 @@ def cmd_doctor(args):
         sys.stdout.write(UDEV_RULE)
         return
     ok = True
-    print(f"bao CLI {__version__}, Python {sys.version.split()[0]}")
+    print(f"tiffin CLI {__version__}, Python {sys.version.split()[0]}")
     try:
         import cryptography
         print(f"  cryptography {cryptography.__version__}: signatures can be checked")
     except ImportError:
         ok = False
         print("  MISSING the Python package `cryptography`: packages can't be checked (pip install cryptography)")
-    spec = os.environ.get("BAO_TRANSPORT")
+    spec = os.environ.get("TIFFIN_TRANSPORT")
     if spec:
-        print(f"  BAO_TRANSPORT={spec}")
+        print(f"  TIFFIN_TRANSPORT={spec}")
         found = [spec]
     else:
         try:
-            found = baolib.find_devices()
-        except baolib.NoDevice as e:
+            found = tiffinlib.find_devices()
+        except tiffinlib.NoDevice as e:
             found = []
             print(f"  {e}")
     if not found:
         ok = False
-        print("  no Bao device found")
+        print("  no Tiffin device found")
         if os.path.isdir("/sys/bus/usb/devices"):
             boot = [d for d in os.listdir("/sys/bus/usb/devices") if _sysfs(d, "idVendor") == "1d50" and _sysfs(d, "idProduct") == "6196"]
             if boot:
@@ -503,14 +503,14 @@ def cmd_doctor(args):
         if spec.startswith("hid:") and not os.access(spec[4:], os.R_OK | os.W_OK):
             ok = False
             print(f"  NO PERMISSION to use {spec[4:]}. Allow the logged-in user to, once:")
-            print("    bao doctor --udev-rule | sudo tee /etc/udev/rules.d/70-bao.rules")
+            print("    tiffin doctor --udev-rule | sudo tee /etc/udev/rules.d/70-tiffin.rules")
             print("    sudo udevadm control --reload && sudo udevadm trigger")
             continue
-        t = baolib.Transport(spec)
+        t = tiffinlib.Transport(spec)
         try:
-            apps = baolib.device_apps(t)
-            stored = baolib.stored_apps(t)
-            enrolled, cur = baolib.owner_info(t)
+            apps = tiffinlib.device_apps(t)
+            stored = tiffinlib.stored_apps(t)
+            enrolled, cur = tiffinlib.owner_info(t)
             print(f"  answers: {len(apps)} apps running, {len(stored)} of 3 install places used, "
                   f"owner {cur[:8].hex() if enrolled else 'none yet'}")
         except (RuntimeError, OSError) as e:
@@ -536,7 +536,7 @@ def _sysfs(dev, attr):
 
 def cmd_send(args):
     if len(args) != 2:
-        die("usage: bao send TARGET HEX")
+        die("usage: tiffin send TARGET HEX")
     try:
         payload = bytes.fromhex(args[1])
     except ValueError:
@@ -546,15 +546,15 @@ def cmd_send(args):
 
 def cmd_unload(args):
     if len(args) != 1:
-        die("usage: bao unload APP_ID|PID")
+        die("usage: tiffin unload APP_ID|PID")
     t = transport()
-    loaded = [a for a in device_call(baolib.device_apps, t)
+    loaded = [a for a in device_call(tiffinlib.device_apps, t)
               if a["runtime"] and (a["app_id"] == args[0] or str(a["pid"]) == args[0])]
     if not loaded:
-        die(f"no installed app matches {args[0]} (bao list)")
+        die(f"no installed app matches {args[0]} (tiffin list)")
     for a in loaded:
-        device_call(baolib.unload_app, t, a["pid"])
-        print(f"bao: stopped {a['app_id']} (PID {a['pid']}); a kept app starts again at the next boot")
+        device_call(tiffinlib.unload_app, t, a["pid"])
+        print(f"tiffin: stopped {a['app_id']} (PID {a['pid']}); a kept app starts again at the next boot")
 
 
 # --- the firmware bundle (developers; reflash) ---
@@ -568,19 +568,19 @@ def state_dir():
 def load_state():
     order_file = os.path.join(state_dir(), "order.json")
     order = json.load(open(order_file)) if os.path.exists(order_file) else []
-    return [load_package(os.path.join(state_dir(), f"{a}.baopkg")) for a in order]
+    return [load_package(os.path.join(state_dir(), f"{a}.tiffin")) for a in order]
 
 
 def save_state(pkgs):
     d = state_dir()
-    keep = {f"{p.app_id}.baopkg" for p in pkgs}
+    keep = {f"{p.app_id}.tiffin" for p in pkgs}
     for p in pkgs:
-        dst = os.path.join(d, f"{p.app_id}.baopkg")
+        dst = os.path.join(d, f"{p.app_id}.tiffin")
         if os.path.abspath(p.path) != os.path.abspath(dst):
             shutil.copyfile(p.path, dst)
             p.path = dst
     for f in os.listdir(d):
-        if f.endswith(".baopkg") and f not in keep:
+        if f.endswith(".tiffin") and f not in keep:
             os.remove(os.path.join(d, f))
     with open(os.path.join(d, "order.json"), "w") as fh:
         json.dump([p.app_id for p in pkgs], fh, indent=1)
@@ -592,7 +592,7 @@ def need_xous():
 
 
 def docker(args, workdir):
-    cmd = ["docker", "run", "--rm", "--init", "-v", f"{XOUS}:/work", "-v", "bao-xous-cargo-home:/home/builder/.cargo",
+    cmd = ["docker", "run", "--rm", "--init", "-v", f"{XOUS}:/work", "-v", "tiffin-xous-cargo-home:/home/builder/.cargo",
            "-v", f"{workdir}:/out", IMAGE] + args
     p = subprocess.run(cmd, capture_output=True, text=True)
     if p.returncode != 0:
@@ -604,11 +604,11 @@ def tool(name, args, workdir):
 
 
 def runtime_image(elf_path):
-    """The runtime image of an ELF (bao-sign-app image, in the builder image)."""
-    work = tempfile.mkdtemp(prefix="bao-img-", dir=os.path.join(XOUS, "target"))
+    """The runtime image of an ELF (tiffin-sign-app image, in the builder image)."""
+    work = tempfile.mkdtemp(prefix="tiffin-img-", dir=os.path.join(XOUS, "target"))
     try:
         shutil.copy(elf_path, os.path.join(work, "app.elf"))
-        tool("bao-sign-app", ["image", "/out/app.elf", "/out/app.img"], work)
+        tool("tiffin-sign-app", ["image", "/out/app.elf", "/out/app.img"], work)
         with open(os.path.join(work, "app.img"), "rb") as fh:
             return fh.read()
     finally:
@@ -617,18 +617,18 @@ def runtime_image(elf_path):
 
 def build_bundle(pkgs):
     """Signed apps.uf2 for these packages, in order. Returns its path (in a temp dir)."""
-    work = tempfile.mkdtemp(prefix="bao-cli-", dir=os.path.join(XOUS, "target"))
+    work = tempfile.mkdtemp(prefix="tiffin-cli-", dir=os.path.join(XOUS, "target"))
     args = ["/out/app-presign.img"]
     for p in pkgs:
         with open(os.path.join(work, p.name), "wb") as fh:
             fh.write(p.elf)
-        with open(os.path.join(work, p.name + ".baoapp"), "wb") as fh:
+        with open(os.path.join(work, p.name + ".tiffinapp"), "wb") as fh:
             fh.write(p.manifest_bytes)
         args += ["--inif", f"/out/{p.name}"]
     for p in pkgs:
-        args += ["--manifest", f"{p.name}=/out/{p.name}.baoapp"]
+        args += ["--manifest", f"{p.name}=/out/{p.name}.tiffinapp"]
     args += ["--detached-offset", DETACHED_OFFSET]
-    print("bao: building the apps bundle")
+    print("tiffin: building the apps bundle")
     tool("xous-create-detached-app", args, work)
     tool("xous-sign-image",
          ["--kernel-image", "/out/app-presign.img", "--kernel-key", "devkey/dev.key",
@@ -638,11 +638,11 @@ def build_bundle(pkgs):
 
 
 def flash(uf2):
-    t = baolib.Transport()
+    t = tiffinlib.Transport()
     if t.kind != "board":
-        print(f"bao: copy {uf2} to the Dabao's UF2 drive (bootloader mode), then run `bao list`")
+        print(f"tiffin: copy {uf2} to the Dabao's UF2 drive (bootloader mode), then run `tiffin list`")
         return False
-    print("bao: flashing through the bridge")
+    print("tiffin: flashing through the bridge")
     p = subprocess.run([t.arg, "flash", uf2], capture_output=True, text=True)
     print("  " + (p.stdout.strip().splitlines() or ["(no output)"])[-1])
     if p.returncode != 0:
@@ -654,7 +654,7 @@ def wait_for_apps(timeout=180):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         try:
-            return baolib.device_apps(baolib.Transport())
+            return tiffinlib.device_apps(tiffinlib.Transport())
         except Exception:
             time.sleep(5)
     die("the device did not answer after flashing")
@@ -666,7 +666,7 @@ def apply(pkgs, opts, expect_present=None, expect_absent=None):
     uf2 = build_bundle(pkgs)
     if "--no-flash" in opts:
         save_state(pkgs)
-        print(f"bao: bundle ready: {uf2} (not flashed; local state updated)")
+        print(f"tiffin: bundle ready: {uf2} (not flashed; local state updated)")
         return
     if not flash(uf2):
         save_state(pkgs)
@@ -678,12 +678,12 @@ def apply(pkgs, opts, expect_present=None, expect_absent=None):
         ok = [a for a in apps if a["app_id"] == p.app_id and a["identity"] == p.identity[:8].hex()
               and a["status"] == "verified"]
         if not ok:
-            die(f"flashed, but the device does not list {p.app_id} as verified; see `bao list`")
-        print(f"bao: {p.app_id} {p.version} is in the firmware and verified (PID {ok[0]['pid']})")
+            die(f"flashed, but the device does not list {p.app_id} as verified; see `tiffin list`")
+        print(f"tiffin: {p.app_id} {p.version} is in the firmware and verified (PID {ok[0]['pid']})")
     if expect_absent and any(a["app_id"] == expect_absent for a in apps):
         die(f"flashed, but the device still lists {expect_absent}")
     elif expect_absent:
-        print(f"bao: {expect_absent} removed")
+        print(f"tiffin: {expect_absent} removed")
 
 
 def install_bundle(spec, opts):
@@ -694,12 +694,12 @@ def install_bundle(spec, opts):
     new.describe()
     for w in warnings:
         print(f"  note         {w}")
-    if new.permissions & baolib.SYSTEM_PERMS:
+    if new.permissions & tiffinlib.SYSTEM_PERMS:
         print("  WARNING: this app asks for SYSTEM permissions. Only install it if you trust it like the OS.")
     trust_check(new, r.pin, "--force" in opts)
     pkgs = load_state()
     if not pkgs:
-        die("the local bundle set is empty; start with `bao init NAME...` (it must include dabao-console)")
+        die("the local bundle set is empty; start with `tiffin init NAME...` (it must include dabao-console)")
     old = next((p for p in pkgs if p.app_id == new.app_id), None)
     action = "install"
     if old is not None:
@@ -735,12 +735,12 @@ def remove_bundle(app_id, opts):
 def make_package(name, out):
     need_xous()
     elf = os.path.join(XOUS, REL, name)
-    manifest = elf + ".baoapp"
+    manifest = elf + ".tiffinapp"
     if not os.path.exists(elf) or not os.path.exists(manifest):
-        die(f"no {elf} and {manifest}: build the app with a bao.app and BAO_DEV_KEY first")
+        die(f"no {elf} and {manifest}: build the app with a tiffin.app and TIFFIN_DEV_KEY first")
     image = runtime_image(elf)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("bao-package.json", json.dumps({"format": 1, "name": name}))
+        z.writestr("tiffin-package.json", json.dumps({"format": 1, "name": name}))
         z.write(elf, "app.elf")
         z.writestr("app.img", image)
         z.write(manifest, "manifest.bin")
@@ -754,17 +754,17 @@ def cmd_package(args):
         out = args[i + 1] if i + 1 < len(args) else die("-o needs a path")
         args = args[:i] + args[i + 2:]
     if len(args) != 1:
-        die("usage: bao package NAME [-o OUT]")
-    p = make_package(args[0], out or f"{args[0]}.baopkg")
+        die("usage: tiffin package NAME [-o OUT]")
+    p = make_package(args[0], out or f"{args[0]}.tiffin")
     print(f"{p.path}:")
     p.describe()
 
 
 def cmd_init(args):
     if not args:
-        die("usage: bao init NAME...  (program names from the xous-core build, console first)")
+        die("usage: tiffin init NAME...  (program names from the xous-core build, console first)")
     tmp = tempfile.mkdtemp()
-    pkgs = [make_package(n, os.path.join(tmp, f"{n}.baopkg")) for n in args]
+    pkgs = [make_package(n, os.path.join(tmp, f"{n}.tiffin")) for n in args]
     if pkgs[0].app_id != CONSOLE:
         print(f"note: {CONSOLE} is not first; the bridge needs it to reflash the board")
     save_state(pkgs)
@@ -797,11 +797,11 @@ def main(argv=None):
         print(__doc__.strip())
         return
     if argv[0] in ("-V", "--version"):
-        print(f"bao {__version__}")
+        print(f"tiffin {__version__}")
         return
     fn = COMMANDS.get(argv[0])
     if fn is None:
-        die(f"unknown command {argv[0]!r} (bao --help)")
+        die(f"unknown command {argv[0]!r} (tiffin --help)")
     try:
         fn(argv[1:])
     except KeyboardInterrupt:

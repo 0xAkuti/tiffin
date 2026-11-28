@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""age-plugin-bao: decrypt age files with the X25519 identity held by a Dabao (docs/age.md).
+"""age-plugin-tiffin: decrypt age files with the X25519 identity held by a Dabao (docs/age.md).
 
 Senders need no plugin: the device's recipient is a normal `age1...` X25519 recipient. To
 decrypt, age runs this plugin, which hands each X25519 stanza to the device. The device opens
 the stanza and returns only the 16-byte file key; the private key never leaves it.
 
-    age-plugin-bao --identity > bao.txt     # ask the device; prints identity and recipient
+    age-plugin-tiffin --identity > tiffin.txt     # ask the device; prints identity and recipient
     age -r age1... -o file.age file          # anyone encrypts, plain age
-    age -d -i bao.txt file.age > file        # age runs this plugin to decrypt
+    age -d -i tiffin.txt file.age > file        # age runs this plugin to decrypt
 
-Installed with the bao CLI as `age-plugin-bao` (age finds plugins on PATH). It talks to the
-device's age app (`org.bao.age`) through the USB router; it finds the Bao device plugged into
-this computer, or uses BAO_TRANSPORT (see `bao --help`).
+Installed with the tiffin CLI as `age-plugin-tiffin` (age finds plugins on PATH). It talks to the
+device's age app (`io.github.0xakuti.tiffin.age`) through the USB router; it finds the Tiffin device plugged into
+this computer, or uses TIFFIN_TRANSPORT (see `tiffin --help`).
 
 Standard library only (plus hidapi where Linux hidraw isn't available).
 """
@@ -21,9 +21,9 @@ import os
 import sys
 import time
 
-import baolib
+import tiffinlib
 
-HRP = "age-plugin-bao-"
+HRP = "age-plugin-tiffin-"
 CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
 
 
@@ -88,7 +88,7 @@ def identity_parse(s):
     """(public key, app identity) of a plugin identity."""
     hrp, data = bech32_decode(s)
     if hrp != HRP or len(data) != 64:
-        raise ValueError("not an age-plugin-bao identity")
+        raise ValueError("not an age-plugin-tiffin identity")
     return data[:32], data[32:]
 
 
@@ -101,17 +101,17 @@ def recipient_key(s):
 
 # --- Transport to the device: USB router frames (docs/usb-router.md) ---
 
-APP_ID = "org.bao.age"
+APP_ID = "io.github.0xakuti.tiffin.age"
 OP_RECIPIENT, OP_UNWRAP = 1, 2
 ST_OK, ST_NOT_MINE = 0, 1
 ST_NAMES = {3: "NoKey", 4: "BadInput"}
 
 
 class Device:
-    """The age app behind the USB router (frames and transport: tools/baolib.py)."""
+    """The age app behind the USB router (frames and transport: tools/tiffinlib.py)."""
 
     def __init__(self, spec, target=APP_ID):
-        self.transport, self.target = baolib.Transport(spec), target
+        self.transport, self.target = tiffinlib.Transport(spec), target
 
     def request(self, payload):
         return self.transport.request(self.target, payload)
@@ -135,11 +135,11 @@ class Device:
 
 def device(app_identity=None):
     """The age app; pinned to `app_identity` if given (docs/usb-router.md). Without a pin,
-    BAO_AGE_TARGET may name it, e.g. org.bao.age@1a2b3c4d when two apps claim the id."""
-    target = os.environ.get("BAO_AGE_TARGET", APP_ID)
+    TIFFIN_AGE_TARGET may name it, e.g. io.github.0xakuti.tiffin.age@1a2b3c4d when two apps claim the id."""
+    target = os.environ.get("TIFFIN_AGE_TARGET", APP_ID)
     if app_identity is not None:
         target = f"{APP_ID}@{app_identity.hex()}"
-    return Device(os.environ.get("BAO_TRANSPORT"), target)
+    return Device(os.environ.get("TIFFIN_TRANSPORT"), target)
 
 
 # --- age plugin protocol (age-plugin specification, identity-v1) ---
@@ -256,9 +256,9 @@ def main():
     except RuntimeError as e:
         hint = ""
         if "ambiguous" in str(e):
-            hint = ("\nTwo apps claim org.bao.age. Pick the one signed by the key you trust, e.g.\n"
-                    "BAO_AGE_TARGET=org.bao.age@<identity prefix> age-plugin-bao --identity")
-        sys.exit(f"age-plugin-bao: {e}{hint}")
+            hint = ("\nTwo apps claim io.github.0xakuti.tiffin.age. Pick the one signed by the key you trust, e.g.\n"
+                    "TIFFIN_AGE_TARGET=io.github.0xakuti.tiffin.age@<identity prefix> age-plugin-tiffin --identity")
+        sys.exit(f"age-plugin-tiffin: {e}{hint}")
 
 
 def run(args):

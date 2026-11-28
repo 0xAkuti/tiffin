@@ -2,20 +2,20 @@
 
 Status: working on the board (2026-11-28). Security-critical: review line by line.
 
-Commands now (`docs/bao-cli.md`): `bao install` keeps an app, `bao install --ram` loads it until
-the next reboot, `bao remove` forgets it; `bao keep` / `bao load` / `bao forget` below are the
+Commands now (`docs/tiffin-cli.md`): `tiffin install` keeps an app, `tiffin install --ram` loads it until
+the next reboot, `tiffin remove` forgets it; `tiffin keep` / `tiffin load` / `tiffin forget` below are the
 earlier names and still work.
 
 ```sh
-bao load bao-evil.baopkg        # start an app now; gone after a reboot
-bao list                        # FROM column: bundle or load
-bao unload org.bao.evil
-bao install bao-evil.baopkg     # keep it: into the signed bundle, reflash
+tiffin load tiffin-evil.tiffin        # start an app now; gone after a reboot
+tiffin list                        # FROM column: bundle or load
+tiffin unload io.github.0xakuti.tiffin.evil
+tiffin install tiffin-evil.tiffin     # keep it: into the signed bundle, reflash
 ```
 
 The feasibility experiment is on xous-core branch `hot-install-exp` (never merge).
 
-Today `bao install` (`docs/bao-cli.md`) rebuilds and reflashes the apps bundle, which takes
+Today `tiffin install` (`docs/tiffin-cli.md`) rebuilds and reflashes the apps bundle, which takes
 about 45 s and a reboot. The goal is an app manager that can view, install, uninstall and use
 apps while the device runs, later with a UI on the host.
 
@@ -60,10 +60,10 @@ it safe.
 | Piece | Where | What it does |
 | --- | --- | --- |
 | App manager | usb-bao1x `manager.rs`, router target `-` | Receives the image in chunks (ops begin/chunk/commit/unload), hashes it, starts the process, registers its identity, starts it; unloads |
-| Runtime image | `bao-sign-app image`, `.baopkg` `app.img` | The boot loader's form of the app: `"BAOI"`, entry point, section table, section data. Its code hash is exactly the one the developer's manifest signs |
-| Identity | keystore `BaoRegisterApp` / `BaoUnregisterApp` (8199/8200, services only) | Verifies the manifest's signature against the hash the manager computed; refuses boot PIDs, system permissions and an identity already running |
+| Runtime image | `tiffin-sign-app image`, `.tiffin` `app.img` | The boot loader's form of the app: `"TFNI"`, entry point, section table, section data. Its code hash is exactly the one the developer's manifest signs |
+| Identity | keystore `TiffinRegisterApp` / `TiffinUnregisterApp` (8199/8200, services only) | Verifies the manifest's signature against the hash the manager computed; refuses boot PIDs, system permissions and an identity already running |
 | Kill | kernel `PlatformSpecific(KillProcess = 0x100, pid)` | Services only; never a boot PID or the caller. Same cleanup as a process exiting by itself |
-| Host | `bao load` / `bao unload`, `baolib.load_app` | Checks and confirms like `bao install`, uploads, verifies the identity the device reports |
+| Host | `tiffin load` / `tiffin unload`, `tiffinlib.load_app` | Checks and confirms like `tiffin install`, uploads, verifies the identity the device reports |
 
 **Starting a process without a race.** `CreateProcess` copies one block into the new process
 and starts it at once. The manager lays the sections out in that block itself (copied sections
@@ -75,8 +75,8 @@ of new code under the previous app's identity. If registration fails, the waitin
 killed.
 
 **PID reuse.** Only the manager creates app processes, and it registers each new PID before the
-code runs, replacing any stale entry. The keystore marks runtime PIDs in `BaoPermissionsOf`
-(arg3) and `BaoListApps`, and `AppPermissions` doesn't cache them. The router reloads its app
+code runs, replacing any stale entry. The keystore marks runtime PIDs in `TiffinPermissionsOf`
+(arg3) and `TiffinListApps`, and `AppPermissions` doesn't cache them. The router reloads its app
 table after every load and unload, and `forget(pid)` hands back a frame listen the app was
 blocked in before it is killed.
 
@@ -88,14 +88,14 @@ itself.
 
 | Test | Result |
 | --- | --- |
-| `bao load bao-evil` (100 KB image) | running as PID 12, verified, the same identity it has from the bundle; 13 s through the bridge (`frames` verb; 197 s with one SSH call per 2 KB frame) |
-| Malicious-app demo against the hot-loaded bao-evil | 21 of 21 attacks stopped, including the MMU fault |
-| `bao unload` | gone from the router (`noapp`); console, age and TOTP unaffected |
-| Load `org.bao.evil2` (same code, other identity) into the reused PID 12 | its own identity `47ee6165…` and its own key (`5342fc37…`, not bao-evil's `214ff542…`) |
+| `tiffin load tiffin-evil` (100 KB image) | running as PID 12, verified, the same identity it has from the bundle; 13 s through the bridge (`frames` verb; 197 s with one SSH call per 2 KB frame) |
+| Malicious-app demo against the hot-loaded tiffin-evil | 21 of 21 attacks stopped, including the MMU fault |
+| `tiffin unload` | gone from the router (`noapp`); console, age and TOTP unaffected |
+| Load `io.github.0xakuti.tiffin.evil2` (same code, other identity) into the reused PID 12 | its own identity `47ee6165…` and its own key (`5342fc37…`, not tiffin-evil's `214ff542…`) |
 | App asking for `host-console` | refused by the CLI, and by the device when sent directly |
 | Manifest changed after signing | refused by the key service; the waiting process is killed |
 | Loading an app that is already running | refused |
-| App crashes itself, then `bao unload` | stale entry removed; the slot is reused by the next load |
+| App crashes itself, then `tiffin unload` | stale entry removed; the slot is reused by the next load |
 | Load/unload cycles | RAM in use stable (404 pages after each cycle) |
 
 **Two kernel bugs found on the way.** Upstream's `terminate()` never released a slot's address
@@ -109,29 +109,29 @@ the freed slot and the system stopped (fixed before commit: restore with `Proces
 - **Runtime apps are mapped read-write-execute in one block,** so their code isn't
   write-protected (bundle apps get per-section permissions). A loader stub inside the new
   process that maps each section with its own flags would fix it.
-- **RAM only** unless kept: `bao keep` stores an app on the device, signed by the owner
-  (`docs/app-store.md`); `bao install` puts it in the signed bundle.
+- **RAM only** unless kept: `tiffin keep` stores an app on the device, signed by the owner
+  (`docs/app-store.md`); `tiffin install` puts it in the signed bundle.
 - **Owner approval is on the host only.** Any program that can open the frames interface can
   load apps; they get only their own keys and no system permissions. A touch per load
   (`user-presence`) is the fix.
-- **Names:** xous-names keeps a dead app's registered names; Bao apps use the router instead.
+- **Names:** xous-names keeps a dead app's registered names; Tiffin apps use the router instead.
 - Images up to 256 KB; the laid-out span up to 512 KB.
 
 ## The host side: app manager and UI
 
-The pieces exist: `tools/baolib.py` (frames, transport, manifests), `tools/bao` (list,
-install, remove) and app host tools such as `age-plugin-bao`. An app manager with a UI would
+The pieces exist: `tools/tiffinlib.py` (frames, transport, manifests), `tools/tiffin` (list,
+install, remove) and app host tools such as `age-plugin-tiffin`. An app manager with a UI would
 add:
 
-- an index of available packages (`.baopkg` plus metadata: description, the host tool or
-  plugin it needs, e.g. `age-plugin-bao` for `org.bao.age`);
+- an index of available packages (`.tiffin` plus metadata: description, the host tool or
+  plugin it needs, e.g. `age-plugin-tiffin` for `io.github.0xakuti.tiffin.age`);
 - "install" = runtime load (fast, until reboot) or "pin" = add to the signed bundle (reflash);
 - "use" = run or install the app's host tool;
-- the same checks as `bao install`: developer fingerprint, permissions, refusing a different
+- the same checks as `tiffin install`: developer fingerprint, permissions, refusing a different
   developer under the same app id, downgrades.
 
 ## Next
 
 1. Touch approval for loads (and the `user-presence` permission in general).
 2. A loader stub for per-section memory permissions.
-3. The app manager UI on top of `tools/baolib.py`.
+3. The app manager UI on top of `tools/tiffinlib.py`.

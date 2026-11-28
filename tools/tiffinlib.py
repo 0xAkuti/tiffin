@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Host library for Bao: USB router frames (docs/usb-router.md) and app manifests
-(docs/app-identity.md). Used by `tools/bao` and `tools/age-plugin-bao`.
+"""Host library for Tiffin: USB router frames (docs/usb-router.md) and app manifests
+(docs/app-identity.md). Used by `tools/tiffin` and `tools/age-plugin-tiffin`.
 
 Standard library only, except manifest signature checking, which needs the `cryptography`
 package (Debian: python3-cryptography); without it `verify_manifest` reports that it could
@@ -57,7 +57,7 @@ def frame_find(buf, seq):
 
 
 VENDOR_ID, PRODUCT_ID = 0x1D50, 0x6197  # Xous on a Dabao (bootloader: 0x6196)
-USAGE_PAGE = 0xFF42  # the Bao frames interface (vendor-defined HID)
+USAGE_PAGE = 0xFF42  # the Tiffin frames interface (vendor-defined HID)
 DESCRIPTOR_PREFIX = bytes.fromhex("0642ff0901")  # Usage Page 0xFF42, Usage 1
 SYSFS_HIDRAW = "/sys/class/hidraw"
 
@@ -67,8 +67,8 @@ class NoDevice(RuntimeError):
 
 
 def find_devices(sysfs=SYSFS_HIDRAW):
-    """Transport specs of the Bao devices plugged into this computer. Linux: hidraw nodes whose
-    report descriptor is the Bao frames interface; elsewhere: hidapi (`pip install hidapi`)."""
+    """Transport specs of the Tiffin devices plugged into this computer. Linux: hidraw nodes whose
+    report descriptor is the Tiffin frames interface; elsewhere: hidapi (`pip install hidapi`)."""
     if os.path.isdir(sysfs):
         found = []
         for n in sorted(os.listdir(sysfs)):
@@ -95,7 +95,7 @@ class _HidrawConn:
         try:
             self.fd = os.open(path, os.O_RDWR | os.O_NONBLOCK)
         except PermissionError:
-            raise NoDevice(f"no permission to open {path}; `bao doctor` shows how to allow it")
+            raise NoDevice(f"no permission to open {path}; `tiffin doctor` shows how to allow it")
         except FileNotFoundError:
             raise NoDevice(f"{path} is gone (device unplugged?)")
         try:
@@ -127,7 +127,7 @@ class _HidapiConn:
         try:
             self.dev.open_path(path)
         except OSError as e:
-            raise NoDevice(f"can't open the Bao device ({e})")
+            raise NoDevice(f"can't open the Tiffin device ({e})")
 
     def write(self, report):
         self.dev.write(b"\0" + report)
@@ -140,19 +140,19 @@ class _HidapiConn:
 
 
 class Transport:
-    """How to reach the device's USB router. `BAO_TRANSPORT` (or `spec`):
+    """How to reach the device's USB router. `TIFFIN_TRANSPORT` (or `spec`):
 
-        (unset)              find the Bao device plugged into this computer
+        (unset)              find the Tiffin device plugged into this computer
         hid:/dev/hidrawN     a Linux hidraw node
-        usb:<hex path>       a hidapi device path (as `bao doctor` lists it)
+        usb:<hex path>       a hidapi device path (as `tiffin doctor` lists it)
         board:/path/board    the board bridge client (remote development)
     """
 
     def __init__(self, spec=None):
-        spec = spec or os.environ.get("BAO_TRANSPORT") or "auto"
+        spec = spec or os.environ.get("TIFFIN_TRANSPORT") or "auto"
         kind, _, arg = spec.partition(":")
         if kind not in ("auto", "hid", "usb", "board") or (kind != "auto" and not arg):
-            raise RuntimeError(f"BAO_TRANSPORT must be hid:/dev/hidrawN, usb:PATH or board:/path, not {spec!r}")
+            raise RuntimeError(f"TIFFIN_TRANSPORT must be hid:/dev/hidrawN, usb:PATH or board:/path, not {spec!r}")
         self.kind, self.arg = kind, arg
 
     def resolve(self):
@@ -160,9 +160,9 @@ class Transport:
         if self.kind == "auto":
             found = find_devices()
             if not found:
-                raise NoDevice("no Bao device found: plug it in and let it boot (`bao doctor` helps)")
+                raise NoDevice("no Tiffin device found: plug it in and let it boot (`tiffin doctor` helps)")
             if len(found) > 1:
-                raise NoDevice(f"several Bao devices ({', '.join(found)}): choose one with BAO_TRANSPORT")
+                raise NoDevice(f"several Tiffin devices ({', '.join(found)}): choose one with TIFFIN_TRANSPORT")
             self.kind, _, self.arg = found[0].partition(":")
         return f"{self.kind}:{self.arg}"
 
@@ -267,7 +267,7 @@ def device_apps(transport):
     return apps
 
 
-# --- manifests (libs/bao-manifest) ---
+# --- manifests (libs/tiffin-manifest) ---
 
 MANIFEST_LEN = 240
 PERMS = [("keys", 1), ("usb-frames", 2), ("user-presence", 4),
@@ -299,9 +299,9 @@ def parse_manifest(m):
     app_id = m[16:16 + id_len].decode("ascii")
     d = {"format": fmt, "version": version, "permissions": perms, "app_id": app_id,
          "dev_pubkey": m[80:112], "code_hash": m[112:176], "signature": m[176:240]}
-    d["message"] = (b"bao.app.v1\0" + struct.pack("<4I", fmt, version, perms, id_len) + m[16:16 + id_len]
+    d["message"] = (b"tiffin.app.v1\0" + struct.pack("<4I", fmt, version, perms, id_len) + m[16:16 + id_len]
                     + d["dev_pubkey"] + d["code_hash"])
-    d["identity"] = hashlib.sha512(b"bao.id.v1\0" + d["dev_pubkey"] + struct.pack("<I", id_len)
+    d["identity"] = hashlib.sha512(b"tiffin.id.v1\0" + d["dev_pubkey"] + struct.pack("<I", id_len)
                                    + m[16:16 + id_len]).digest()[:32]
     return d
 
@@ -356,7 +356,7 @@ def unload_app(transport, pid):
 # --- app store (docs/app-store.md) ---
 
 MGR_PERSIST, MGR_CHALLENGE, MGR_FORGET, MGR_STORE_LIST, MGR_ENROLL, MGR_OWNER = 0x14, 0x15, 0x16, 0x17, 0x18, 0x19
-STORE_STATUS = {1: "not signed by the enrolled owner key", 2: "no owner enrolled (bao owner enroll)",
+STORE_STATUS = {1: "not signed by the enrolled owner key", 2: "no owner enrolled (tiffin owner enroll)",
                 3: "an owner is already enrolled", 4: "refused (system permissions, or the developer manifest doesn't verify)",
                 5: "an older version than the one stored", 6: "the store is full", 7: "bad input",
                 8: "out of sequence", 9: "the image written is not the one signed", 10: "RRAM write failed",
@@ -365,7 +365,7 @@ OWNER_PERSIST, OWNER_REMOVE = 1, 2
 
 
 def owner_message(op, challenge, digest):
-    return b"bao.owner.v1\0" + bytes([op]) + challenge + digest
+    return b"tiffin.owner.v1\0" + bytes([op]) + challenge + digest
 
 
 def _store(transport, payload):

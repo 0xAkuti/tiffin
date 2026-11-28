@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
-"""tools/age-plugin-bao against an age client emulator.
+"""tools/age-plugin-tiffin against an age client emulator.
 
 The emulator encrypts file keys to X25519 recipients as age does (age spec, "X25519 recipient
 stanza") and drives the plugin over the identity-v1 protocol. By default the device is a fake
-(`fake_device.py`, same X25519 unwrap in Python). With BAO_LIVE=1 the plugin talks to the real
+(`fake_device.py`, same X25519 unwrap in Python). With TIFFIN_LIVE=1 the plugin talks to the real
 board through tools/board, so the board's unwrap is checked against this independent encryption.
 
     python3 -m unittest discover -s tests/age -v
-    BAO_LIVE=1 python3 -m unittest discover -s tests/age -v
+    TIFFIN_LIVE=1 python3 -m unittest discover -s tests/age -v
 
 Needs the `cryptography` package (Debian: python3-cryptography).
 """
@@ -27,12 +27,12 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 REPO = Path(__file__).resolve().parents[2]
-PLUGIN = REPO / "tools" / "age-plugin-bao"
+PLUGIN = REPO / "tools" / "age-plugin-tiffin"
 FAKE = Path(__file__).resolve().parent / "fake_device.py"
-LIVE = os.environ.get("BAO_LIVE") == "1"
+LIVE = os.environ.get("TIFFIN_LIVE") == "1"
 
-loader = importlib.machinery.SourceFileLoader("age_plugin_bao", str(PLUGIN))
-spec = importlib.util.spec_from_loader("age_plugin_bao", loader)
+loader = importlib.machinery.SourceFileLoader("age_plugin_tiffin", str(PLUGIN))
+spec = importlib.util.spec_from_loader("age_plugin_tiffin", loader)
 plugin = importlib.util.module_from_spec(spec)
 loader.exec_module(plugin)
 
@@ -60,7 +60,7 @@ def transport():
 def run_plugin(identity, files):
     """Runs identity-v1 like an age client. files: list of stanza lists. Returns the plugin's
     phase-2 commands as (args, body)."""
-    env = dict(os.environ, BAO_TRANSPORT=transport())
+    env = dict(os.environ, TIFFIN_TRANSPORT=transport())
     p = subprocess.Popen([sys.executable, str(PLUGIN), "--age-plugin=identity-v1"], stdin=subprocess.PIPE,
                          stdout=subprocess.PIPE, text=True, env=env)
     plugin.write_stanza(p.stdin, ["add-identity", identity])
@@ -94,7 +94,7 @@ class AgePlugin(unittest.TestCase):
         self.assertTrue(r.startswith("age1"))
         self.assertEqual(plugin.recipient_key(r), self.pk)
         self.assertEqual(plugin.identity_parse(self.identity), (self.pk, self.app_identity))
-        self.assertTrue(self.identity.startswith("AGE-PLUGIN-BAO-1"))
+        self.assertTrue(self.identity.startswith("AGE-PLUGIN-TIFFIN-1"))
 
     def test_unwraps_own_stanza_among_others(self):
         fk = os.urandom(16)

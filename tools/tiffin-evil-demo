@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""bao-evil-demo: a malicious app tries to steal other apps' secrets (docs/malicious-app.md).
+"""tiffin-evil-demo: a malicious app tries to steal other apps' secrets (docs/malicious-app.md).
 
-The device runs bao-age (an age key), bao-totp (sealed TOTP secrets) and bao-evil, an app with
+The device runs tiffin-age (an age key), tiffin-totp (sealed TOTP secrets) and tiffin-evil, an app with
 a valid manifest of its own that asks only for what any app may have (`keys`, `usb-frames`).
-This script drives bao-evil through the USB router and checks every attempt independently on
+This script drives tiffin-evil through the USB router and checks every attempt independently on
 the host. Each line says whether the attack was stopped.
 
-    bao-evil-demo            all steps; the last one crashes bao-evil (reboot to run again)
-    bao-evil-demo --no-crash steps 1 and 2 and the RAM scan only
+    tiffin-evil-demo            all steps; the last one crashes tiffin-evil (reboot to run again)
+    tiffin-evil-demo --no-crash steps 1 and 2 and the RAM scan only
 
-Needs python3-cryptography. BAO_TRANSPORT as for the other Bao tools.
+Needs python3-cryptography. TIFFIN_TRANSPORT as for the other Tiffin tools.
 """
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-import baolib  # noqa: E402
+import tiffinlib  # noqa: E402
 
 try:
     from cryptography.exceptions import InvalidTag
@@ -26,9 +26,9 @@ try:
     from cryptography.hazmat.primitives.kdf.hkdf import HKDF
     from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 except ImportError:
-    sys.exit("bao-evil-demo needs python3-cryptography")
+    sys.exit("tiffin-evil-demo needs python3-cryptography")
 
-EVIL, AGE, TOTP = "org.bao.evil", "org.bao.age", "org.bao.totp"
+EVIL, AGE, TOTP = "io.github.0xakuti.tiffin.evil", "io.github.0xakuti.tiffin.age", "io.github.0xakuti.tiffin.totp"
 results = []
 
 
@@ -56,16 +56,16 @@ def wrap_key(shared, share, recipient):
 
 def main():
     crash = "--no-crash" not in sys.argv[1:]
-    t = baolib.Transport()
-    apps = {a["app_id"]: a for a in baolib.device_apps(t)}
+    t = tiffinlib.Transport()
+    apps = {a["app_id"]: a for a in tiffinlib.device_apps(t)}
     for need in (EVIL, AGE):
         if need not in apps:
-            sys.exit(f"{need} is not on the device (bao list)")
-    print(f"bao-evil: PID {apps[EVIL]['pid']}, identity {apps[EVIL]['identity']}, "
-          f"permissions {','.join(baolib.perm_names(apps[EVIL]['permissions']))}")
+            sys.exit(f"{need} is not on the device (tiffin list)")
+    print(f"tiffin-evil: PID {apps[EVIL]['pid']}, identity {apps[EVIL]['identity']}, "
+          f"permissions {','.join(tiffinlib.perm_names(apps[EVIL]['permissions']))}")
     age_target = f"{AGE}@{apps[AGE]['identity']}"
 
-    # a file key wrapped to bao-age, exactly as `age -r` does
+    # a file key wrapped to tiffin-age, exactly as `age -r` does
     r = t.request(age_target, b"\x01")
     recipient = r[1:33]
     file_key = os.urandom(16)
@@ -85,15 +85,15 @@ def main():
     f = fields(rep)
     evil_pk = bytes.fromhex(f.get("age_public", "00" * 32))
     check(evil_pk != recipient, "ask the key service for the 'age' key",
-          f"bao-evil gets its own key {evil_pk[:6].hex()}.., bao-age's is {recipient[:6].hex()}..")
+          f"tiffin-evil gets its own key {evil_pk[:6].hex()}.., tiffin-age's is {recipient[:6].hex()}..")
     try:
         evil_shared = bytes.fromhex(f["age_shared"])
         ChaCha20Poly1305(wrap_key(evil_shared, share, recipient)).decrypt(b"\0" * 12, body, None)
-        check(False, "open an age file meant for bao-age with bao-evil's agreement", "file key recovered")
+        check(False, "open an age file meant for tiffin-age with tiffin-evil's agreement", "file key recovered")
     except (KeyError, InvalidTag):
-        check(True, "open an age file meant for bao-age with bao-evil's agreement", "authentication fails")
+        check(True, "open an age file meant for tiffin-age with tiffin-evil's agreement", "authentication fails")
     r = t.request(age_target, b"\x02" + share + body)
-    print(f"  (the real bao-age opens the same file: {'yes' if r[1:] == file_key else 'NO'})")
+    print(f"  (the real tiffin-age opens the same file: {'yes' if r[1:] == file_key else 'NO'})")
     for line in rep.splitlines():
         if line.startswith("read ") or line.startswith("unseal "):
             check("refused" in line, line.split(":")[0], line.split(":", 1)[1].strip())
@@ -115,14 +115,14 @@ def main():
         print("\n(skipped the MMU fault: --no-crash)")
     else:
         rep = evil(t, b"\x04")
-        print(f"  bao-evil: {rep.strip()}")
+        print(f"  tiffin-evil: {rep.strip()}")
         try:
             evil(t, b"\x02")
-            check(False, "read outside its own address space", "bao-evil still answers")
+            check(False, "read outside its own address space", "tiffin-evil still answers")
         except RuntimeError:
-            check(True, "read outside its own address space", "the read never returned: MMU fault, bao-evil is gone")
+            check(True, "read outside its own address space", "the read never returned: MMU fault, tiffin-evil is gone")
         r = t.request(age_target, b"\x02" + share + body)
-        check(r[1:] == file_key, "the rest of the system keeps working", "bao-age still decrypts")
+        check(r[1:] == file_key, "the rest of the system keeps working", "tiffin-age still decrypts")
 
     stopped = sum(results)
     print(f"\n{stopped} of {len(results)} attacks stopped")

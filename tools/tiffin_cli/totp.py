@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""bao-totp: TOTP codes from a Dabao (docs/totp.md).
+"""tiffin-totp: TOTP codes from a Dabao (docs/totp.md).
 
-    bao-totp add NAME SECRET [--digits 6] [--period 30] [--algo sha1|sha256|sha512] [--issuer X]
-    bao-totp add NAME --uri 'otpauth://totp/...'
-    bao-totp code [NAME...]
-    bao-totp list
-    bao-totp remove NAME
+    tiffin-totp add NAME SECRET [--digits 6] [--period 30] [--algo sha1|sha256|sha512] [--issuer X]
+    tiffin-totp add NAME --uri 'otpauth://totp/...'
+    tiffin-totp code [NAME...]
+    tiffin-totp list
+    tiffin-totp remove NAME
 
 SECRET is the base32 key a service shows when you set up two-factor login. The device seals it
-under its TOTP app's identity; this tool keeps only the sealed blob ($BAO_HOME/totp.json), which
+under its TOTP app's identity; this tool keeps only the sealed blob ($TIFFIN_HOME/totp.json), which
 is useless without that app on that device. The current time comes from this computer, because
 the Dabao has no battery-backed clock.
 
-The TOTP app is pinned by identity on first use. If two apps claim org.bao.totp, set
-BAO_TOTP_TARGET=org.bao.totp@<identity prefix> once (see `bao list`).
+The TOTP app is pinned by identity on first use. If two apps claim io.github.0xakuti.tiffin.totp, set
+TIFFIN_TOTP_TARGET=io.github.0xakuti.tiffin.totp@<identity prefix> once (see `tiffin list`).
 """
 import base64
 import json
@@ -24,19 +24,19 @@ import sys
 import time
 import urllib.parse
 
-import baolib
+import tiffinlib
 
-APP_ID = "org.bao.totp"
+APP_ID = "io.github.0xakuti.tiffin.totp"
 OP_INFO, OP_ENROLL, OP_CODE = 1, 2, 3
 STATUS = {0: "ok", 3: "the key service refused (no identity or key)", 4: "bad input",
           5: "this blob is not for this device's TOTP app (or was changed)"}
 ALGOS = {"sha1": 1, "sha256": 2, "sha512": 3}
-HOME = os.environ.get("BAO_HOME", os.path.join(os.path.expanduser("~"), ".local", "share", "bao"))
+HOME = os.environ.get("TIFFIN_HOME", os.path.join(os.path.expanduser("~"), ".local", "share", "tiffin"))
 STORE = os.path.join(HOME, "totp.json")
 
 
 def die(msg):
-    sys.exit(f"bao-totp: {msg}")
+    sys.exit(f"tiffin-totp: {msg}")
 
 
 def load():
@@ -76,7 +76,7 @@ def parse_uri(uri):
 
 class App:
     def __init__(self, st):
-        self.t = baolib.Transport()
+        self.t = tiffinlib.Transport()
         self.st = st
 
     def call(self, target, payload):
@@ -91,12 +91,12 @@ class App:
         """The pinned target, pinning on first use."""
         if self.st.get("app"):
             return self.st["app"]
-        first = os.environ.get("BAO_TOTP_TARGET", APP_ID)
+        first = os.environ.get("TIFFIN_TOTP_TARGET", APP_ID)
         ident = self.call(first, bytes([OP_INFO]))
         if len(ident) != 32:
             die("bad info reply")
         self.st["app"] = f"{APP_ID}@{ident.hex()}"
-        print(f"bao-totp: pinned {APP_ID} identity {ident[:8].hex()}", file=sys.stderr)
+        print(f"tiffin-totp: pinned {APP_ID} identity {ident[:8].hex()}", file=sys.stderr)
         return self.st["app"]
 
     def enroll(self, algo, digits, period, secret):
@@ -114,7 +114,7 @@ class App:
 
 def cmd_add(args):
     if not args:
-        die("usage: bao-totp add NAME SECRET|--uri URI [--digits N] [--period S] [--algo A] [--issuer X]")
+        die("usage: tiffin-totp add NAME SECRET|--uri URI [--digits N] [--period S] [--algo A] [--issuer X]")
     name, rest = args[0], args[1:]
     opts = {"digits": 6, "period": 30, "algo": "sha1", "issuer": ""}
     secret = None
@@ -151,7 +151,7 @@ def cmd_code(args):
     st = load()
     names = args or sorted(st["accounts"])
     if not names:
-        die("no accounts (bao-totp add)")
+        die("no accounts (tiffin-totp add)")
     app = App(st)
     for n in names:
         acct = st["accounts"].get(n) or die(f"no account {n}")
@@ -170,7 +170,7 @@ def cmd_list(args):
 def cmd_remove(args):
     st = load()
     if len(args) != 1 or args[0] not in st["accounts"]:
-        die("usage: bao-totp remove NAME (an existing account)")
+        die("usage: tiffin-totp remove NAME (an existing account)")
     del st["accounts"][args[0]]
     save(st)
     print(f"removed {args[0]}")

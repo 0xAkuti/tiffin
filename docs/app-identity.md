@@ -19,11 +19,11 @@ bundle, tells the key service which PID carries which identity.
 ## Identity: developer key + app id (option C), code hash recorded (option D)
 
 ```
-identity = SHA-512("bao.id.v1\0" || dev_pubkey || u32le(len(app_id)) || app_id)[0..32]
+identity = SHA-512("tiffin.id.v1\0" || dev_pubkey || u32le(len(app_id)) || app_id)[0..32]
 ```
 
 - `dev_pubkey`: the app developer's ed25519 public key. Only the holder of the private key can
-  produce a manifest under that identity, so a malicious app can't claim `org.bao.age` unless it
+  produce a manifest under that identity, so a malicious app can't claim `io.github.0xakuti.tiffin.age` unless it
   holds the age developer's key.
 - `app_id`: reverse-DNS name, 1-64 bytes of `[a-z0-9.-]`.
 - Updates signed by the same developer keep the same identity, so they keep their keys.
@@ -36,7 +36,7 @@ builds the bundle could give any app any id); the code hash alone (every update 
 
 ## Manifest
 
-At most one `BaoA` tag per app in the apps image. The tag is `u32le(index)` followed by the
+At most one `TfnA` tag per app in the apps image. The tag is `u32le(index)` followed by the
 240-byte manifest, where `index` is the position of the app's `IniF` tag in the apps image
 (0 = first app). The index is covered by the bundle signature; the manifest's code hash ties
 it to the code, so a manifest attached to the wrong app fails the hash check. Apps without a
@@ -54,7 +54,7 @@ manifest (dabao-console) simply have no tag. All integers little-endian:
 | 176 | 64 | `signature`: ed25519 (`verify_strict`) by `dev_pubkey` over the message below |
 
 ```
-message = "bao.app.v1\0" || format || app_version || permissions || app_id_len
+message = "tiffin.app.v1\0" || format || app_version || permissions || app_id_len
           || app_id (app_id_len bytes) || dev_pubkey || code_hash
 ```
 
@@ -63,7 +63,7 @@ message = "bao.app.v1\0" || format || app_version || permissions || app_id_len
 Covers exactly what the loader maps for the app: the `IniF` header and the section data.
 
 ```
-code_hash = SHA-512("bao.code.v1\0" || u32le(entry_point) || u32le(n_sections)
+code_hash = SHA-512("tiffin.code.v1\0" || u32le(entry_point) || u32le(n_sections)
                     || for each section: u32le(virt) || u32le(size_and_flags)
                     || data)
 data = the image bytes starting at the IniF load offset, sum(len of sections without the
@@ -78,7 +78,7 @@ image. A host test checks that it matches what the loader computes from the buil
 | Signature | Signed by | Means |
 | --- | --- | --- |
 | Bundle (`apps.uf2` sigblock, existing) | Whoever builds the device image: the owner (on dabao, the developer key) | This set of apps may run on this device, with these permissions |
-| Manifest (`BaoA`, new) | The app's developer | This code is app `app_id` of developer `dev_pubkey`, so it gets that app's keys |
+| Manifest (`TfnA`, new) | The app's developer | This code is app `app_id` of developer `dev_pubkey`, so it gets that app's keys |
 
 The owner decides what runs; only the developer can make code inherit an app's keys.
 
@@ -93,23 +93,23 @@ The work is split between the loader (before any process runs) and the keystore 
    the code hash of exactly the bytes it maps for that app.
 3. In phase 2, asserts that each of those PIDs really gets that app. Any mismatch stops the
    boot.
-4. Puts `pid || code_hash` per app into the environment of PID 3 as `BAO_APPS` (hex),
+4. Puts `pid || code_hash` per app into the environment of PID 3 as `TIFFIN_APPS` (hex),
    alongside the existing per-process `SEED`. The environment sits in the process's own
    first stack page, which no other process can map, and is written before anything runs.
 5. Reserves the apps image's header page (`APP_RRAM_START + SIGBLOCK_LEN`, which holds the
-   `BaoA` tags) for PID 3 (`loader/src/reserve.rs`), so no app can map it first.
+   `TfnA` tags) for PID 3 (`loader/src/reserve.rs`), so no app can map it first.
 
-**Keystore** (`services/keystore/src/platform/baosec/bao.rs`, userspace):
+**Keystore** (`services/keystore/src/platform/baosec/tiffin.rs`, userspace):
 
-1. Reads `BAO_APPS` and maps the header page.
+1. Reads `TIFFIN_APPS` and maps the header page.
 2. Requires the page to list as many apps as the loader did.
-3. For each `BaoA` tag with index *i*: parses it, requires its `code_hash` to equal the
+3. For each `TfnA` tag with index *i*: parses it, requires its `code_hash` to equal the
    loader's hash for app *i*, and verifies the developer's ed25519 signature
    (`verify_strict`, software `curve25519-dalek-bao1x`). Only then does that PID get the
    identity.
-4. Answers `BaoWhoAmI` (opcode 8192) for each caller by sender PID, and `BaoListApps`
+4. Answers `TiffinWhoAmI` (opcode 8192) for each caller by sender PID, and `TiffinListApps`
    (8196, public) with every app's identity and developer key, for the USB router and the
-   `bao` CLI.
+   `tiffin` CLI.
 
 Signature checking was first done in the loader. ed25519 verification there stopped the boot
 (machine mode, 20 KiB stack, 4 KiB heap, a hash engine with one global state), so it moved
@@ -127,7 +127,7 @@ page, a different app count), no app gets an identity.
 
 ## Key derivation (key service, PID 3)
 
-Implemented in `services/keystore/src/platform/baosec/{store,bao}.rs`.
+Implemented in `services/keystore/src/platform/baosec/{store,tiffin}.rs`.
 
 - **Device master secret:** 32 bytes from the TRNG, generated on first use into app-key
   slot 1500 and kept from then on. App-key indices 1472-1535 are reserved for the key service:
@@ -141,18 +141,18 @@ Implemented in `services/keystore/src/platform/baosec/{store,bao}.rs`.
   keystore claims the whole data-slot region; apps get "in use") plus the DMA lockdown (BIO
   windows refused; SCE and PL230 reserved). A Fw0-only ACL needs a boot1 provisioning step in
   production firmware.
-- **Per-app key:** `HKDF-SHA256(ikm = master, salt = "bao.keys.v1\0" || dev_mode_byte,
+- **Per-app key:** `HKDF-SHA256(ikm = master, salt = "tiffin.keys.v1\0" || dev_mode_byte,
   info = identity || len(kind) || len(purpose) || kind || purpose)`. `kind` is the key type
   (`x25519`), so a key never doubles as another type; `purpose` is a label the app picks
   (1-32 bytes of `[a-z0-9._-]`), so one app can hold separate keys (e.g. `age`, `backup`).
   `dev_mode_byte` makes developer-mode keys differ from production keys on the same silicon.
-- **Operations** (lent page, `keystore_api::bao::KeyOp`; caller must be verified and have the
+- **Operations** (lent page, `keystore_api::tiffin::KeyOp`; caller must be verified and have the
   `keys` permission):
-  - `BaoX25519Public` (8193): the public key for a purpose.
-  - `BaoX25519Agree` (8194): X25519 with a peer public key; returns the shared secret, never
+  - `TiffinX25519Public` (8193): the public key for a purpose.
+  - `TiffinX25519Agree` (8194): X25519 with a peer public key; returns the shared secret, never
     the private key. An all-zero result (low-order peer point) is refused.
   Results: `Ok`, `NoIdentity`, `NoPermission`, `BadInput`, `NotReady` (no master secret).
-- **Sealed storage** (`BaoSeal` 8197 / `BaoUnseal` 8198, `keystore_api::bao::SealOp`): up to 256
+- **Sealed storage** (`TiffinSeal` 8197 / `TiffinUnseal` 8198, `keystore_api::tiffin::SealOp`): up to 256
   bytes of an app's data encrypted under `derive(identity, "seal", purpose)` with
   AES-256-GCM-SIV; only the same identity and purpose can unseal. The app keeps the blob
   wherever it likes (TOTP: on the host). See `docs/totp.md`.
@@ -165,8 +165,8 @@ attacker key) gets a different identity and a different public key.
 ## Permissions (bit field)
 
 Requested by the developer in the signed manifest, approved by the owner by including the app
-in the signed bundle (the `bao` CLI will show them at install). Names as `bao-sign-app` and
-`bao.app` files spell them (`bao_manifest::perm::NAMES`):
+in the signed bundle (the `tiffin` CLI will show them at install). Names as `tiffin-sign-app` and
+`tiffin.app` files spell them (`tiffin_manifest::perm::NAMES`):
 
 | Bit | Name | Grants |
 | --- | --- | --- |
@@ -175,16 +175,16 @@ in the signed bundle (the `bao` CLI will show them at install). Names as `bao-si
 | 2 | `user-presence` | touch requests (not built yet) |
 | 8 | `host-console` | full use of usb-bao1x: serial console hooks, CDC writes, keystrokes |
 | 9 | `reset` | reset the chip (susres reboot ops) |
-| 10 | `keystore-admin` | raw keystore operations: app-key slots outside the Bao range, wrap/unwrap oracle, ephemeral key, flags, bootwait, counters |
+| 10 | `keystore-admin` | raw keystore operations: app-key slots outside the Tiffin range, wrap/unwrap oracle, ephemeral key, flags, bootwait, counters |
 
 **Trust model** (replaces "PIDs 2-8 are trusted", `docs/day1.md` section 7):
 
 - Services of the signed kernel image (PIDs 2-7) are trusted as part of that image:
   `bao1x_hal::board::is_service_pid`. bao1x-hal-service asserts at startup that it is PID 7.
 - Detached apps, dabao-console included, get privileges only from their verified manifest.
-  dabao-console's `bao.app` asks for `host-console,reset,keystore-admin`.
-- usb-bao1x, the susres server and `bao-age` (`docs/age.md`) ask the keystore once per PID
-  (`BaoPermissionsOf`, 8195) through `bao1x_hal::board::AppPermissions`, and cache real
+  dabao-console's `tiffin.app` asks for `host-console,reset,keystore-admin`.
+- usb-bao1x, the susres server and `tiffin-age` (`docs/age.md`) ask the keystore once per PID
+  (`TiffinPermissionsOf`, 8195) through `bao1x_hal::board::AppPermissions`, and cache real
   answers. Boot PIDs are never reassigned, so the cache is valid for the boot. Apps may ask
   too: permissions are public, the signed bundle lists them.
 - The keystore applies the same rule locally. `CreateProcess` is for services only.
@@ -212,7 +212,7 @@ so this lives in the key service's own storage under the master secret.
 
 ## Board tests (2026-11-27)
 
-Normal image: `probe keys` → `whoami: org.bao.probe v1 (verified), identity bb22afce5c9944a4..,
+Normal image: `probe keys` → `whoami: io.github.0xakuti.tiffin.probe v1 (verified), identity bb22afce5c9944a4..,
 perms 0x1`, equal to the identity computed on the host from the dev public key.
 
 `tools/apps-variant <variant> <out.uf2>` builds apps images with a broken probe manifest
@@ -221,9 +221,9 @@ perms 0x1`, equal to the identity computed on the host from the dev public key.
 | Variant | What it does | Result |
 | --- | --- | --- |
 | `tamper` | flips `app_version` after signing | no identity (status 3: bad signature) |
-| `foreign-key` | attacker key signs a manifest claiming `org.bao.probe` | verified, identity `dfb1a39aefb9b466..`: a different namespace, no access to the real app's keys |
+| `foreign-key` | attacker key signs a manifest claiming `io.github.0xakuti.tiffin.probe` | verified, identity `dfb1a39aefb9b466..`: a different namespace, no access to the real app's keys |
 | `wrong-code` | correctly signed manifest for dabao-console's code, attached to the probe | no identity (status 3: code hash) |
 | `duplicate` | two valid manifests for the probe | no identity (status 3) |
 
-Because the same `app_id` under another developer key is a different app, the `bao` CLI must
+Because the same `app_id` under another developer key is a different app, the `tiffin` CLI must
 show the developer key fingerprint next to the app id.

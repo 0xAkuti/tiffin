@@ -119,7 +119,7 @@ class Config:
             return float(s(sec, key, str(default)))
 
         self.device = s(g, "device", "/dev/dabao")
-        # Bao USB router: the Dabao's vendor HID interface (99-dabao.rules, hidraw, interface 0)
+        # Tiffin USB router: the Dabao's vendor HID interface (99-dabao.rules, hidraw, interface 0)
         self.frames_device = s(g, "frames_device", "/dev/dabao-frames")
         self.frame_timeout = f(g, "frame_timeout", 10.0)
         self.state_dir = s(g, "state_dir", "/var/lib/dabao-bridge")
@@ -627,7 +627,7 @@ def verb_bio_load(cfg, args, ctx):
     return "cleared" if clear else f"bytes={len(data)} sha256={ctx['sha256']}"
 
 
-# Bao USB router frames (xous-core libs/bao-frames): magic "BF", version 1, kind, seq u32le,
+# Tiffin USB router frames (xous-core libs/tiffin-frames): magic "BF", version 1, kind, seq u32le,
 # target len u8, 0, payload len u16le, target, payload, CRC-32. The gate checks only the
 # header and length; the device checks the CRC and everything else. On the wire (hidraw) the
 # frame bytes travel in 64-byte reports: byte 0 = valid bytes (1-63), then the data.
@@ -661,19 +661,19 @@ def usb_device_dir(cfg, path):
     return None
 
 
-# The Bao frames interface's report descriptor starts with Usage Page (Vendor 0xFF42).
-BAO_HID_DESCRIPTOR_PREFIX = bytes([0x06, 0x42, 0xFF, 0x09, 0x01])
+# The Tiffin frames interface's report descriptor starts with Usage Page (Vendor 0xFF42).
+TIFFIN_HID_DESCRIPTOR_PREFIX = bytes([0x06, 0x42, 0xFF, 0x09, 0x01])
 
 
-def is_bao_frames_hid(cfg, path):
-    """True if the node's HID report descriptor declares the Bao frames usage page, so the
+def is_tiffin_frames_hid(cfg, path):
+    """True if the node's HID report descriptor declares the Tiffin frames usage page, so the
     gate never writes to the keyboard or FIDO interface."""
     name = os.path.basename(os.path.realpath(path))
     subsystem = "hidraw" if name.startswith("hidraw") else "tty"
     desc = os.path.join(cfg.sysfs_root, "class", subsystem, name, "device", "report_descriptor")
     try:
         with open(desc, "rb") as fh:
-            return fh.read(len(BAO_HID_DESCRIPTOR_PREFIX)) == BAO_HID_DESCRIPTOR_PREFIX
+            return fh.read(len(TIFFIN_HID_DESCRIPTOR_PREFIX)) == TIFFIN_HID_DESCRIPTOR_PREFIX
     except OSError:
         return False
 
@@ -693,7 +693,7 @@ def split_frames(data):
     while i < len(data):
         f = data[i:]
         if f[:2] != FRAME_MAGIC or len(f) < FRAME_HEADER or f[2] != 1 or f[3] != FRAME_REQUEST:
-            raise GateError("BAD_FRAME", f"frame {len(frames)} is not a Bao request frame")
+            raise GateError("BAD_FRAME", f"frame {len(frames)} is not a Tiffin request frame")
         n = frame_total(f)
         if n > FRAME_MAX or n > len(f):
             raise GateError("BAD_FRAME", f"frame {len(frames)} length does not match its header")
@@ -713,8 +713,8 @@ def open_frames(cfg):
         raise GateError("NO_DEVICE", f"{cfg.frames_device} not present (firmware without the USB router?)")
     if not same_usb_device(cfg, cfg.frames_device, cfg.device):
         raise GateError("NO_DEVICE", f"{cfg.frames_device} is not on the same USB device as {cfg.device}")
-    if not is_bao_frames_hid(cfg, cfg.frames_device):
-        raise GateError("NO_DEVICE", f"{cfg.frames_device} is not the Bao frames interface (firmware without the USB router?)")
+    if not is_tiffin_frames_hid(cfg, cfg.frames_device):
+        raise GateError("NO_DEVICE", f"{cfg.frames_device} is not the Tiffin frames interface (firmware without the USB router?)")
     try:
         fd = os.open(cfg.frames_device, os.O_RDWR | os.O_NONBLOCK | os.O_NOCTTY)
     except OSError as e:

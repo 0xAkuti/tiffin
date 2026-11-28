@@ -34,7 +34,7 @@ one hub port's power-control file. It never hands input to a shell.
 | `flash <name>.uf2` | UF2 on stdin | Validates **every** block (magics, Baochip-1x family `0xa7d76373`, payload size, address inside the RRAM range boot1 accepts) and the size cap before touching the board. Gets the board into boot1, uploads with `uf2send.py`, sends `boot`, waits for Xous to enumerate. Several UF2 files may be concatenated into one upload. |
 | `console <line>` | — | Sends one line (printable ASCII, max 256 bytes), returns output until 1.5 s idle or 10 s. In boot1, only an allowlist of read-only commands plus `boot`/`reset` is accepted (see below). |
 | `bio-load [--clear] [--quantum F] [--pads PX0,PX1]` | BIO `.bin` on stdin | Runs `bio_loader.py` (needs Xous with dabao-console running). Max 3840 bytes. |
-| `frame` | one Bao USB router request frame on stdin | Xous only. Writes it to `/dev/dabao-frames` (the Bao vendor HID interface, as 64-byte reports; it must be on the same USB device as `/dev/dabao`), prints the reply with the same seq as `FRAME <hex>`. Max 4096 bytes; checks the frame header and length, the device checks the rest (`docs/usb-router.md`). |
+| `frame` | one Tiffin USB router request frame on stdin | Xous only. Writes it to `/dev/dabao-frames` (the Tiffin vendor HID interface, as 64-byte reports; it must be on the same USB device as `/dev/dabao`), prints the reply with the same seq as `FRAME <hex>`. Max 4096 bytes; checks the frame header and length, the device checks the rest (`docs/usb-router.md`). |
 | `frames` | request frames back to back on stdin (max 1 MiB, 1024 frames) | Like `frame`, for uploads: sends each after the previous reply, prints one `FRAME <hex>` per reply, stops at the first timeout. One SSH call instead of one per frame. |
 | `watch [seconds]` | — | Xous only. Prints what the console outputs for up to 300 s (default 30), read-only. Doesn't take the board lock, so `frame`, `frames` and `console` run meanwhile; takes the serial lock, which `flash` and `bio-load` also take, so it never shares the port with them (`BUSY`). Ends early when the board disconnects. |
 | `log [n]` | — | Last n (max 500) lines of the gate's JSON log. |
@@ -60,7 +60,7 @@ Verified in the xous-core source (`bao1x-boot/boot1/src/repl.rs`), not guessed:
   gate boots the board itself after each flash.
 - Getting from a running Xous back to boot1 needs a reset. The gate tries, in order:
   1. `xous_reboot_cmd` from `gate.conf` (empty by default; stock dabao-console has no reboot
-     command; Bao's build has `reboot`, so set `xous_reboot_cmd = reboot`). With it, a flash
+     command; Tiffin's build has `reboot`, so set `xous_reboot_cmd = reboot`). With it, a flash
      from a running Xous takes about 40 s for the apps image, with no one at the board;
   2. power-cycling the configured hub port;
   3. otherwise it answers `ERR WRONG_MODE`, and a human presses RESET or replugs.
@@ -73,7 +73,7 @@ boot1 has irreversible commands: `lockdown`, `paranoid enable`, `require-pq conf
 `help audit ifr atecheck has-crc boot reset echo peek`, the no-argument queries `boardtype idmode
 altboot usb_speed`, and `bootwait|paranoid|skipping check`. `uf2` is reserved for `flash`.
 In Xous mode console lines pass through (the Xous console has no one-way-counter commands
-today; revisit when Bao adds its own).
+today; revisit when Tiffin adds its own).
 
 ## Setup
 
@@ -87,7 +87,7 @@ sudo apt install python3-serial python3-progressbar2 openssh-server     # Debian
 sudo pacman -S --needed python-pyserial python-progressbar openssh      # Arch
 sudo systemctl enable --now sshd                                         # Arch: off by default
 grep -n '^Include' /etc/ssh/sshd_config  # must include sshd_config.d/*.conf, else add that line at the top
-git clone <this repo> && cd bao/bridge
+git clone <this repo> && cd tiffin/bridge
 less install.sh gate                 # review
 sudo ./install.sh
 ```

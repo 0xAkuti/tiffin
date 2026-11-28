@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Stands in for `tools/board frame` with a Dabao running bao-age: answers USB router
-frames for `org.bao.age` like the device does (`board frame`), with a fixed test key."""
+"""Stands in for `tools/board frame` with a Dabao running tiffin-age: answers USB router
+frames for `io.github.0xakuti.tiffin.age` like the device does (`board frame`), with a fixed test key."""
 import struct
 import sys
 import zlib
@@ -16,7 +16,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 KEY = X25519PrivateKey.from_private_bytes(bytes(range(32)))
 PK = KEY.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
 APP_IDENTITY = bytes(range(100, 132))
-TARGETS = ("org.bao.age", "org.bao.age@" + APP_IDENTITY.hex())
+TARGETS = ("io.github.0xakuti.tiffin.age", "io.github.0xakuti.tiffin.age@" + APP_IDENTITY.hex())
 
 
 def answer(payload):

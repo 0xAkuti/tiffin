@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Where packages come from: a file, an https URL, a GitHub release, or a name in an app index.
 
-    ./hello-0.1.0.baopkg
-    https://example.com/hello-0.1.0.baopkg
-    github:OWNER/REPO                 the latest release's .baopkg asset
+    ./hello-0.1.0.tiffin
+    https://example.com/hello-0.1.0.tiffin
+    github:OWNER/REPO                 the latest release's .tiffin asset
     github:OWNER/REPO@v1.2.0          that release
     github:OWNER/REPO#hello           the asset of app `hello` when a release has several
-    totp                              an app name (or app id) from an index (bao search)
+    totp                              an app name (or app id) from an index (tiffin search)
 
 Downloads are only transport: what makes a package trustworthy is its developer signature,
 checked after download, and the developer pinned for its app id (index, or first install).
@@ -21,7 +21,7 @@ import urllib.request
 
 from . import __version__
 
-DEFAULT_INDEXES = ["https://raw.githubusercontent.com/0xAkuti/bao-apps/main/index.json"]
+DEFAULT_INDEXES = ["https://raw.githubusercontent.com/0xAkuti/tiffin-apps/main/index.json"]
 MAX_DOWNLOAD = 8 * 1024 * 1024
 GITHUB_RE = re.compile(r"^github:([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)(?:@([^#]+))?(?:#([A-Za-z0-9_-]+))?$")
 
@@ -31,7 +31,7 @@ class SourceError(Exception):
 
 
 class Resolved:
-    """A package file and where it came from. `source` is what `bao update` asks again
+    """A package file and where it came from. `source` is what `tiffin update` asks again
     (None for a local file); `pin` is the developer key (hex) an index vouches for."""
 
     def __init__(self, path, source=None, pin=None, label=None):
@@ -46,7 +46,7 @@ def _allowed_url(url):
 def fetch(url, limit=MAX_DOWNLOAD, accept=None):
     if not _allowed_url(url):
         raise SourceError(f"{url}: only https downloads")
-    headers = {"User-Agent": f"bao-cli/{__version__}"}
+    headers = {"User-Agent": f"tiffin-cli/{__version__}"}
     if accept:
         headers["Accept"] = accept
     token = os.environ.get("GITHUB_TOKEN")
@@ -69,26 +69,26 @@ def fetch(url, limit=MAX_DOWNLOAD, accept=None):
 def download(url, cache_dir):
     data = fetch(url)
     os.makedirs(cache_dir, exist_ok=True)
-    path = os.path.join(cache_dir, hashlib.sha256(data).hexdigest()[:32] + ".baopkg")
+    path = os.path.join(cache_dir, hashlib.sha256(data).hexdigest()[:32] + ".tiffin")
     with open(path, "wb") as fh:
         fh.write(data)
     return path
 
 
 def github_asset(owner, repo, tag=None, pick=None):
-    """(download URL, asset name, release tag) of the .baopkg in a release."""
-    api = os.environ.get("BAO_GITHUB_API", "https://api.github.com").rstrip("/")
+    """(download URL, asset name, release tag) of the .tiffin in a release."""
+    api = os.environ.get("TIFFIN_GITHUB_API", "https://api.github.com").rstrip("/")
     path = f"releases/tags/{urllib.parse.quote(tag, safe='')}" if tag else "releases/latest"
     try:
         rel = json.loads(fetch(f"{api}/repos/{owner}/{repo}/{path}", 1 << 20, "application/vnd.github+json"))
     except ValueError:
         raise SourceError(f"github:{owner}/{repo}: unexpected answer from GitHub")
-    assets = [a for a in rel.get("assets", []) if str(a.get("name", "")).endswith(".baopkg")]
+    assets = [a for a in rel.get("assets", []) if str(a.get("name", "")).endswith(".tiffin")]
     if pick:
         assets = [a for a in assets if re.match(rf"^{re.escape(pick)}-\d", a["name"])]
     if not assets:
         what = f" for {pick}" if pick else ""
-        raise SourceError(f"github:{owner}/{repo} release {rel.get('tag_name', '?')} has no .baopkg{what}")
+        raise SourceError(f"github:{owner}/{repo} release {rel.get('tag_name', '?')} has no .tiffin{what}")
     if len(assets) > 1:
         names = ", ".join(a["name"] for a in assets)
         raise SourceError(f"github:{owner}/{repo} release {rel.get('tag_name')} has several apps ({names}); "
@@ -126,7 +126,7 @@ def load_indexes(urls, cache_dir, offline=False):
 def parse_index(data):
     idx = json.loads(data)
     if not isinstance(idx, dict) or idx.get("format") != 1 or not isinstance(idx.get("apps"), list):
-        raise ValueError("not a Bao app index")
+        raise ValueError("not a Tiffin app index")
     apps = []
     for a in idx["apps"]:
         if (isinstance(a, dict) and all(isinstance(a.get(k), str) for k in ("name", "app_id", "developer", "source"))
@@ -171,12 +171,12 @@ def resolve(spec, cache_dir, indexes_fn):
         return Resolved(download(url, cache_dir), base, label=f"{base} release {rel} ({name})")
     if spec.startswith("github:"):
         raise SourceError(f"{spec}: want github:OWNER/REPO[@TAG][#APP]")
-    if "/" in spec or spec.endswith(".baopkg"):
+    if "/" in spec or spec.endswith(".tiffin"):
         raise SourceError(f"{spec}: no such file")
     entry = lookup(indexes_fn(), spec)
     if entry is None:
         raise SourceError(f"{spec}: not a file, URL or github: source, and no index lists an app by that name "
-                          "(bao search)")
+                          "(tiffin search)")
     src = entry["source"]
     if src.startswith("github:") and "#" not in src and entry.get("package"):
         src += f"#{entry['package']}"

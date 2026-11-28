@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Stands in for `tools/board frame|frames` with a Bao device: the router's app table, the app
+"""Stands in for `tools/board frame|frames` with a Tiffin device: the router's app table, the app
 manager (upload, start, unload) and the owner-signed app store, with the device's checks
 (manifest and owner signatures, code hash, system permissions, rollback, three slots). State
 lives in $FAKE_STATE (JSON) between calls. Apps answer op 1 with b"\\0hello".
@@ -16,7 +16,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 ST_STORE = 7
-FIRMWARE = [{"pid": 8, "app_id": "org.bao.dabao-console", "version": 1, "perms": 0x702,
+FIRMWARE = [{"pid": 8, "app_id": "io.github.0xakuti.tiffin.dabao-console", "version": 1, "perms": 0x702,
              "identity": "2b77a6c74bd780c9" + "0" * 48, "dev": "f8d612f1838b9601", "runtime": False}]
 
 
@@ -44,8 +44,8 @@ def verify(pk, sig, msg):
 def manifest(m):
     fmt, version, perms, n = struct.unpack_from("<4I", m, 0)
     app_id, dev, code, sig = m[16:16 + n], m[80:112], m[112:176], m[176:240]
-    msg = b"bao.app.v1\0" + struct.pack("<4I", fmt, version, perms, n) + app_id + dev + code
-    ident = hashlib.sha512(b"bao.id.v1\0" + dev + struct.pack("<I", n) + app_id).digest()[:32]
+    msg = b"tiffin.app.v1\0" + struct.pack("<4I", fmt, version, perms, n) + app_id + dev + code
+    ident = hashlib.sha512(b"tiffin.id.v1\0" + dev + struct.pack("<I", n) + app_id).digest()[:32]
     return {"app_id": app_id.decode(), "version": version, "perms": perms, "dev": dev, "code": code,
             "ok": verify(dev, sig, msg), "identity": ident}
 
@@ -56,7 +56,7 @@ def store_err(code):
 
 def start(st, image, man):
     m = manifest(man)
-    if hashlib.sha512(b"bao.code.v1\0" + image[4:]).digest() != m["code"]:
+    if hashlib.sha512(b"tiffin.code.v1\0" + image[4:]).digest() != m["code"]:
         return b"\x03"
     if not m["ok"] or m["perms"] & 0xFF00 or any(a["identity"] == m["identity"].hex() for a in st["apps"]):
         return b"\x04"
@@ -111,11 +111,11 @@ def router(st, p):
             return store_err(8)
         if op == 0x14:
             sig, man = body[:64], body[64:304]
-            msg = b"bao.owner.v1\0\x01" + bytes.fromhex(ch) + hashlib.sha512(man + up).digest()
+            msg = b"tiffin.owner.v1\0\x01" + bytes.fromhex(ch) + hashlib.sha512(man + up).digest()
             if not verify(bytes.fromhex(st["owner"]), sig, msg):
                 return store_err(1)
             m = manifest(man)
-            if not m["ok"] or m["perms"] & 0xFF00 or hashlib.sha512(b"bao.code.v1\0" + up[4:]).digest() != m["code"]:
+            if not m["ok"] or m["perms"] & 0xFF00 or hashlib.sha512(b"tiffin.code.v1\0" + up[4:]).digest() != m["code"]:
                 return store_err(4)
             old = [i for i, s in enumerate(st["store"]) if s and s["identity"] == m["identity"].hex()]
             if old and st["store"][old[0]]["version"] > m["version"]:
@@ -129,7 +129,7 @@ def router(st, p):
                 st["store"][i] = None
             return b"\x00"
         ident, sig = body[:32], body[32:96]
-        msg = b"bao.owner.v1\0\x02" + bytes.fromhex(ch) + hashlib.sha512(ident).digest()
+        msg = b"tiffin.owner.v1\0\x02" + bytes.fromhex(ch) + hashlib.sha512(ident).digest()
         if not verify(bytes.fromhex(st["owner"]), sig, msg):
             return store_err(1)
         hit = [i for i, s in enumerate(st["store"]) if s and s["identity"] == ident.hex()]
