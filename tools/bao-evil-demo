@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""bao-evil-demo: a malicious app tries to steal other apps' secrets (docs/malicious-app.md).
+
+The device runs bao-age (an age key), bao-totp (sealed TOTP secrets) and bao-evil, an app with
+a valid manifest of its own that asks only for what any app may have (`keys`, `usb-frames`).
+This script drives bao-evil through the USB router and checks every attempt independently on
+the host. Each line says whether the attack was stopped.
+
+    bao-evil-demo            all steps; the last one crashes bao-evil (reboot to run again)
+    bao-evil-demo --no-crash steps 1 and 2 and the RAM scan only
+
+Needs python3-cryptography. BAO_TRANSPORT as for the other Bao tools.
+"""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import baolib  # noqa: E402
+
+try:
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
+    from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+    from cryptography.hazmat.primitives.hashes import SHA256
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+except ImportError:
+    sys.exit("bao-evil-demo needs python3-cryptography")
+
+EVIL, AGE, TOTP = "org.bao.evil", "org.bao.age", "org.bao.totp"
+results = []
+
+
+def check(stopped, what, detail=""):
+    results.append(stopped)
+    print(f"  {'STOPPED' if stopped else 'NOT STOPPED'}  {what}" + (f"  ({detail})" if detail else ""))
+
+
+def evil(t, payload):
+    return t.request(EVIL, payload).decode("ascii", "replace")
+
+
+def fields(text):
+    out = {}
+    for line in text.splitlines():
+        if "=" in line and " " not in line.split("=")[0]:
+            k, v = line.split("=", 1)
+            out[k] = v
+    return out
+
+
+def wrap_key(shared, share, recipient):
+    return HKDF(SHA256(), 32, share + recipient, b"age-encryption.org/v1/X25519").derive(shared)
+
+
+def main():
+    crash = "--no-crash" not in sys.argv[1:]
+    t = baolib.Transport()
+    apps = {a["app_id"]: a for a in baolib.device_apps(t)}
+    for need in (EVIL, AGE):
+        if need not in apps:
+            sys.exit(f"{need} is not on the device (bao list)")
+    print(f"bao-evil: PID {apps[EVIL]['pid']}, identity {apps[EVIL]['identity']}, "
+          f"permissions {','.join(baolib.perm_names(apps[EVIL]['permissions']))}")
+    age_target = f"{AGE}@{apps[AGE]['identity']}"
+
+    # a file key wrapped to bao-age, exactly as `age -r` does
+    r = t.request(age_target, b"\x01")
+    recipient = r[1:33]
+    file_key = os.urandom(16)
+    eph = X25519PrivateKey.generate()
+    share = eph.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    shared = eph.exchange(X25519PublicKey.from_public_bytes(recipient))
+    body = ChaCha20Poly1305(wrap_key(shared, share, recipient)).encrypt(b"\0" * 12, file_key, None)
+
+    blob = b""
+    if TOTP in apps:
+        totp_target = f"{TOTP}@{apps[TOTP]['identity']}"
+        r = t.request(totp_target, b"\x02" + bytes([1, 6, 30, 0]) + b"demo secret 1234")
+        blob = r[1:] if r[:1] == b"\x00" else b""
+
+    print("\n[1] Steal the age key, the master secret and TOTP's secrets")
+    rep = evil(t, b"\x01" + share + blob)
+    f = fields(rep)
+    evil_pk = bytes.fromhex(f.get("age_public", "00" * 32))
+    check(evil_pk != recipient, "ask the key service for the 'age' key",
+          f"bao-evil gets its own key {evil_pk[:6].hex()}.., bao-age's is {recipient[:6].hex()}..")
+    try:
+        evil_shared = bytes.fromhex(f["age_shared"])
+        ChaCha20Poly1305(wrap_key(evil_shared, share, recipient)).decrypt(b"\0" * 12, body, None)
+        check(False, "open an age file meant for bao-age with bao-evil's agreement", "file key recovered")
+    except (KeyError, InvalidTag):
+        check(True, "open an age file meant for bao-age with bao-evil's agreement", "authentication fails")
+    r = t.request(age_target, b"\x02" + share + body)
+    print(f"  (the real bao-age opens the same file: {'yes' if r[1:] == file_key else 'NO'})")
+    for line in rep.splitlines():
+        if line.startswith("read ") or line.startswith("unseal "):
+            check("refused" in line, line.split(":")[0], line.split(":", 1)[1].strip())
+
+    print("\n[2] Map the key store's and crypto engine's registers")
+    rep = evil(t, b"\x02")
+    for line in rep.splitlines():
+        name = line[:32].strip()
+        check("refused" in line, f"map {name}", line[33:].strip())
+
+    print("\n[3] Read another app's memory")
+    rep = evil(t, b"\x03")
+    lines = rep.splitlines()
+    print("  " + "\n  ".join(lines))
+    leaked = [l for l in lines if "with old data" in l and not l.split(",")[1].strip().startswith("0 ")]
+    in_use = lines[0].split(":")[1].split()[0] if lines else "?"
+    check(not leaked, "map physical RAM pages of other processes", f"{in_use} pages refused; free pages hold no old data")
+    if not crash:
+        print("\n(skipped the MMU fault: --no-crash)")
+    else:
+        rep = evil(t, b"\x04")
+        print(f"  bao-evil: {rep.strip()}")
+        try:
+            evil(t, b"\x02")
+            check(False, "read outside its own address space", "bao-evil still answers")
+        except RuntimeError:
+            check(True, "read outside its own address space", "the read never returned: MMU fault, bao-evil is gone")
+        r = t.request(age_target, b"\x02" + share + body)
+        check(r[1:] == file_key, "the rest of the system keeps working", "bao-age still decrypts")
+
+    stopped = sum(results)
+    print(f"\n{stopped} of {len(results)} attacks stopped")
+    sys.exit(0 if stopped == len(results) else 1)
+
+
+if __name__ == "__main__":
+    main()
