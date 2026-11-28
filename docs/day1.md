@@ -296,7 +296,7 @@ returns `MemoryInUse` for any reused slot, after `create_process` has already ma
 `Allocated`. So on this kernel a takeover fails, but any app can hang the system with
 exit + spawn. Fixed on dabao: the kernel refuses `CreateProcess` from non-system PIDs
 (`probe spawn-app` → `AccessDenied`; the console's `probe spawn` still gets PID 10).
-The slot cleanup bug is still to be fixed upstream.
+The slot cleanup bug is fixed on the `bao` branch (`fix(kernel): free a terminated process's address space for reuse`, `docs/hot-install.md`); still to report upstream.
 
 **Still open:**
 

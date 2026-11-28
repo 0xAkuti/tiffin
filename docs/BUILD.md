@@ -78,6 +78,7 @@ Kept as small commits on the `bao` branch of `../xous-core`, on top of the pin a
 | `feat(bao-probe): check that the usb router refuses apps without usb-frames` | `probe age`. Dev only. |
 | `feat(bao-age): serve age over usb router frames` | `bao-age` is no longer a Xous server; recipient reply carries its identity. |
 | `feat(usb-bao1x): move the usb router to binary frames on a vendor hid interface` | Frames with CRC on a "Bao frames" HID interface in place of the boot keyboard; console path unchanged. |
+| `fix(kernel): free a terminated process's address space for reuse` | `terminate()` cleared no mapping, so a freed slot could never be reused (and a failed reuse leaked the slot). See `hot-install.md`. |
 
 ## Flashing
 
