@@ -144,7 +144,7 @@ def device(app_identity=None):
     target = os.environ.get("BAO_AGE_TARGET", APP_ID)
     if app_identity is not None:
         target = f"{APP_ID}@{app_identity.hex()}"
-    return Device(os.environ.get("BAO_TRANSPORT", baolib.DEFAULT_TRANSPORT), target)
+    return Device(os.environ.get("BAO_TRANSPORT"), target)
 
 
 # --- age plugin protocol (age-plugin specification, identity-v1) ---

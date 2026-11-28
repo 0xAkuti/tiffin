@@ -16,7 +16,6 @@ import time
 import zlib
 
 TIMEOUT = 15.0
-DEFAULT_TRANSPORT = "hid:/dev/dabao-frames"
 FRAME_REQUEST, FRAME_OK, FRAME_ERR = 1, 2, 3
 ROUTER = "-"
 
@@ -57,50 +56,183 @@ def frame_find(buf, seq):
         i += n if ok else 2
 
 
+VENDOR_ID, PRODUCT_ID = 0x1D50, 0x6197  # Xous on a Dabao (bootloader: 0x6196)
+USAGE_PAGE = 0xFF42  # the Bao frames interface (vendor-defined HID)
+DESCRIPTOR_PREFIX = bytes.fromhex("0642ff0901")  # Usage Page 0xFF42, Usage 1
+SYSFS_HIDRAW = "/sys/class/hidraw"
+
+
+class NoDevice(RuntimeError):
+    pass
+
+
+def find_devices(sysfs=SYSFS_HIDRAW):
+    """Transport specs of the Bao devices plugged into this computer. Linux: hidraw nodes whose
+    report descriptor is the Bao frames interface; elsewhere: hidapi (`pip install hidapi`)."""
+    if os.path.isdir(sysfs):
+        found = []
+        for n in sorted(os.listdir(sysfs)):
+            try:
+                with open(os.path.join(sysfs, n, "device", "report_descriptor"), "rb") as fh:
+                    if fh.read(len(DESCRIPTOR_PREFIX)) == DESCRIPTOR_PREFIX:
+                        found.append(f"hid:/dev/{n}")
+            except OSError:
+                pass
+        return found
+    try:
+        import hid
+    except ImportError:
+        raise NoDevice("finding the device on this system needs hidapi: pip install hidapi")
+    return ["usb:" + d["path"].hex() for d in hid.enumerate(VENDOR_ID, PRODUCT_ID)
+            if d.get("usage_page") == USAGE_PAGE or (not d.get("usage_page") and d.get("interface_number") == 0)]
+
+
+class _HidrawConn:
+    """Linux hidraw node: 64-byte reports, written with report number 0."""
+
+    def __init__(self, path):
+        self.path = path
+        try:
+            self.fd = os.open(path, os.O_RDWR | os.O_NONBLOCK)
+        except PermissionError:
+            raise NoDevice(f"no permission to open {path}; `bao doctor` shows how to allow it")
+        except FileNotFoundError:
+            raise NoDevice(f"{path} is gone (device unplugged?)")
+        try:
+            # one host program at a time on the frames interface
+            fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            os.close(self.fd)
+            raise RuntimeError(f"{path} is in use by another program")
+
+    def write(self, report):
+        os.write(self.fd, b"\0" + report)
+
+    def read(self, timeout):
+        if not select.select([self.fd], [], [], timeout)[0]:
+            return b""
+        try:
+            return os.read(self.fd, 4096)
+        except BlockingIOError:
+            return b""
+
+    def close(self):
+        os.close(self.fd)
+
+
+class _HidapiConn:
+    def __init__(self, path):
+        import hid
+        self.dev = hid.device()
+        try:
+            self.dev.open_path(path)
+        except OSError as e:
+            raise NoDevice(f"can't open the Bao device ({e})")
+
+    def write(self, report):
+        self.dev.write(b"\0" + report)
+
+    def read(self, timeout):
+        return bytes(self.dev.read(64, int(timeout * 1000)))
+
+    def close(self):
+        self.dev.close()
+
+
 class Transport:
-    """`hid:/dev/hidrawN` (Linux hidraw, the Dabao's Bao frames interface) or
-    `board:/path/to/board` (the bridge client, `board frame`)."""
+    """How to reach the device's USB router. `BAO_TRANSPORT` (or `spec`):
+
+        (unset)              find the Bao device plugged into this computer
+        hid:/dev/hidrawN     a Linux hidraw node
+        usb:<hex path>       a hidapi device path (as `bao doctor` lists it)
+        board:/path/board    the board bridge client (remote development)
+    """
 
     def __init__(self, spec=None):
-        spec = spec or os.environ.get("BAO_TRANSPORT", DEFAULT_TRANSPORT)
+        spec = spec or os.environ.get("BAO_TRANSPORT") or "auto"
         kind, _, arg = spec.partition(":")
-        if kind not in ("hid", "board") or not arg:
-            raise RuntimeError(f"BAO_TRANSPORT must be hid:/dev/hidrawN or board:/path, not {spec!r}")
+        if kind not in ("auto", "hid", "usb", "board") or (kind != "auto" and not arg):
+            raise RuntimeError(f"BAO_TRANSPORT must be hid:/dev/hidrawN, usb:PATH or board:/path, not {spec!r}")
         self.kind, self.arg = kind, arg
+
+    def resolve(self):
+        """Finds the device if the transport is `auto`; returns the spec in use."""
+        if self.kind == "auto":
+            found = find_devices()
+            if not found:
+                raise NoDevice("no Bao device found: plug it in and let it boot (`bao doctor` helps)")
+            if len(found) > 1:
+                raise NoDevice(f"several Bao devices ({', '.join(found)}): choose one with BAO_TRANSPORT")
+            self.kind, _, self.arg = found[0].partition(":")
+        return f"{self.kind}:{self.arg}"
+
+    def _open(self):
+        if self.kind == "hid":
+            return _HidrawConn(self.arg)
+        return _HidapiConn(bytes.fromhex(self.arg))
 
     def request(self, target, payload):
         """Sends one frame to `target`; returns the reply payload or raises RouterError."""
-        seq = struct.unpack("<I", os.urandom(4))[0]
-        req = frame_encode(FRAME_REQUEST, seq, target, payload)
-        reply = self._board(req, seq) if self.kind == "board" else self._hid(req, seq)
-        if reply is None:
-            raise RuntimeError("no answer from the device")
-        data = reply[12 + reply[8]:-4]
-        if reply[3] == FRAME_ERR:
-            raise RouterError(data.decode("ascii", "replace"))
-        return data
+        return self.request_many([(target, payload)])[0]
 
     def request_many(self, items):
-        """Sends (target, payload) requests in order; returns their reply payloads. Through the
-        bridge this is one `frames` call instead of one SSH connection per frame."""
-        if self.kind != "board":
-            return [self.request(t, p) for t, p in items]
+        """Sends (target, payload) requests in order; returns their reply payloads. Over USB the
+        device stays open for all of them; through the bridge this is one `frames` call."""
+        self.resolve()
         seqs = [struct.unpack("<I", os.urandom(4))[0] for _ in items]
         reqs = [frame_encode(FRAME_REQUEST, q, t, p) for q, (t, p) in zip(seqs, items)]
-        out = self._gate("frames", b"".join(reqs))
-        frames = [bytes.fromhex(l[6:].strip()) for l in out.split("\n") if l.startswith("FRAME ")]
-        if len(frames) != len(items):
-            raise RuntimeError(f"bridge: {len(frames)} of {len(items)} replies ({out.strip().splitlines()[-1:]})")
+        if self.kind == "board":
+            frames = self._board_many(reqs, seqs)
+        else:
+            conn = self._open()
+            try:
+                frames = [self._exchange(conn, r, q) for r, q in zip(reqs, seqs)]
+            finally:
+                conn.close()
         replies = []
-        for q, f in zip(seqs, frames):
-            f = frame_find(f, q)[0]
-            if f is None:
-                raise RuntimeError("corrupt reply from the device")
+        for f in frames:
             data = f[12 + f[8]:-4]
             if f[3] == FRAME_ERR:
                 raise RouterError(data.decode("ascii", "replace"))
             replies.append(data)
         return replies
+
+    @staticmethod
+    def _exchange(conn, req, seq):
+        """One frame in 64-byte reports (byte 0 = valid bytes, 1-63); waits for its reply."""
+        while conn.read(0):
+            pass  # drop stale input
+        for i in range(0, len(req), 63):
+            c = req[i:i + 63]
+            conn.write(bytes([len(c)]) + c + bytes(63 - len(c)))
+        raw, stream, end = b"", b"", time.monotonic() + TIMEOUT
+        while time.monotonic() < end:
+            raw += conn.read(0.2)
+            while len(raw) >= 64:
+                r, raw = raw[:64], raw[64:]
+                if 1 <= r[0] <= 63:
+                    stream += r[1:1 + r[0]]
+            f, used = frame_find(stream, seq)
+            if f is not None:
+                return f
+            stream = stream[used:]
+        raise RuntimeError("no answer from the device")
+
+    def _board_many(self, reqs, seqs):
+        if len(reqs) == 1:
+            out = self._gate("frame", reqs[0])
+        else:
+            out = self._gate("frames", b"".join(reqs))
+        lines = [bytes.fromhex(l[6:].strip()) for l in out.split("\n") if l.startswith("FRAME ")]
+        if len(lines) != len(reqs):
+            raise RuntimeError(f"bridge: {len(lines)} of {len(reqs)} replies ({out.strip().splitlines()[-1:]})")
+        frames = []
+        for q, f in zip(seqs, lines):
+            f = frame_find(f, q)[0]
+            if f is None:
+                raise RuntimeError("corrupt reply from the device")
+            frames.append(f)
+        return frames
 
     def _gate(self, verb, data):
         """One gate call; retried while ssh itself fails (exit 255: the gate never saw it)."""
@@ -118,52 +250,6 @@ class Transport:
         if p.returncode != 0:
             raise RuntimeError(f"board {verb} failed: {(out + p.stderr.decode('ascii', 'replace')).strip()[-200:]}")
         return out
-
-    def _board(self, req, seq):
-        out = self._gate("frame", req)
-        for line in out.split("\n"):
-            if line.startswith("FRAME "):
-                return frame_find(bytes.fromhex(line[6:].strip()), seq)[0]
-        return None
-
-    def _hid(self, req, seq):
-        """Linux hidraw: frame bytes in 64-byte reports (byte 0 = valid bytes, 1-63)."""
-        fd = os.open(self.arg, os.O_RDWR | os.O_NONBLOCK)
-        try:
-            try:
-                # one host program at a time on the frames interface
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except OSError:
-                raise RuntimeError(f"{self.arg} is in use by another program")
-            while select.select([fd], [], [], 0)[0]:
-                try:
-                    if not os.read(fd, 4096):
-                        break
-                except BlockingIOError:
-                    break
-            for i in range(0, len(req), 63):
-                c = req[i:i + 63]
-                # report number 0 (no report IDs), then the 64-byte report
-                os.write(fd, b"\0" + bytes([len(c)]) + c + bytes(63 - len(c)))
-            raw, stream, end = b"", b"", time.monotonic() + TIMEOUT
-            while time.monotonic() < end:
-                if not select.select([fd], [], [], 0.2)[0]:
-                    continue
-                try:
-                    raw += os.read(fd, 4096)
-                except BlockingIOError:
-                    continue
-                while len(raw) >= 64:
-                    r, raw = raw[:64], raw[64:]
-                    if 1 <= r[0] <= 63:
-                        stream += r[1:1 + r[0]]
-                f, used = frame_find(stream, seq)
-                if f is not None:
-                    return f
-                stream = stream[used:]
-            return None
-        finally:
-            os.close(fd)
 
 
 def device_apps(transport):
