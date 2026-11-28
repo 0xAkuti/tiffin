@@ -850,8 +850,14 @@ def verb_watch(cfg, args, ctx):
                 try:
                     chunk = ser.read(4096)
                 except Exception:
-                    end = "disconnected"
-                    break
+                    # also raised when a `console` call read the bytes first (two readers on
+                    # one tty); only a changed device node means the board is gone
+                    now = device_info(cfg)
+                    if now is None or now["path"] != info["path"] or now["mode"] != "xous":
+                        end = "disconnected"
+                        break
+                    time.sleep(0.05)
+                    continue
                 if chunk:
                     total += len(chunk)
                     pending += chunk

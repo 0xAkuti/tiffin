@@ -567,8 +567,9 @@ def test_console_works_while_watching(env):
     rc, last, text = gate(e, "console help")
     out, _ = p.communicate(timeout=30)
     assert rc == 0, text
-    # the reply is read by whichever reader gets it first
+    # the reply is read by whichever reader gets it first; the watch keeps going
     assert "xous: help" in text + out.decode()
+    assert p.returncode == 0 and "end=timeout" in out.decode(), out.decode()
 
 
 def test_flash_waits_for_watch(env):
