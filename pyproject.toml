@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "tiffin-cli"
 version = "0.1.0"
-description = "Install and use apps on Tiffin devices: the tiffin command, age-plugin-tiffin and tiffin-totp"
+description = "Install and use Tiffin apps on a Dabao: the tiffin command, age-plugin-tiffin and tiffin-totp"
 readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.9"

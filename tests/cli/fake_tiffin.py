@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Stands in for `tools/board frame|frames` with a Tiffin device: the router's app table, the app
+"""Stands in for `tools/board frame|frames` with a Dabao running Tiffin: the router's app table, the app
 manager (upload, start, unload) and the owner-signed app store, with the device's checks
 (manifest and owner signatures, code hash, system permissions, rollback, three slots). State
 lives in $FAKE_STATE (JSON) between calls. Apps answer op 1 with b"\\0hello".

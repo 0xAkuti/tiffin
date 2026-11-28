@@ -67,7 +67,7 @@ class NoDevice(RuntimeError):
 
 
 def find_devices(sysfs=SYSFS_HIDRAW):
-    """Transport specs of the Tiffin devices plugged into this computer. Linux: hidraw nodes whose
+    """Transport specs of the Dabao boards running Tiffin plugged into this computer. Linux: hidraw nodes whose
     report descriptor is the Tiffin frames interface; elsewhere: hidapi (`pip install hidapi`)."""
     if os.path.isdir(sysfs):
         found = []
@@ -127,7 +127,7 @@ class _HidapiConn:
         try:
             self.dev.open_path(path)
         except OSError as e:
-            raise NoDevice(f"can't open the Tiffin device ({e})")
+            raise NoDevice(f"can't open the Dabao ({e})")
 
     def write(self, report):
         self.dev.write(b"\0" + report)
@@ -142,7 +142,7 @@ class _HidapiConn:
 class Transport:
     """How to reach the device's USB router. `TIFFIN_TRANSPORT` (or `spec`):
 
-        (unset)              find the Tiffin device plugged into this computer
+        (unset)              find the Dabao plugged into this computer
         hid:/dev/hidrawN     a Linux hidraw node
         usb:<hex path>       a hidapi device path (as `tiffin doctor` lists it)
         board:/path/board    the board bridge client (remote development)
@@ -160,9 +160,9 @@ class Transport:
         if self.kind == "auto":
             found = find_devices()
             if not found:
-                raise NoDevice("no Tiffin device found: plug it in and let it boot (`tiffin doctor` helps)")
+                raise NoDevice("no Dabao running Tiffin found: plug it in and let it boot (`tiffin doctor` helps)")
             if len(found) > 1:
-                raise NoDevice(f"several Tiffin devices ({', '.join(found)}): choose one with TIFFIN_TRANSPORT")
+                raise NoDevice(f"several Dabao boards ({', '.join(found)}): choose one with TIFFIN_TRANSPORT")
             self.kind, _, self.arg = found[0].partition(":")
         return f"{self.kind}:{self.arg}"
 

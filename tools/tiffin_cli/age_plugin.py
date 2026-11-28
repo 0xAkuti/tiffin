@@ -11,7 +11,7 @@ the stanza and returns only the 16-byte file key; the private key never leaves i
     age -d -i tiffin.txt file.age > file        # age runs this plugin to decrypt
 
 Installed with the tiffin CLI as `age-plugin-tiffin` (age finds plugins on PATH). It talks to the
-device's age app (`io.github.0xakuti.tiffin.age`) through the USB router; it finds the Tiffin device plugged into
+device's age app (`io.github.0xakuti.tiffin.age`) through the USB router; it finds the Dabao plugged into
 this computer, or uses TIFFIN_TRANSPORT (see `tiffin --help`).
 
 Standard library only (plus hidapi where Linux hidraw isn't available).

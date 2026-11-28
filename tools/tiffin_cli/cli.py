@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""tiffin: install and manage the apps on a Tiffin device (docs/tiffin-cli.md).
+"""tiffin: install and manage the apps on a Dabao running Tiffin (docs/tiffin-cli.md).
 
 Apps
     tiffin list                          what the device runs and keeps
@@ -29,7 +29,7 @@ Developers (also see `cargo tiffin` in tiffin-sdk)
     tiffin init NAME...                  record the bundle's apps from the build output
 
 Environment
-    TIFFIN_TRANSPORT  unset: the Tiffin device plugged into this computer; hid:/dev/hidrawN,
+    TIFFIN_TRANSPORT  unset: the Dabao plugged into this computer; hid:/dev/hidrawN,
                    usb:PATH (hidapi) or board:/path/to/board (remote development bridge)
     TIFFIN_HOME       local state (default ~/.local/share/tiffin): owner.key (keep it safe), the
                    developers you trust per app, indexes, downloads
@@ -58,7 +58,7 @@ REL = "target/riscv32imac-unknown-xous-elf/release"
 DETACHED_OFFSET = str(0x260000)  # APP_RRAM_START - KERNEL_START (xtask create_detached_image)
 MAX_APPS = 8  # loader/src/identity.rs
 CONSOLE = "io.github.0xakuti.tiffin.dabao-console"  # the bridge needs it to reboot the board for flashing
-UDEV_RULE = ('# Tiffin devices: the logged-in user may use them (tiffin CLI and app host tools)\n'
+UDEV_RULE = ('# Dabao boards running Tiffin: the logged-in user may use them (tiffin CLI and app host tools)\n'
              'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="6197", TAG+="uaccess"\n')
 
 
@@ -495,7 +495,7 @@ def cmd_doctor(args):
             print(f"  {e}")
     if not found:
         ok = False
-        print("  no Tiffin device found")
+        print("  no Dabao running Tiffin found")
         if os.path.isdir("/sys/bus/usb/devices"):
             boot = [d for d in os.listdir("/sys/bus/usb/devices") if _sysfs(d, "idVendor") == "1d50" and _sysfs(d, "idProduct") == "6196"]
             if boot:

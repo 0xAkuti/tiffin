@@ -76,7 +76,7 @@ and developer key fingerprints):
 TIFFIN_AGE_TARGET=io.github.0xakuti.tiffin.age@dfe39693 age-plugin-tiffin --identity > tiffin.txt
 ```
 
-**Transport**: the Tiffin device plugged into the computer, found by itself (`docs/tiffin-cli.md`;
+**Transport**: the Dabao running Tiffin plugged into the computer, found by itself (`docs/tiffin-cli.md`;
 the hidraw node is opened exclusively); `TIFFIN_TRANSPORT=board:/path/to/board` sends each frame
 through the bridge (`tools/board frame`). The gate logs only the verb, result and byte count.
 
