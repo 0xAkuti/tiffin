@@ -11,6 +11,8 @@ Variants (all act on the bao-probe manifest, app index 1):
                different identity (no access to the real app's keys)
   wrong-code   a correctly signed manifest for dabao-console's code: code hash must fail
   duplicate    two valid manifests for the probe: both must be rejected
+  impostor     the probe's code signed by another key as "org.bao.age" with usb-frames:
+               the USB router must refuse the bare app id as ambiguous
 
 Needs a normal build first (tools/xous-build dabao dabao-console bao-probe ...): it starts
 from target/.../app-presign.img and the built ELFs, and runs the signing tools in the
@@ -79,9 +81,9 @@ def replace_manifest(img, index, manifest):
     struct.pack_into("<H", img, off + 4, crc16_x25(data))
 
 
-def sign(work, keyfile, elf, app_id):
+def sign(work, keyfile, elf, app_id, perms="keys"):
     """Sign `elf` (path inside /work) as app_id v1 with keyfile (in work); returns the manifest."""
-    tool("bao-sign-app", ["sign", f"/out/{keyfile}", elf, app_id, "1", "keys", "/out/m.bin"], workdir=work)
+    tool("bao-sign-app", ["sign", f"/out/{keyfile}", elf, app_id, "1", perms, "/out/m.bin"], workdir=work)
     with open(os.path.join(work, "m.bin"), "rb") as f:
         return f.read()
 
@@ -103,6 +105,10 @@ def main():
         elif variant == "foreign-key":
             tool("bao-sign-app", ["keygen", "/out/attacker.key"], workdir=work)
             replace_manifest(img, PROBE_INDEX, sign(work, "attacker.key", f"{REL}/bao-probe", "org.bao.probe"))
+        elif variant == "impostor":
+            tool("bao-sign-app", ["keygen", "/out/attacker.key"], workdir=work)
+            m = sign(work, "attacker.key", f"{REL}/bao-probe", "org.bao.age", "keys,usb-frames")
+            replace_manifest(img, PROBE_INDEX, m)
         elif variant == "wrong-code":
             replace_manifest(img, PROBE_INDEX, sign(work, "dev.key", f"{REL}/dabao-console", "org.bao.probe"))
         elif variant == "duplicate":
@@ -110,7 +116,11 @@ def main():
             tool(
                 "xous-create-detached-app",
                 ["/out/app-presign.img", "--inif", f"{REL}/dabao-console", "--inif", f"{REL}/bao-probe",
+                 "--inif", f"{REL}/bao-age",
                  "--manifest", "bao-probe=/out/m.bin", "--manifest", "bao-probe=/out/m.bin",
+                 # the others keep their real manifests (the console needs host-console)
+                 "--manifest", f"dabao-console={REL}/dabao-console.baoapp",
+                 "--manifest", f"bao-age={REL}/bao-age.baoapp",
                  "--detached-offset", DETACHED_OFFSET],
                 workdir=work,
             )
