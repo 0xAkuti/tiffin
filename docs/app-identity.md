@@ -177,9 +177,10 @@ in the signed bundle (the `bao` CLI will show them at install). Names as `bao-si
   `bao1x_hal::board::is_service_pid`. bao1x-hal-service asserts at startup that it is PID 7.
 - Detached apps, dabao-console included, get privileges only from their verified manifest.
   dabao-console's `bao.app` asks for `host-console,reset,keystore-admin`.
-- usb-bao1x and the susres server ask the keystore once per PID (`BaoPermissionsOf`, 8195,
-  services only) through `bao1x_hal::board::AppPermissions`, and cache real answers. Boot PIDs
-  are never reassigned, so the cache is valid for the boot.
+- usb-bao1x, the susres server and `bao-age` (`docs/age.md`) ask the keystore once per PID
+  (`BaoPermissionsOf`, 8195) through `bao1x_hal::board::AppPermissions`, and cache real
+  answers. Boot PIDs are never reassigned, so the cache is valid for the boot. Apps may ask
+  too: permissions are public, the signed bundle lists them.
 - The keystore applies the same rule locally. `CreateProcess` is for services only.
 
 Board results: the console keeps its USB console and `reboot` (from its manifest); the probe

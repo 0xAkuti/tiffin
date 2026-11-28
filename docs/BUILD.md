@@ -18,8 +18,8 @@ No compiler is needed on the host, only Docker:
 
 ```sh
 tools/xous-build dabao dabao-console --no-timestamp --kernel-feature debug-proc
-# with the isolation probe (docs/day1.md):
-tools/xous-build dabao dabao-console bao-probe --no-timestamp --kernel-feature debug-proc
+# with the isolation probe (docs/day1.md) and the age app (docs/age.md):
+tools/xous-build dabao dabao-console bao-probe bao-age --no-timestamp --kernel-feature debug-proc
 ```
 
 Apps with an `apps-dabao/<app>/bao.app` file are signed with the developer key in
@@ -66,6 +66,11 @@ Kept as small commits on the `bao` branch of `../xous-core`, on top of the pin a
 | `feat(bao-probe): check bao x25519 keys against a local computation` | Dev only. |
 | `feat(tools): add system permissions to bao manifests` | `host-console`, `reset`, `keystore-admin`. |
 | `feat(bao1x-hal): grant app privileges from verified manifests, not pids` | `is_service_pid`, `AppPermissions`, `BaoPermissionsOf` (8195); usb, susres, keystore, kernel switched over; dabao-console gets a `bao.app`. |
+| `feat(keystore): let apps ask for other apps' permissions` | `BaoPermissionsOf` open to apps, so app servers can check their callers. |
+| `feat(bao-age-api): add age app protocol and client` | `libs/bao-age-api`: page layout, client, Bech32 recipient. |
+| `feat(bao-age): unwrap age x25519 stanzas with the key service` | `apps-dabao/bao-age` (`org.bao.age`). See `age.md`. |
+| `feat(dabao-console): relay age requests to bao-age` | Console `age recipient` / `age unwrap`. |
+| `feat(bao-probe): check that bao-age refuses other apps` | `probe age`. Dev only. |
 
 ## Flashing
 
