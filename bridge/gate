@@ -283,6 +283,23 @@ class BoardLock:
         os.close(self.fd)  # releases the flock
 
 
+class SerialLock(BoardLock):
+    """The serial port for verbs that need every byte on it (flash, bio-load). `watch` takes it
+    without waiting, so it never shares the port with them; `console` doesn't need it."""
+
+    def __init__(self, cfg, wait=True):
+        super().__init__(cfg)
+        self.path = os.path.join(cfg.state_dir, "serial.lock")
+        if not wait:
+            self.timeout = 0
+
+    def __enter__(self):
+        try:
+            return super().__enter__()
+        except GateError:
+            raise GateError("BUSY", "the serial port is in use (a flash, bio-load or watch)")
+
+
 # --------------------------------------------------------------------------
 # board access
 
@@ -327,11 +344,13 @@ def wait_for_mode(cfg, want, timeout):
     return None
 
 
-def open_serial(cfg, info):
+def open_serial(cfg, info, exclusive=True):
+    """`exclusive=False` (watch): no flock, so `console` can still open the port."""
     import serial  # pyserial; imported late so `status`/`log` work without it
 
     try:
-        ser = serial.Serial(info["path"], cfg.baud, timeout=0.1, write_timeout=2.0, exclusive=True)
+        ser = serial.Serial(info["path"], cfg.baud, timeout=0.1, write_timeout=2.0,
+                            exclusive=True if exclusive else None)
     except (serial.SerialException, OSError) as e:
         raise GateError("SERIAL", f"cannot open serial port: {e.__class__.__name__}")
     try:
@@ -490,7 +509,7 @@ def verb_flash(cfg, args, ctx):
     blocks = validate_uf2(data)
 
     state = State(cfg)
-    with BoardLock(cfg):
+    with BoardLock(cfg), SerialLock(cfg):
         st = state.read()
         if st["flashes_today"] >= cfg.max_flash_per_day:
             raise GateError("RATE_LIMIT", f"daily flash limit {cfg.max_flash_per_day} reached")
@@ -585,7 +604,7 @@ def verb_bio_load(cfg, args, ctx):
         ctx["bytes"] = len(data)
         ctx["sha256"] = hashlib.sha256(data).hexdigest()
 
-    with BoardLock(cfg):
+    with BoardLock(cfg), SerialLock(cfg):
         info = require_device(cfg)
         if info["mode"] != "xous":
             raise GateError("WRONG_MODE", f"bio-load needs Xous running, board is '{info['mode']}'")
@@ -805,6 +824,60 @@ def verb_frames(cfg, args, ctx):
     return f"frames={done}"
 
 
+WATCH_MAX_SECONDS = 300
+WATCH_MAX_OUTPUT = 1 << 20
+
+
+def verb_watch(cfg, args, ctx):
+    """Streams what the Xous console prints for up to N seconds, without the board lock, so
+    `frame`, `frames` and `console` calls can run meanwhile. Read-only: sends nothing. Ends
+    early when the board disconnects (reboot) or after WATCH_MAX_OUTPUT bytes."""
+    if len(args) > 1 or (args and not re.fullmatch(r"[0-9]{1,3}", args[0])):
+        raise GateError("USAGE", f"watch [seconds]  (1..{WATCH_MAX_SECONDS}, default 30)")
+    seconds = int(args[0]) if args else 30
+    if not 1 <= seconds <= WATCH_MAX_SECONDS:
+        raise GateError("USAGE", f"watch [seconds]  (1..{WATCH_MAX_SECONDS}, default 30)")
+    with SerialLock(cfg, wait=False):
+        info = require_device(cfg)
+        if info["mode"] != "xous":
+            raise GateError("WRONG_MODE", f"watch needs Xous running, board is '{info['mode']}'")
+        ser = open_serial(cfg, info, exclusive=False)
+        start = time.monotonic()
+        next_check = start + 0.5
+        total, pending, end = 0, b"", "timeout"
+        try:
+            while time.monotonic() - start < seconds:
+                try:
+                    chunk = ser.read(4096)
+                except Exception:
+                    end = "disconnected"
+                    break
+                if chunk:
+                    total += len(chunk)
+                    pending += chunk
+                    *lines, pending = pending.split(b"\n")
+                    for l in lines:
+                        out(printable(l.decode("utf-8", "replace").replace("\r", "")))
+                    if total >= WATCH_MAX_OUTPUT:
+                        end = "limit"
+                        break
+                if time.monotonic() >= next_check:
+                    now = device_info(cfg)
+                    if now is None or now["path"] != info["path"] or now["mode"] != "xous":
+                        end = "disconnected"
+                        break
+                    next_check = time.monotonic() + 0.5
+        finally:
+            try:
+                ser.close()
+            except Exception:
+                pass
+        if pending:
+            out(printable(pending.decode("utf-8", "replace").replace("\r", "")))
+    ctx["bytes"] = total
+    return f"seconds={time.monotonic() - start:.0f} bytes={total} end={end}"
+
+
 def verb_log(cfg, args, ctx):
     n = 50
     if len(args) > 1:
@@ -844,6 +917,7 @@ VERBS = {
     "frames": (verb_frames, None),
     "log": (verb_log, 30),
     "reset": (verb_reset, None),
+    "watch": (verb_watch, None),
 }
 
 
@@ -859,6 +933,7 @@ def time_budget(cfg, verb):
         # an upload: up to FRAMES_MAX_COUNT round trips of milliseconds each
         "frames": base + 120 + cfg.frame_timeout,
         "reset": base + cfg.off_seconds + cfg.boot_timeout,
+        "watch": WATCH_MAX_SECONDS + 15,
     }[verb]
 
 

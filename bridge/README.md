@@ -36,6 +36,7 @@ one hub port's power-control file. It never hands input to a shell.
 | `bio-load [--clear] [--quantum F] [--pads PX0,PX1]` | BIO `.bin` on stdin | Runs `bio_loader.py` (needs Xous with dabao-console running). Max 3840 bytes. |
 | `frame` | one Bao USB router request frame on stdin | Xous only. Writes it to `/dev/dabao-frames` (the Bao vendor HID interface, as 64-byte reports; it must be on the same USB device as `/dev/dabao`), prints the reply with the same seq as `FRAME <hex>`. Max 4096 bytes; checks the frame header and length, the device checks the rest (`docs/usb-router.md`). |
 | `frames` | request frames back to back on stdin (max 1 MiB, 1024 frames) | Like `frame`, for uploads: sends each after the previous reply, prints one `FRAME <hex>` per reply, stops at the first timeout. One SSH call instead of one per frame. |
+| `watch [seconds]` | — | Xous only. Prints what the console outputs for up to 300 s (default 30), read-only. Doesn't take the board lock, so `frame`, `frames` and `console` run meanwhile; takes the serial lock, which `flash` and `bio-load` also take, so it never shares the port with them (`BUSY`). Ends early when the board disconnects. |
 | `log [n]` | — | Last n (max 500) lines of the gate's JSON log. |
 | `reset` | — | Power-cycles the configured hub port; `ERR NOT_CONFIGURED` otherwise. |
 

@@ -12,6 +12,7 @@
 #   tools/board bio-load FILE.bin [--quantum 350MHz] [--pads PC0,PC2]
 #   tools/board bio-load --clear
 #   tools/board log [N]
+#   tools/board watch [SECONDS]                 # the Xous console's output, read-only (max 300)
 #   tools/board reset
 #
 # The SSH host is the alias "dabao-host" in ~/.ssh/config (override with DABAO_HOST).
@@ -21,7 +22,7 @@ HOST="${DABAO_HOST:-dabao-host}"
 SSH_OPTS=(-T -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15
           -o ServerAliveCountMax=4 -o ForwardAgent=no -o ClearAllForwardings=yes)
 
-usage() { sed -n '3,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '3,18p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 gate() { ssh "${SSH_OPTS[@]}" "$HOST" -- "$@"; }
 
 check_uf2() {
@@ -48,6 +49,9 @@ case $verb in
         gate "$verb" </dev/null ;;
     log)
         gate log "$@" </dev/null ;;
+    watch)
+        [[ $# -le 1 ]] || usage
+        gate watch "$@" </dev/null ;;
     console)
         [[ $# -ge 1 ]] || usage
         gate console "$*" </dev/null ;;

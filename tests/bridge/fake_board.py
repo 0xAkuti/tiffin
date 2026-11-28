@@ -83,6 +83,10 @@ class FakeBoard:
         threading.Thread(target=go, daemon=True).start()
 
     # -- serial side -----------------------------------------------------
+    def emit(self, text):
+        """Output the board prints by itself (log lines)."""
+        self._send(text)
+
     def _send(self, text):
         os.write(self.master, text.encode())
 

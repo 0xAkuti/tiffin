@@ -527,3 +527,80 @@ def test_frames_batch(env):
     # a bad frame anywhere refuses the whole batch before anything is sent
     rc, last, _ = gate(e, "frames", reqs[0] + b"XX" + reqs[1][2:])
     assert rc == 1 and "BAD_FRAME" in last and len(fp.received) == 5
+
+
+# -- watch: the Xous console's output, read-only, without the board lock ------
+
+
+def start_gate(e, command):
+    envv = {"PATH": "/usr/bin:/bin", "SSH_CLIENT": "100.64.0.1 5555 22", "SSH_ORIGINAL_COMMAND": command}
+    return subprocess.Popen([PY, "-I", str(GATE), "--config", str(e.cfg)], stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=envv)
+
+
+def test_watch_streams_console_output(env):
+    e = env(mode="xous")
+    p = start_gate(e, "watch 2")
+    time.sleep(0.7)
+    e.board.emit("INFO:app: hello from the device\r\npartial")
+    out, _ = p.communicate(timeout=30)
+    text = out.decode()
+    assert p.returncode == 0, text
+    assert "INFO:app: hello from the device" in text and "partial" in text
+    assert text.strip().split("\n")[-1].startswith("OK watch seconds=2 bytes=")
+    assert "end=timeout" in text
+
+
+def test_watch_ends_when_the_board_disconnects(env):
+    e = env(mode="xous")
+    p = start_gate(e, "watch 30")
+    time.sleep(0.7)
+    e.board.reenumerate("bootloader")
+    out, _ = p.communicate(timeout=30)
+    assert p.returncode == 0 and "end=disconnected" in out.decode()
+
+
+def test_console_works_while_watching(env):
+    e = env(mode="xous")
+    p = start_gate(e, "watch 4")
+    time.sleep(0.7)
+    rc, last, text = gate(e, "console help")
+    out, _ = p.communicate(timeout=30)
+    assert rc == 0, text
+    # the reply is read by whichever reader gets it first
+    assert "xous: help" in text + out.decode()
+
+
+def test_flash_waits_for_watch(env):
+    e = env(mode="xous", reboot_cmd="reboot")
+    p = start_gate(e, "watch 5")
+    time.sleep(0.7)
+    rc, last, text = gate(e, "flash a.uf2", stdin=make_uf2())
+    p.communicate(timeout=30)
+    assert rc == 1 and last.startswith("ERR BUSY") and "serial port" in last
+
+
+def test_watch_refuses_while_the_serial_port_is_in_use(env):
+    e = env(mode="xous")
+    lock = e.state / "serial.lock"
+    import fcntl
+    fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    try:
+        rc, last, _ = gate(e, "watch 2")
+    finally:
+        os.close(fd)
+    assert rc == 1 and last.startswith("ERR BUSY")
+
+
+def test_watch_needs_xous(env):
+    e = env(mode="bootloader")
+    rc, last, _ = gate(e, "watch 2")
+    assert rc == 1 and last.startswith("ERR WRONG_MODE")
+
+
+@pytest.mark.parametrize("args", ["0", "301", "abc", "1 2", "-5"])
+def test_watch_rejects_bad_seconds(env, args):
+    e = env(mode="xous")
+    rc, last, _ = gate(e, f"watch {args}")
+    assert rc == 1 and last.startswith("ERR USAGE")
