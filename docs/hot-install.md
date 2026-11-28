@@ -2,6 +2,10 @@
 
 Status: working on the board (2026-11-28). Security-critical: review line by line.
 
+Commands now (`docs/bao-cli.md`): `bao install` keeps an app, `bao install --ram` loads it until
+the next reboot, `bao remove` forgets it; `bao keep` / `bao load` / `bao forget` below are the
+earlier names and still work.
+
 ```sh
 bao load bao-evil.baopkg        # start an app now; gone after a reboot
 bao list                        # FROM column: bundle or load

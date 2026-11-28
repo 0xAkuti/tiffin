@@ -18,9 +18,9 @@ No compiler is needed on the host, only Docker:
 
 ```sh
 tools/xous-build dabao dabao-console --no-timestamp --kernel-feature debug-proc
-# with the isolation probe (docs/day1.md), age (docs/age.md), TOTP (docs/totp.md) and the
-# malicious-app demo (docs/malicious-app.md; dev only):
-tools/xous-build dabao dabao-console bao-probe bao-age bao-totp bao-evil --no-timestamp --kernel-feature debug-proc
+# with the isolation probe (docs/day1.md) and the malicious-app demo (docs/malicious-app.md;
+# dev only):
+tools/xous-build dabao dabao-console bao-probe bao-evil --no-timestamp --kernel-feature debug-proc
 ```
 
 Apps with an `apps-dabao/<app>/bao.app` file are signed with the developer key in
@@ -94,6 +94,7 @@ Kept as small commits on the `bao` branch of `../xous-core`, on top of the pin a
 | `feat(loader): reserve an rram region for the bao app store` | Store at the end of the kernel region, reserved for the keystore; xtask checks the kernel stays below it. See `app-store.md`. |
 | `feat(keystore): keep owner-approved apps in an rram app store` | `BaoStore` (8201): owner key, challenge, persist, remove, list, read. |
 | `feat(usb-bao1x): persist apps and start them at boot` | Manager ops 0x14-0x19; stored apps start at boot. |
+| `refactor(apps): move the age and totp apps to bao-apps` | age, TOTP and `bao-otp` now live in the bao-apps repository, built with the Bao SDK and installed with `bao install` (`apps.md`). `bao-age-api` stays (the probe uses it). |
 
 ## Flashing
 

@@ -8,7 +8,7 @@ needs the device: the host plugin `age-plugin-bao` hands each X25519 stanza to t
 which opens it and returns only the 16-byte file key.
 
 ```sh
-export BAO_TRANSPORT=hid:/dev/dabao-frames      # the Dabao's frames interface (Linux hidraw)
+bao install age                                 # the app, from bao-apps (docs/apps.md)
 age-plugin-bao --identity > bao.txt             # prints the recipient on stderr
 age -r age1... -o notes.age notes.txt           # anyone, no plugin needed
 age -d -i bao.txt notes.age > notes.txt         # age runs age-plugin-bao
@@ -19,9 +19,9 @@ age -d -i bao.txt notes.age > notes.txt         # age runs age-plugin-bao
 | Part | Where | Role |
 | --- | --- | --- |
 | Key service | keystore, PID 3 (`docs/app-identity.md`) | Holds the X25519 key of app `org.bao.age` for purpose `age`, derived from the device master secret. Answers `BaoX25519Public` and `BaoX25519Agree` (shared secret only). |
-| `bao-age` | `apps-dabao/bao-age` (`org.bao.age`, permissions `keys,usb-frames`) | Detached app. Gets the shared secret from the key service and does age's unwrap. Frame protocol in `libs/bao-age-api`. |
+| `bao-age` | bao-apps `apps/age` (`org.bao.age`, permissions `keys,usb-frames`), built with the Bao SDK | Installed app. Gets the shared secret from the key service and does age's unwrap. Frame protocol in `libs/bao-age-api` (in bao-apps and xous-core). |
 | USB router | usb-bao1x (`docs/usb-router.md`) | Carries frames between the host and `bao-age` on the Bao frames HID interface, addressed by verified identity. |
-| `age-plugin-bao` | `tools/age-plugin-bao` (Python, standard library) | age identity plugin (`identity-v1`). |
+| `age-plugin-bao` | `tools/bao_cli/age_plugin.py`, installed with the bao CLI (Python, standard library) | age identity plugin (`identity-v1`). |
 
 ## Unwrap on the device
 
@@ -76,9 +76,9 @@ and developer key fingerprints):
 BAO_AGE_TARGET=org.bao.age@dfe39693 age-plugin-bao --identity > bao.txt
 ```
 
-**Transport** (`BAO_TRANSPORT`): `hid:/dev/dabao-frames` (default; Linux hidraw, opened
-exclusively), or `board:/path/to/board`, which sends each frame through the bridge
-(`tools/board frame`). The gate logs only the verb, result and byte count.
+**Transport**: the Bao device plugged into the computer, found by itself (`docs/bao-cli.md`;
+the hidraw node is opened exclusively); `BAO_TRANSPORT=board:/path/to/board` sends each frame
+through the bridge (`tools/board frame`). The gate logs only the verb, result and byte count.
 
 ## Tests
 

@@ -2,6 +2,10 @@
 
 Status: working on the board (2026-11-28). Security-critical: review line by line.
 
+Commands now (`docs/bao-cli.md`): `bao install` keeps an app, `bao install --ram` loads it until
+the next reboot, `bao remove` forgets it; `bao keep` / `bao load` / `bao forget` below are the
+earlier names and still work.
+
 `bao load` starts an app until the next reboot (`docs/hot-install.md`). `bao keep` also stores
 it on the device, and the device starts it at every boot, without reflashing. Every change to
 the store is signed by the owner's key.

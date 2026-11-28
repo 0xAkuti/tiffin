@@ -13,8 +13,9 @@ tools/bao-evil-demo              # all steps; the last crashes bao-evil (reboot 
 tools/bao-evil-demo --no-crash   # everything except the MMU fault
 ```
 
-Build the image with it: `tools/xous-build dabao dabao-console bao-probe bao-age bao-totp
-bao-evil …` (dev only; never ship it).
+Build the firmware with it: `tools/xous-build dabao dabao-console bao-probe bao-evil …` (dev
+only; never ship it), and install age and TOTP (`bao install age`, `bao install totp`): the
+demo attacks them.
 
 ## The attacks
 

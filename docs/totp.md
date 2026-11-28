@@ -7,6 +7,7 @@ gives you at setup is sealed on the device; the computer keeps only a blob that 
 without this app on this Dabao.
 
 ```sh
+bao install totp                                   # the app, from bao-apps (docs/apps.md)
 bao-totp add github JBSWY3DPEHPK3PXP              # base32 secret from the service's setup page
 bao-totp add work --uri 'otpauth://totp/ACME:alice?secret=...&algorithm=SHA256&digits=8'
 bao-totp code                                      # all accounts, with seconds left
@@ -19,9 +20,9 @@ bao-totp remove github
 | Part | Where | Role |
 | --- | --- | --- |
 | Sealed storage | key service, `BaoSeal` / `BaoUnseal` (8197/8198) | Encrypts up to 256 bytes of an app's data under `derive(identity, "seal", purpose)` with AES-256-GCM-SIV and a random nonce from the TRNG. Blob: `1 ‖ nonce[12] ‖ ciphertext ‖ tag[16]`. Only the same identity and purpose unseal it. Needs `keys` |
-| `bao-totp` | `apps-dabao/bao-totp` (`org.bao.totp`, `keys,usb-frames`) | Seals an account at enrollment; for a code, unseals it, computes the code and forgets the secret |
-| `bao-otp` | `libs/bao-otp` | HOTP/TOTP (SHA-1, SHA-256, SHA-512; 6-8 digits) and the account record. RFC 4226 and RFC 6238 test vectors: `cargo test -p bao-otp` |
-| `bao-totp` (host) | `tools/bao-totp` | Enrolls, keeps blobs in `$BAO_HOME/totp.json` (mode 600), asks for codes with the current time |
+| `bao-totp` | bao-apps `apps/totp` (`org.bao.totp`, `keys,usb-frames`), built with the Bao SDK | Seals an account at enrollment; for a code, unseals it, computes the code and forgets the secret |
+| `bao-otp` | bao-apps `libs/bao-otp` | HOTP/TOTP (SHA-1, SHA-256, SHA-512; 6-8 digits) and the account record. RFC 4226 and RFC 6238 test vectors: `cargo test -p bao-otp` |
+| `bao-totp` (host) | `tools/bao_cli/totp.py`, installed with the bao CLI | Enrolls, keeps blobs in `$BAO_HOME/totp.json` (mode 600), asks for codes with the current time |
 
 Sealing is a key-service feature any app can use for its own secrets; TOTP is its first user.
 GCM-SIV was chosen because it stays safe if a random nonce ever repeats.
