@@ -82,7 +82,7 @@ if [ ! -e /etc/udev/rules.d/99-dabao-hub.rules ]; then
     install -o root -g root -m 0644 "$HERE/99-dabao-hub.rules" /etc/udev/rules.d/99-dabao-hub.rules
 fi
 udevadm control --reload
-udevadm trigger --subsystem-match=tty --action=add || true
+udevadm trigger --subsystem-match=tty --subsystem-match=hidraw --action=add || true
 
 # --- sshd ---
 install -d -m 0755 /etc/ssh/sshd_config.d
