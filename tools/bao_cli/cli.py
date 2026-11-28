@@ -1,0 +1,808 @@
+# SPDX-License-Identifier: Apache-2.0
+"""bao: install and manage the apps on a Bao device (docs/bao-cli.md).
+
+Apps
+    bao list                          what the device runs and keeps
+    bao search [WORDS]                apps in your app indexes
+    bao info SOURCE                   show and check a package without installing it
+    bao install SOURCE [--yes]        install an app; it stays on the device and starts at
+                                      every boot (no reflash). --ram: only until the next reboot
+    bao update [APP_ID...] [--yes]    newer releases of the apps you installed from a source
+    bao remove APP_ID [--yes]         uninstall (its keys stay; reinstalling brings them back)
+
+SOURCE is a .baopkg file, an https URL, github:OWNER/REPO[@TAG][#APP], or an app name from
+an index (`bao search`).
+
+Device and setup
+    bao doctor                        find the device and check everything this CLI needs
+    bao owner [show|init|enroll]      the owner key that signs app store changes (install
+                                      sets it up the first time)
+    bao index [list|add URL|remove URL]
+
+Developers (also see `cargo bao` in bao-sdk)
+    bao send TARGET HEX               one raw frame to an app
+    bao unload APP_ID|PID             stop an app until the next reboot (or until it's loaded again)
+    bao install PKG --bundle [--no-flash] [--allow-downgrade] [--force]
+    bao remove APP_ID --bundle ...    the firmware's signed apps bundle (reflash; needs a
+                                      xous-core checkout and Docker)
+    bao package NAME [-o OUT]         package an app from the xous-core build output
+    bao init NAME...                  record the bundle's apps from the build output
+
+Environment
+    BAO_TRANSPORT  unset: the Bao device plugged into this computer; hid:/dev/hidrawN,
+                   usb:PATH (hidapi) or board:/path/to/board (remote development bridge)
+    BAO_HOME       local state (default ~/.local/share/bao): owner.key (keep it safe), the
+                   developers you trust per app, indexes, downloads
+    XOUS_CORE      xous-core checkout for --bundle and package/init
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import zipfile
+
+import baolib
+
+from . import __version__
+from . import sources
+from .package import Package, PackageError, host_tool_line
+
+HOME = os.environ.get("BAO_HOME", os.path.join(os.path.expanduser("~"), ".local", "share", "bao"))
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+XOUS = os.path.abspath(os.environ.get("XOUS_CORE", os.path.join(REPO, "..", "xous-core")))
+IMAGE = "bao-xous-build:1.98.1-2"
+REL = "target/riscv32imac-unknown-xous-elf/release"
+DETACHED_OFFSET = str(0x260000)  # APP_RRAM_START - KERNEL_START (xtask create_detached_image)
+MAX_APPS = 8  # loader/src/identity.rs
+CONSOLE = "org.bao.dabao-console"  # the bridge needs it to reboot the board for flashing
+UDEV_RULE = ('# Bao devices: the logged-in user may use them (bao CLI and app host tools)\n'
+             'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="6197", TAG+="uaccess"\n')
+
+
+def die(msg):
+    sys.exit(f"bao: {msg}")
+
+
+def load_package(path):
+    try:
+        return Package(path)
+    except PackageError as e:
+        die(f"{path}: {e}")
+
+
+def checked_package(path):
+    p = load_package(path)
+    try:
+        return p, p.check()
+    except PackageError as e:
+        die(f"{path}: {e}; refusing")
+
+
+def confirm(question, yes):
+    if yes:
+        return True
+    if not sys.stdin.isatty():
+        die("not a terminal: pass --yes to confirm")
+    return input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
+
+
+def split_opts(args, allowed):
+    opts = [a for a in args if a.startswith("--")]
+    rest = [a for a in args if not a.startswith("--")]
+    for o in opts:
+        if o not in allowed:
+            die(f"unknown option {o}")
+    return rest, opts
+
+
+def transport():
+    t = baolib.Transport()
+    try:
+        t.resolve()
+    except baolib.NoDevice as e:
+        die(str(e))
+    return t
+
+
+def device_call(fn, *a):
+    try:
+        return fn(*a)
+    except (RuntimeError, OSError) as e:
+        die(str(e))
+
+
+# --- local state (BAO_HOME) ---
+
+def _json_path(name):
+    return os.path.join(HOME, name)
+
+
+def read_json(name, default):
+    try:
+        with open(_json_path(name)) as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return default
+
+
+def write_json(name, value):
+    os.makedirs(HOME, exist_ok=True)
+    tmp = _json_path(name) + ".tmp"
+    with open(tmp, "w") as fh:
+        json.dump(value, fh, indent=1, sort_keys=True)
+    os.replace(tmp, _json_path(name))
+
+
+def cache_dir():
+    return os.path.join(HOME, "cache")
+
+
+def index_urls():
+    return read_json("config.json", {}).get("indexes", sources.DEFAULT_INDEXES)
+
+
+def indexes(offline=False):
+    return sources.load_indexes(index_urls(), cache_dir(), offline)
+
+
+def resolve(spec):
+    try:
+        return sources.resolve(spec, cache_dir(), indexes)
+    except sources.SourceError as e:
+        die(str(e))
+
+
+def trust_check(p, pin, force):
+    """Developer pinning: the index's word, then the developer seen at this app's first install."""
+    dev = p.developer.hex()
+    if pin and pin != dev:
+        print(f"  REFUSED: the index says {p.app_id} is by developer {pin[:16]}, but this package is signed "
+              f"by {dev[:16]}. Someone may be impersonating the app.")
+        if not force:
+            die("refusing (pass --force only if you know why the developer changed)")
+    known = read_json("trust.json", {}).get(p.app_id)
+    if known and known != dev:
+        print(f"  REFUSED: you installed {p.app_id} from developer {known[:16]} before; this package is from "
+              f"{dev[:16]}. It would be a different app (no access to the old one's keys or data), and it "
+              "could pretend to be the old one to programs on this computer.")
+        if not force:
+            die("refusing (pass --force to trust the new developer for this app)")
+    if not known:
+        print(f"  first install of {p.app_id} on this computer: developer {dev[:16]} will be remembered"
+              + (" (as the index says)" if pin == dev else ""))
+    return dev
+
+
+def remember(p, source, place):
+    t = read_json("trust.json", {})
+    t[p.app_id] = p.developer.hex()
+    write_json("trust.json", t)
+    inst = read_json("installed.json", {})
+    inst[p.app_id] = {"source": source, "version": p.version, "app_version": p.app_version,
+                      "developer": p.developer.hex(), "place": place}
+    write_json("installed.json", inst)
+
+
+def forget_installed(app_id):
+    inst = read_json("installed.json", {})
+    if inst.pop(app_id, None) is not None:
+        write_json("installed.json", inst)
+
+
+# --- owner key (docs/app-store.md) ---
+
+def owner_key_path():
+    return os.path.join(HOME, "owner.key")
+
+
+def owner_key(required=True):
+    try:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    except ImportError:
+        die("the owner key needs the Python package `cryptography`")
+    try:
+        with open(owner_key_path(), "rb") as fh:
+            seed = fh.read()
+    except FileNotFoundError:
+        if required:
+            die(f"no owner key ({owner_key_path()}); run `bao owner init`")
+        return None
+    if len(seed) != 32:
+        die(f"{owner_key_path()} is not an owner key")
+    return Ed25519PrivateKey.from_private_bytes(seed)
+
+
+def owner_pub(k):
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    return k.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+
+
+def create_owner_key():
+    os.makedirs(HOME, exist_ok=True)
+    fd = os.open(owner_key_path(), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(os.urandom(32))
+    k = owner_key()
+    print(f"bao: owner key {owner_pub(k)[:8].hex()} created in {owner_key_path()}")
+    print("     Back it up: without it, the apps kept on your device can't be changed.")
+    return k
+
+
+def ensure_owner(t, yes):
+    """The owner key that may change this device's store; sets one up on first use."""
+    enrolled, cur = device_call(baolib.owner_info, t)
+    k = owner_key(required=False)
+    if enrolled:
+        if k is None:
+            die(f"this device belongs to owner {cur[:8].hex()}, and this computer has no owner key. Install from "
+                f"the owner's computer (or copy its {owner_key_path()}), or use --ram")
+        if owner_pub(k) != cur:
+            die(f"this device belongs to owner {cur[:8].hex()}; this computer's owner key is {owner_pub(k)[:8].hex()}")
+        return k
+    print("This device has no owner yet. Apps that stay on the device are installed with an owner key,")
+    print("kept on this computer; once it is set, only that key can add or remove the device's apps.")
+    if not confirm("Make this computer the device's owner?", yes):
+        die("cancelled (or install with --ram: until the next reboot, no owner needed)")
+    if k is None:
+        k = create_owner_key()
+    device_call(baolib.enroll_owner, t, owner_pub(k))
+    print(f"bao: the device's app store now belongs to owner {owner_pub(k)[:8].hex()}")
+    return k
+
+
+def cmd_owner(args):
+    sub = args[0] if args else "show"
+    if sub == "init":
+        if os.path.exists(owner_key_path()):
+            die(f"{owner_key_path()} exists; not replacing it")
+        create_owner_key()
+        return
+    t = transport()
+    if sub == "enroll":
+        k = owner_key()
+        enrolled, cur = device_call(baolib.owner_info, t)
+        if enrolled:
+            die(f"the device already has owner {cur[:8].hex()}" + (" (this key)" if cur == owner_pub(k) else ""))
+        device_call(baolib.enroll_owner, t, owner_pub(k))
+        print(f"the device's app store now belongs to owner {owner_pub(k)[:8].hex()}")
+    elif sub == "show":
+        enrolled, cur = device_call(baolib.owner_info, t)
+        print(f"device owner: {cur[:8].hex() if enrolled else 'none yet (bao install sets one up)'}")
+        k = owner_key(required=False)
+        if k is not None:
+            mine = owner_pub(k)
+            print(f"this computer's owner key: {mine[:8].hex()}" + (" (the device's owner)" if enrolled and mine == cur else ""))
+    else:
+        die("usage: bao owner init|enroll|show")
+
+
+# --- commands: apps ---
+
+def place_of(a, kept):
+    if not a["runtime"]:
+        return "firmware"
+    return "kept" if a["identity"] in kept else "ram"
+
+
+def cmd_list(args):
+    t = transport()
+    apps = device_call(baolib.device_apps, t)
+    stored = device_call(baolib.stored_apps, t)
+    kept = {s["identity"][:8].hex() for s in stored}
+    inst = read_json("installed.json", {})
+    print(f"{'PID':>3}  {'APP':28} {'VERSION':>9}  {'DEVELOPER':16}  {'WHERE':8}  PERMISSIONS")
+    for a in apps:
+        perms = ",".join(baolib.perm_names(a["permissions"])) or "-"
+        rec = inst.get(a["app_id"] or "", {})
+        ver = rec.get("version") if rec.get("app_version") == a["version"] else None
+        status = "" if a["status"] == "verified" else f"  ({a['status']})"
+        print(f"{a['pid']:>3}  {(a['app_id'] or '?'):28} {ver or a['version']:>9}  {a['dev_key']:16}  "
+              f"{place_of(a, kept):8}  {perms}{status}")
+    running = {a["identity"] for a in apps}
+    for s in stored:
+        if s["identity"][:8].hex() not in running:
+            print(f"  -  {s['app_id']:28} {s['version']:>9}  {s['dev_key']:16}  kept      (not running; starts at boot)")
+    print(f"WHERE: firmware = part of the firmware; kept = installed, starts at every boot ({len(stored)} of 3 "
+          "places used); ram = until the next reboot")
+
+
+def cmd_search(args):
+    idx = indexes()
+    for url, i, err in idx:
+        if err:
+            print(f"(index {url}: {err}{'; using the last copy' if i else ''})")
+    hits = sources.search(idx, args)
+    if not hits:
+        print("no apps found" + (" (bao index add URL to add an index)" if not index_urls() else ""))
+    for _, a in hits:
+        print(f"{a['name']:16} {a['app_id']:28} developer {a['developer'][:16]}  {a.get('description', '')}")
+
+
+def cmd_info(args):
+    if len(args) != 1:
+        die("usage: bao info SOURCE")
+    r = resolve(args[0])
+    p = load_package(r.path)
+    print(f"{r.label}:")
+    p.describe()
+    try:
+        for w in p.check():
+            print(f"  note         {w}")
+        print("  checks       ok: signed by the developer above, and the code is what they signed")
+    except PackageError as e:
+        die(f"{e}; do not install it")
+    if r.pin:
+        print(f"  index        says the developer is {r.pin[:16]}" + (" (matches)" if r.pin == p.developer.hex() else " (DOES NOT MATCH)"))
+
+
+def cmd_install(args):
+    rest, opts = split_opts(args, ("--yes", "--ram", "--bundle", "--force", "--allow-downgrade", "--no-flash"))
+    if len(rest) != 1:
+        die("usage: bao install SOURCE [--ram | --bundle] [--yes] [--force]")
+    if "--bundle" in opts:
+        return install_bundle(rest[0], opts)
+    install_runtime(rest[0], keep="--ram" not in opts, yes="--yes" in opts, force="--force" in opts,
+                    allow_downgrade="--allow-downgrade" in opts)
+
+
+def install_runtime(spec, keep, yes, force, allow_downgrade=False, expect_newer_than=None):
+    r = resolve(spec)
+    p, warnings = checked_package(r.path)
+    if p.image is None:
+        die(f"{r.label}: no app.img in this (old) package; rebuild it with `cargo bao build`")
+    print(f"Install {r.label}" + ("" if keep else " until the next reboot") + ":")
+    p.describe()
+    for w in warnings:
+        print(f"  note         {w}")
+    if p.permissions & baolib.SYSTEM_PERMS:
+        die("apps with system permissions can only be part of the firmware (--bundle)")
+    if expect_newer_than is not None and p.app_version <= expect_newer_than:
+        print(f"bao: {p.app_id} {p.version} is not newer than the installed one")
+        return
+    trust_check(p, r.pin, force)
+    t = transport()
+    apps = device_call(baolib.device_apps, t)
+    same = [a for a in apps if a["app_id"] == p.app_id and a["identity"] == p.identity[:8].hex()]
+    other = [a for a in apps if a["app_id"] == p.app_id and a["identity"] != p.identity[:8].hex()]
+    if any(not a["runtime"] for a in same):
+        die(f"{p.app_id} is part of the firmware; update it there (--bundle) or remove it from the firmware first")
+    if other:
+        print(f"  WARNING: another developer's {p.app_id} is on the device ({other[0]['dev_key']}); programs that "
+              "use the bare app id will refuse until one is removed")
+    stored = [s for s in device_call(baolib.stored_apps, t) if s["identity"] == p.identity]
+    newest = max([a["version"] for a in same] + [s["version"] for s in stored], default=0)
+    # every version of an app has the same keys: an old version with a known bug could leak them
+    if p.app_version < newest and (keep or not allow_downgrade):
+        die(f"the device has a newer version ({newest}) of {p.app_id}; not going back to {p.app_version} "
+            "(an old version may have known bugs, and it would get the same keys)"
+            + ("" if keep else "; --allow-downgrade to run it until the next reboot anyway"))
+    action = "update" if same or stored else "install"
+    if not confirm(f"{action} {p.app_id}?", yes):
+        die("cancelled")
+    key = ensure_owner(t, yes) if keep else None
+    t0 = time.monotonic()
+    for a in same:  # the old version stops; the new one starts with the same identity and keys
+        device_call(baolib.unload_app, t, a["pid"])
+    device_call(baolib.upload, t, p.image)
+    if keep:
+        device_call(baolib.persist_uploaded, t, p.image, p.manifest_bytes, key.sign)
+    pid, ident = device_call(baolib.start_uploaded, t, p.manifest_bytes)
+    if ident != p.identity:
+        die(f"the device reports identity {ident[:8].hex()}, expected {p.identity[:8].hex()}")
+    # what `bao update` asks again: the spec as given (an index name keeps its developer pin)
+    remember(p, None if os.path.exists(spec) else spec, "kept" if keep else "ram")
+    print(f"bao: {p.app_id} {p.version} is running (PID {pid}, {time.monotonic() - t0:.0f} s)"
+          + ("; it starts at every boot" if keep else "; until the next reboot"))
+    if p.host_tool:
+        print("     to use it from this computer: " + host_tool_line(p.host_tool))
+
+
+def cmd_update(args):
+    rest, opts = split_opts(args, ("--yes", "--force"))
+    inst = read_json("installed.json", {})
+    todo = rest or [a for a, rec in inst.items() if rec.get("source")]
+    if not todo:
+        print("nothing to update (only apps installed from a URL, github: or an index can be updated)")
+    for app_id in todo:
+        rec = inst.get(app_id)
+        if not rec or not rec.get("source"):
+            print(f"bao: {app_id}: not installed from a source; install the new package directly")
+            continue
+        print(f"bao: checking {app_id} ({rec['source']})")
+        install_runtime(rec["source"], keep=rec.get("place") != "ram", yes="--yes" in opts,
+                        force="--force" in opts, expect_newer_than=rec.get("app_version", 0))
+
+
+def cmd_remove(args):
+    rest, opts = split_opts(args, ("--yes", "--bundle", "--no-flash", "--force"))
+    if len(rest) != 1:
+        die("usage: bao remove APP_ID [--yes]")
+    if "--bundle" in opts:
+        return remove_bundle(rest[0], opts)
+    app_id = rest[0]
+    t = transport()
+    stored = [s for s in device_call(baolib.stored_apps, t) if s["app_id"] == app_id]
+    running = [a for a in device_call(baolib.device_apps, t) if a["app_id"] == app_id]
+    if not stored and not any(a["runtime"] for a in running):
+        if running:
+            die(f"{app_id} is part of the firmware (bao remove --bundle, developers)")
+        die(f"{app_id} is not on the device (bao list)")
+    print(f"Remove {app_id}. Its keys stay on the device: installing the same app again brings back its data.")
+    if not confirm(f"remove {app_id}?", "--yes" in opts):
+        die("cancelled")
+    if stored:
+        key = ensure_owner(t, True)
+        for s in stored:
+            device_call(baolib.forget_app, t, s["identity"], key.sign)
+    for a in running:
+        if a["runtime"]:
+            device_call(baolib.unload_app, t, a["pid"])
+    forget_installed(app_id)
+    print(f"bao: {app_id} removed")
+
+
+def cmd_index(args):
+    cfg = read_json("config.json", {})
+    urls = cfg.get("indexes", list(sources.DEFAULT_INDEXES))
+    sub = args[0] if args else "list"
+    if sub == "add" and len(args) == 2:
+        if not args[1].startswith("https://"):
+            die("an index URL starts with https://")
+        if args[1] not in urls:
+            urls.append(args[1])
+    elif sub == "remove" and len(args) == 2:
+        if args[1] not in urls:
+            die(f"{args[1]} is not in your indexes")
+        urls.remove(args[1])
+    elif sub == "list":
+        for url, i, err in sources.load_indexes(urls, cache_dir()):
+            n = len(i["apps"]) if i else 0
+            print(f"{url}  {i.get('name', '') if i else ''}  {n} apps" + (f"  ({err})" if err else ""))
+        return
+    else:
+        die("usage: bao index [list | add URL | remove URL]")
+    cfg["indexes"] = urls
+    write_json("config.json", cfg)
+    print("indexes: " + (", ".join(urls) or "none"))
+
+
+def cmd_doctor(args):
+    if args == ["--udev-rule"]:
+        sys.stdout.write(UDEV_RULE)
+        return
+    ok = True
+    print(f"bao CLI {__version__}, Python {sys.version.split()[0]}")
+    try:
+        import cryptography
+        print(f"  cryptography {cryptography.__version__}: signatures can be checked")
+    except ImportError:
+        ok = False
+        print("  MISSING the Python package `cryptography`: packages can't be checked (pip install cryptography)")
+    spec = os.environ.get("BAO_TRANSPORT")
+    if spec:
+        print(f"  BAO_TRANSPORT={spec}")
+        found = [spec]
+    else:
+        try:
+            found = baolib.find_devices()
+        except baolib.NoDevice as e:
+            found = []
+            print(f"  {e}")
+    if not found:
+        ok = False
+        print("  no Bao device found")
+        if os.path.isdir("/sys/bus/usb/devices"):
+            boot = [d for d in os.listdir("/sys/bus/usb/devices") if _sysfs(d, "idVendor") == "1d50" and _sysfs(d, "idProduct") == "6196"]
+            if boot:
+                print("  a Dabao is in its bootloader: wait for it to boot (or press its button), then try again")
+    for spec in found:
+        print(f"  device: {spec}")
+        if spec.startswith("hid:") and not os.access(spec[4:], os.R_OK | os.W_OK):
+            ok = False
+            print(f"  NO PERMISSION to use {spec[4:]}. Allow the logged-in user to, once:")
+            print("    bao doctor --udev-rule | sudo tee /etc/udev/rules.d/70-bao.rules")
+            print("    sudo udevadm control --reload && sudo udevadm trigger")
+            continue
+        t = baolib.Transport(spec)
+        try:
+            apps = baolib.device_apps(t)
+            stored = baolib.stored_apps(t)
+            enrolled, cur = baolib.owner_info(t)
+            print(f"  answers: {len(apps)} apps running, {len(stored)} of 3 install places used, "
+                  f"owner {cur[:8].hex() if enrolled else 'none yet'}")
+        except (RuntimeError, OSError) as e:
+            ok = False
+            print(f"  does not answer: {e}")
+    k = owner_key(required=False) if os.path.exists(owner_key_path()) else None
+    print(f"  owner key: {owner_pub(k)[:8].hex() + ' in ' + owner_key_path() if k else 'none on this computer'}")
+    print(f"  indexes: {', '.join(index_urls()) or 'none'}")
+    print("everything looks fine" if ok else "see above")
+    if not ok:
+        sys.exit(1)
+
+
+def _sysfs(dev, attr):
+    try:
+        with open(os.path.join("/sys/bus/usb/devices", dev, attr)) as fh:
+            return fh.read().strip()
+    except OSError:
+        return None
+
+
+# --- developer commands ---
+
+def cmd_send(args):
+    if len(args) != 2:
+        die("usage: bao send TARGET HEX")
+    try:
+        payload = bytes.fromhex(args[1])
+    except ValueError:
+        die("payload must be hex")
+    print(device_call(transport().request, args[0], payload).hex())
+
+
+def cmd_unload(args):
+    if len(args) != 1:
+        die("usage: bao unload APP_ID|PID")
+    t = transport()
+    loaded = [a for a in device_call(baolib.device_apps, t)
+              if a["runtime"] and (a["app_id"] == args[0] or str(a["pid"]) == args[0])]
+    if not loaded:
+        die(f"no installed app matches {args[0]} (bao list)")
+    for a in loaded:
+        device_call(baolib.unload_app, t, a["pid"])
+        print(f"bao: stopped {a['app_id']} (PID {a['pid']}); a kept app starts again at the next boot")
+
+
+# --- the firmware bundle (developers; reflash) ---
+
+def state_dir():
+    d = os.path.join(HOME, "installed")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def load_state():
+    order_file = os.path.join(state_dir(), "order.json")
+    order = json.load(open(order_file)) if os.path.exists(order_file) else []
+    return [load_package(os.path.join(state_dir(), f"{a}.baopkg")) for a in order]
+
+
+def save_state(pkgs):
+    d = state_dir()
+    keep = {f"{p.app_id}.baopkg" for p in pkgs}
+    for p in pkgs:
+        dst = os.path.join(d, f"{p.app_id}.baopkg")
+        if os.path.abspath(p.path) != os.path.abspath(dst):
+            shutil.copyfile(p.path, dst)
+            p.path = dst
+    for f in os.listdir(d):
+        if f.endswith(".baopkg") and f not in keep:
+            os.remove(os.path.join(d, f))
+    with open(os.path.join(d, "order.json"), "w") as fh:
+        json.dump([p.app_id for p in pkgs], fh, indent=1)
+
+
+def need_xous():
+    if not os.path.isdir(os.path.join(XOUS, "tools")):
+        die(f"no xous-core checkout at {XOUS} (set XOUS_CORE); the firmware bundle is built with its tools")
+
+
+def docker(args, workdir):
+    cmd = ["docker", "run", "--rm", "--init", "-v", f"{XOUS}:/work", "-v", "bao-xous-cargo-home:/home/builder/.cargo",
+           "-v", f"{workdir}:/out", IMAGE] + args
+    p = subprocess.run(cmd, capture_output=True, text=True)
+    if p.returncode != 0:
+        die("bundle tool failed:\n" + "\n".join((p.stdout + p.stderr).strip().splitlines()[-15:]))
+
+
+def tool(name, args, workdir):
+    docker(["cargo", "run", "-q", "-p", "xous-tools", "--features", "bao1x", "--bin", name, "--"] + args, workdir)
+
+
+def runtime_image(elf_path):
+    """The runtime image of an ELF (bao-sign-app image, in the builder image)."""
+    work = tempfile.mkdtemp(prefix="bao-img-", dir=os.path.join(XOUS, "target"))
+    try:
+        shutil.copy(elf_path, os.path.join(work, "app.elf"))
+        tool("bao-sign-app", ["image", "/out/app.elf", "/out/app.img"], work)
+        with open(os.path.join(work, "app.img"), "rb") as fh:
+            return fh.read()
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def build_bundle(pkgs):
+    """Signed apps.uf2 for these packages, in order. Returns its path (in a temp dir)."""
+    work = tempfile.mkdtemp(prefix="bao-cli-", dir=os.path.join(XOUS, "target"))
+    args = ["/out/app-presign.img"]
+    for p in pkgs:
+        with open(os.path.join(work, p.name), "wb") as fh:
+            fh.write(p.elf)
+        with open(os.path.join(work, p.name + ".baoapp"), "wb") as fh:
+            fh.write(p.manifest_bytes)
+        args += ["--inif", f"/out/{p.name}"]
+    for p in pkgs:
+        args += ["--manifest", f"{p.name}=/out/{p.name}.baoapp"]
+    args += ["--detached-offset", DETACHED_OFFSET]
+    print("bao: building the apps bundle")
+    tool("xous-create-detached-app", args, work)
+    tool("xous-sign-image",
+         ["--kernel-image", "/out/app-presign.img", "--kernel-key", "devkey/dev.key",
+          "--kernel-output", "/out/apps.img", "--min-xous-ver", "v0.9.8-791", "--sig-length", "768",
+          "--with-jump", "--bao1x", "--function-code", "app"], work)
+    return os.path.join(work, "apps.uf2")
+
+
+def flash(uf2):
+    t = baolib.Transport()
+    if t.kind != "board":
+        print(f"bao: copy {uf2} to the Dabao's UF2 drive (bootloader mode), then run `bao list`")
+        return False
+    print("bao: flashing through the bridge")
+    p = subprocess.run([t.arg, "flash", uf2], capture_output=True, text=True)
+    print("  " + (p.stdout.strip().splitlines() or ["(no output)"])[-1])
+    if p.returncode != 0:
+        die("flash failed")
+    return True
+
+
+def wait_for_apps(timeout=180):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        try:
+            return baolib.device_apps(baolib.Transport())
+        except Exception:
+            time.sleep(5)
+    die("the device did not answer after flashing")
+
+
+def apply(pkgs, opts, expect_present=None, expect_absent=None):
+    if len(pkgs) > MAX_APPS:
+        die(f"at most {MAX_APPS} apps fit in a bundle")
+    uf2 = build_bundle(pkgs)
+    if "--no-flash" in opts:
+        save_state(pkgs)
+        print(f"bao: bundle ready: {uf2} (not flashed; local state updated)")
+        return
+    if not flash(uf2):
+        save_state(pkgs)
+        return
+    save_state(pkgs)
+    apps = wait_for_apps()
+    if expect_present:
+        p = expect_present
+        ok = [a for a in apps if a["app_id"] == p.app_id and a["identity"] == p.identity[:8].hex()
+              and a["status"] == "verified"]
+        if not ok:
+            die(f"flashed, but the device does not list {p.app_id} as verified; see `bao list`")
+        print(f"bao: {p.app_id} {p.version} is in the firmware and verified (PID {ok[0]['pid']})")
+    if expect_absent and any(a["app_id"] == expect_absent for a in apps):
+        die(f"flashed, but the device still lists {expect_absent}")
+    elif expect_absent:
+        print(f"bao: {expect_absent} removed")
+
+
+def install_bundle(spec, opts):
+    need_xous()
+    r = resolve(spec)
+    new, warnings = checked_package(r.path)
+    print(f"Put {r.label} into the firmware bundle:")
+    new.describe()
+    for w in warnings:
+        print(f"  note         {w}")
+    if new.permissions & baolib.SYSTEM_PERMS:
+        print("  WARNING: this app asks for SYSTEM permissions. Only install it if you trust it like the OS.")
+    trust_check(new, r.pin, "--force" in opts)
+    pkgs = load_state()
+    if not pkgs:
+        die("the local bundle set is empty; start with `bao init NAME...` (it must include dabao-console)")
+    old = next((p for p in pkgs if p.app_id == new.app_id), None)
+    action = "install"
+    if old is not None:
+        if old.developer != new.developer and "--force" not in opts:
+            die(f"{new.app_id} in the bundle is from developer {old.developer[:8].hex()}, this package from "
+                f"{new.developer[:8].hex()}; pass --force to replace it")
+        if new.app_version < old.app_version and "--allow-downgrade" not in opts:
+            die(f"{new.app_version} is older than the bundle's {old.app_version}; pass --allow-downgrade")
+        action = "update" if new.app_version > old.app_version else "replace"
+    if any(p.name == new.name and p.app_id != new.app_id for p in pkgs):
+        die(f"program name {new.name} is used by another app in the bundle")
+    if not confirm(f"{action} {new.app_id} in the firmware?", "--yes" in opts):
+        die("cancelled")
+    pkgs = [new if p.app_id == new.app_id else p for p in pkgs] if old else pkgs + [new]
+    apply(pkgs, opts, expect_present=new)
+    remember(new, None if os.path.exists(spec) else spec, "firmware")
+
+
+def remove_bundle(app_id, opts):
+    need_xous()
+    pkgs = load_state()
+    target = next((p for p in pkgs if p.app_id == app_id), None)
+    if target is None:
+        die(f"{app_id} is not in the local bundle set")
+    if target.app_id == CONSOLE and "--force" not in opts:
+        die("dabao-console carries the USB console the bridge needs to reflash the board; pass --force")
+    if not confirm(f"remove {target.app_id} from the firmware?", "--yes" in opts):
+        die("cancelled")
+    apply([p for p in pkgs if p is not target], opts, expect_absent=target.app_id)
+    forget_installed(app_id)
+
+
+def make_package(name, out):
+    need_xous()
+    elf = os.path.join(XOUS, REL, name)
+    manifest = elf + ".baoapp"
+    if not os.path.exists(elf) or not os.path.exists(manifest):
+        die(f"no {elf} and {manifest}: build the app with a bao.app and BAO_DEV_KEY first")
+    image = runtime_image(elf)
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("bao-package.json", json.dumps({"format": 1, "name": name}))
+        z.write(elf, "app.elf")
+        z.writestr("app.img", image)
+        z.write(manifest, "manifest.bin")
+    return load_package(out)
+
+
+def cmd_package(args):
+    out = None
+    if "-o" in args:
+        i = args.index("-o")
+        out = args[i + 1] if i + 1 < len(args) else die("-o needs a path")
+        args = args[:i] + args[i + 2:]
+    if len(args) != 1:
+        die("usage: bao package NAME [-o OUT]")
+    p = make_package(args[0], out or f"{args[0]}.baopkg")
+    print(f"{p.path}:")
+    p.describe()
+
+
+def cmd_init(args):
+    if not args:
+        die("usage: bao init NAME...  (program names from the xous-core build, console first)")
+    tmp = tempfile.mkdtemp()
+    pkgs = [make_package(n, os.path.join(tmp, f"{n}.baopkg")) for n in args]
+    if pkgs[0].app_id != CONSOLE:
+        print(f"note: {CONSOLE} is not first; the bridge needs it to reflash the board")
+    save_state(pkgs)
+    shutil.rmtree(tmp, ignore_errors=True)
+    print(f"local bundle set: {', '.join(p.app_id for p in pkgs)} (not flashed; this records what the firmware has)")
+
+
+# older names
+def cmd_load(args):
+    cmd_install([a for a in args if a != "--keep"] + ([] if "--keep" in args else ["--ram"]))
+
+
+def cmd_keep(args):
+    cmd_install(args)
+
+
+def cmd_forget(args):
+    cmd_remove(args)
+
+
+COMMANDS = {"list": cmd_list, "search": cmd_search, "info": cmd_info, "install": cmd_install,
+            "update": cmd_update, "remove": cmd_remove, "owner": cmd_owner, "index": cmd_index,
+            "doctor": cmd_doctor, "send": cmd_send, "unload": cmd_unload, "package": cmd_package,
+            "init": cmd_init, "load": cmd_load, "keep": cmd_keep, "forget": cmd_forget}
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__.strip())
+        return
+    if argv[0] in ("-V", "--version"):
+        print(f"bao {__version__}")
+        return
+    fn = COMMANDS.get(argv[0])
+    if fn is None:
+        die(f"unknown command {argv[0]!r} (bao --help)")
+    try:
+        fn(argv[1:])
+    except KeyboardInterrupt:
+        die("interrupted")
