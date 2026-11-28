@@ -293,18 +293,19 @@ def cmd_list(args):
     stored = device_call(tiffinlib.stored_apps, t)
     kept = {s["identity"][:8].hex() for s in stored}
     inst = read_json("installed.json", {})
-    print(f"{'PID':>3}  {'APP':28} {'VERSION':>9}  {'DEVELOPER':16}  {'WHERE':8}  PERMISSIONS")
+    w = max([28] + [len(a["app_id"] or "?") for a in apps] + [len(s["app_id"]) for s in stored])
+    print(f"{'PID':>3}  {'APP':{w}} {'VERSION':>9}  {'DEVELOPER':16}  {'WHERE':8}  PERMISSIONS")
     for a in apps:
         perms = ",".join(tiffinlib.perm_names(a["permissions"])) or "-"
         rec = inst.get(a["app_id"] or "", {})
         ver = rec.get("version") if rec.get("app_version") == a["version"] else None
         status = "" if a["status"] == "verified" else f"  ({a['status']})"
-        print(f"{a['pid']:>3}  {(a['app_id'] or '?'):28} {ver or a['version']:>9}  {a['dev_key']:16}  "
+        print(f"{a['pid']:>3}  {(a['app_id'] or '?'):{w}} {ver or a['version']:>9}  {a['dev_key']:16}  "
               f"{place_of(a, kept):8}  {perms}{status}")
     running = {a["identity"] for a in apps}
     for s in stored:
         if s["identity"][:8].hex() not in running:
-            print(f"  -  {s['app_id']:28} {s['version']:>9}  {s['dev_key']:16}  kept      (not running; starts at boot)")
+            print(f"  -  {s['app_id']:{w}} {s['version']:>9}  {s['dev_key']:16}  kept      (not running; starts at boot)")
     print(f"WHERE: firmware = part of the firmware; kept = installed, starts at every boot ({len(stored)} of 3 "
           "places used); ram = until the next reboot")
 
@@ -315,10 +316,11 @@ def cmd_search(args):
         if err:
             print(f"(index {url}: {err}{'; using the last copy' if i else ''})")
     hits = sources.search(idx, args)
+    w = max([28] + [len(a["app_id"]) for _, a in hits])
     if not hits:
         print("no apps found" + (" (tiffin index add URL to add an index)" if not index_urls() else ""))
     for _, a in hits:
-        print(f"{a['name']:16} {a['app_id']:28} developer {a['developer'][:16]}  {a.get('description', '')}")
+        print(f"{a['name']:16} {a['app_id']:{w}} developer {a['developer'][:16]}  {a.get('description', '')}")
 
 
 def cmd_info(args):
