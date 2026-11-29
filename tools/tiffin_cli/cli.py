@@ -501,7 +501,7 @@ def cmd_doctor(args):
         if os.path.isdir("/sys/bus/usb/devices"):
             boot = [d for d in os.listdir("/sys/bus/usb/devices") if _sysfs(d, "idVendor") == "1d50" and _sysfs(d, "idProduct") == "6196"]
             if boot:
-                print("  a Dabao is in its bootloader: wait for it to boot (or press its button), then try again")
+                print("  a Dabao is in its bootloader (it waits there when bootwait is on): press its PROG button to boot it, then try again")
     for spec in found:
         print(f"  device: {spec}")
         if spec.startswith("hid:") and not os.access(spec[4:], os.R_OK | os.W_OK):
