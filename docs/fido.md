@@ -72,6 +72,13 @@ goes through without another press.
 A press while nothing waits approves nothing. A press without a bus reset leaves no extra
 approval.
 
+## What websites show
+
+Sites name an authenticator by looking its AAGUID (`abab1c57-c060-444c-9356-e6d16be6966c`) up
+in FIDO's metadata service, so they show no provider name for Tiffin (it isn't listed: PROGRESS.md
+revisit 64). Their description comes from the credential type: "device-bound non-discoverable
+credential" until passkeys are supported.
+
 ## RAM
 
 The app uses about 200 KiB of RAM. With three other apps running, the device has no room for
