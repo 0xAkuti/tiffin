@@ -21,7 +21,7 @@ tools/xous-build dabao dabao-console --no-timestamp --kernel-feature debug-proc
 # also build the isolation probe (docs/day1.md) and the malicious-app demo
 # (docs/malicious-app.md; dev only), then package them to load at runtime:
 tools/xous-build dabao dabao-console tiffin-probe tiffin-evil --no-timestamp --kernel-feature debug-proc
-tiffin package tiffin-evil -o tiffin-evil.tfn && tiffin load tiffin-evil.tfn
+tiffin package tiffin-evil -o tiffin-evil.tfn && tiffin install tiffin-evil.tfn --ram
 ```
 
 The board's firmware has only the dev console: probe and evil take ~128 KiB of RAM all the

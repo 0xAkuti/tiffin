@@ -15,7 +15,7 @@ tools/tiffin-evil-demo --no-crash   # everything except the MMU fault
 
 Build it (`tools/xous-build dabao dabao-console tiffin-probe tiffin-evil …`, dev only; never ship
 it), package it and load it until the next reboot: `tiffin package tiffin-evil -o tiffin-evil.tfn`,
-`tiffin load tiffin-evil.tfn` (the demo passed 21/21 against a loaded tiffin-evil). Install age and
+`tiffin install tiffin-evil.tfn --ram` (the demo passed 21/21 against a loaded tiffin-evil). Install age and
 TOTP too (`tiffin install age`, `tiffin install totp`): the demo attacks them.
 
 ## The attacks
