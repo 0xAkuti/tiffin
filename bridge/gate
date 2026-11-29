@@ -122,6 +122,10 @@ class Config:
         # Tiffin USB router: the Dabao's vendor HID interface (99-dabao.rules, hidraw, interface 0)
         self.frames_device = s(g, "frames_device", "/dev/dabao-frames")
         self.frame_timeout = f(g, "frame_timeout", 10.0)
+        # FIDO HID interface (99-dabao.rules, hidraw, interface 1), for the Tiffin FIDO app
+        self.fido_device = s(g, "fido_device", "/dev/dabao-fido")
+        # a CTAP request may wait for a press for 30 s
+        self.fido_timeout = f(g, "fido_timeout", 40.0)
         self.state_dir = s(g, "state_dir", "/var/lib/dabao-bridge")
         self.spool_dir = s(g, "spool_dir", "/var/lib/dabao-bridge/spool")
         self.log_file = s(g, "log_file", "/var/log/dabao-bridge/gate.log")
@@ -665,17 +669,25 @@ def usb_device_dir(cfg, path):
 TIFFIN_HID_DESCRIPTOR_PREFIX = bytes([0x06, 0x42, 0xFF, 0x09, 0x01])
 
 
-def is_tiffin_frames_hid(cfg, path):
-    """True if the node's HID report descriptor declares the Tiffin frames usage page, so the
-    gate never writes to the keyboard or FIDO interface."""
+# The FIDO interface's starts with Usage Page (FIDO Alliance 0xF1D0), Usage (U2F Authenticator).
+FIDO_HID_DESCRIPTOR_PREFIX = bytes([0x06, 0xD0, 0xF1, 0x09, 0x01])
+
+
+def hid_descriptor_starts(cfg, path, prefix):
+    """True if the node's HID report descriptor starts with `prefix`, so the gate writes only to
+    the interface it means (never the keyboard, or one interface's data to another)."""
     name = os.path.basename(os.path.realpath(path))
     subsystem = "hidraw" if name.startswith("hidraw") else "tty"
     desc = os.path.join(cfg.sysfs_root, "class", subsystem, name, "device", "report_descriptor")
     try:
         with open(desc, "rb") as fh:
-            return fh.read(len(TIFFIN_HID_DESCRIPTOR_PREFIX)) == TIFFIN_HID_DESCRIPTOR_PREFIX
+            return fh.read(len(prefix)) == prefix
     except OSError:
         return False
+
+
+def is_tiffin_frames_hid(cfg, path):
+    return hid_descriptor_starts(cfg, path, TIFFIN_HID_DESCRIPTOR_PREFIX)
 
 
 def same_usb_device(cfg, a, b):
@@ -704,26 +716,26 @@ def split_frames(data):
     return frames
 
 
-def open_frames(cfg):
-    """The frames device, checked and locked. Call with the board lock held."""
+def open_hid(cfg, path, prefix, what):
+    """A HID node of the Dabao, checked and locked. Call with the board lock held."""
     info = require_device(cfg)
     if info["mode"] != "xous":
-        raise GateError("DENIED", f"frames need Xous (mode {info['mode']})")
-    if not os.path.exists(cfg.frames_device):
-        raise GateError("NO_DEVICE", f"{cfg.frames_device} not present (firmware without the USB router?)")
-    if not same_usb_device(cfg, cfg.frames_device, cfg.device):
-        raise GateError("NO_DEVICE", f"{cfg.frames_device} is not on the same USB device as {cfg.device}")
-    if not is_tiffin_frames_hid(cfg, cfg.frames_device):
-        raise GateError("NO_DEVICE", f"{cfg.frames_device} is not the Tiffin frames interface (firmware without the USB router?)")
+        raise GateError("DENIED", f"the {what} needs Xous (mode {info['mode']})")
+    if not os.path.exists(path):
+        raise GateError("NO_DEVICE", f"{path} not present (firmware without the {what}?)")
+    if not same_usb_device(cfg, path, cfg.device):
+        raise GateError("NO_DEVICE", f"{path} is not on the same USB device as {cfg.device}")
+    if not hid_descriptor_starts(cfg, path, prefix):
+        raise GateError("NO_DEVICE", f"{path} is not the {what} (firmware without it?)")
     try:
-        fd = os.open(cfg.frames_device, os.O_RDWR | os.O_NONBLOCK | os.O_NOCTTY)
+        fd = os.open(path, os.O_RDWR | os.O_NONBLOCK | os.O_NOCTTY)
     except OSError as e:
-        raise GateError("SERIAL", f"cannot open frames device: {e.__class__.__name__}")
+        raise GateError("SERIAL", f"cannot open the {what}: {e.__class__.__name__}")
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         os.close(fd)
-        raise GateError("BUSY", "frames device is in use")
+        raise GateError("BUSY", f"the {what} is in use")
     # drop stale reports
     while select.select([fd], [], [], 0)[0]:
         try:
@@ -732,6 +744,10 @@ def open_frames(cfg):
         except BlockingIOError:
             break
     return fd
+
+
+def open_frames(cfg):
+    return open_hid(cfg, cfg.frames_device, TIFFIN_HID_DESCRIPTOR_PREFIX, "Tiffin frames interface")
 
 
 def exchange(cfg, fd, data):
@@ -822,6 +838,91 @@ def verb_frames(cfg, args, ctx):
         finally:
             os.close(fd)
     return f"frames={done}"
+
+
+# -- FIDO (CTAPHID, Tiffin docs/fido.md) --
+
+CTAPHID_INIT_DATA = REPORT_LEN - 7
+CTAPHID_CONT_DATA = REPORT_LEN - 5
+CTAPHID_KEEPALIVE = 0xBB
+# one 1024-byte message (the FIDO app's maximum) is 18 reports
+FIDO_MAX_REPORTS = 32
+
+
+def ctaphid_reports_for(length):
+    return 1 + max(0, -(-(length - CTAPHID_INIT_DATA) // CTAPHID_CONT_DATA))
+
+
+def split_ctaphid(data):
+    """One CTAPHID request message: an initialization report, then continuations 0, 1, ...
+    on the same channel, as many as its length needs. Returns (cid, reports)."""
+    if not data or len(data) % REPORT_LEN:
+        raise GateError("BAD_FIDO", f"a CTAPHID message is whole {REPORT_LEN}-byte reports")
+    reports = [bytes(data[i:i + REPORT_LEN]) for i in range(0, len(data), REPORT_LEN)]
+    if len(reports) > FIDO_MAX_REPORTS:
+        raise GateError("TOO_LARGE", f"more than {FIDO_MAX_REPORTS} reports")
+    first = reports[0]
+    cid = first[:4]
+    if not first[4] & 0x80 or first[4] == CTAPHID_KEEPALIVE:
+        raise GateError("BAD_FIDO", "the first report is not a request")
+    (n,) = struct.unpack(">H", first[5:7])
+    if len(reports) != ctaphid_reports_for(n):
+        raise GateError("BAD_FIDO", "the report count does not match the message length")
+    for seq, r in enumerate(reports[1:]):
+        if r[:4] != cid or r[4] != seq:
+            raise GateError("BAD_FIDO", "continuation reports out of order or on another channel")
+    return cid, reports
+
+
+def ctaphid_exchange(cfg, fd, cid, reports):
+    """Sends one request; returns (reply reports, keepalives seen). Keepalives (the device
+    waiting for a press) are counted, not returned; reports on other channels are dropped."""
+    for r in reports:
+        os.write(fd, b"\0" + r)
+    raw, reply, need, keepalives = b"", [], 0, 0
+    deadline = time.monotonic() + cfg.fido_timeout
+    while time.monotonic() < deadline:
+        if not select.select([fd], [], [], 0.1)[0]:
+            continue
+        try:
+            raw += os.read(fd, 4096)
+        except BlockingIOError:
+            continue
+        while len(raw) >= REPORT_LEN:
+            r, raw = raw[:REPORT_LEN], raw[REPORT_LEN:]
+            if r[:4] != cid:
+                continue
+            if r[4] & 0x80:
+                if r[4] == CTAPHID_KEEPALIVE:
+                    keepalives += 1
+                    continue
+                reply = [r]
+                need = ctaphid_reports_for(struct.unpack(">H", r[5:7])[0])
+            elif reply and r[4] == len(reply) - 1:
+                reply.append(r)
+            if reply and len(reply) == need:
+                return reply, keepalives
+    return None, keepalives
+
+
+def verb_fido(cfg, args, ctx):
+    if args:
+        raise GateError("USAGE", "fido  (one CTAPHID request message on stdin, as 64-byte reports)")
+    data = read_stdin(FIDO_MAX_REPORTS * REPORT_LEN)
+    ctx["bytes"] = len(data)
+    cid, reports = split_ctaphid(data)
+    with BoardLock(cfg):
+        fd = open_hid(cfg, cfg.fido_device, FIDO_HID_DESCRIPTOR_PREFIX, "FIDO interface")
+        try:
+            reply, keepalives = ctaphid_exchange(cfg, fd, cid, reports)
+        except Exception as e:
+            raise GateError("SERIAL", f"FIDO device error: {e.__class__.__name__}")
+        finally:
+            os.close(fd)
+    if reply is None:
+        raise GateError("TIMEOUT", f"no reply from the FIDO interface ({keepalives} keepalives)")
+    out("FIDO " + b"".join(reply).hex())
+    return f"reports={len(reply)} keepalives={keepalives}"
 
 
 WATCH_MAX_SECONDS = 300
@@ -921,6 +1022,7 @@ VERBS = {
     "bio-load": (verb_bio_load, None),
     "frame": (verb_frame, None),
     "frames": (verb_frames, None),
+    "fido": (verb_fido, None),
     "log": (verb_log, 30),
     "reset": (verb_reset, None),
     "watch": (verb_watch, None),
@@ -938,6 +1040,7 @@ def time_budget(cfg, verb):
         "frame": base + cfg.frame_timeout,
         # an upload: up to FRAMES_MAX_COUNT round trips of milliseconds each
         "frames": base + 120 + cfg.frame_timeout,
+        "fido": base + cfg.fido_timeout,
         "reset": base + cfg.off_seconds + cfg.boot_timeout,
         "watch": WATCH_MAX_SECONDS + 15,
     }[verb]

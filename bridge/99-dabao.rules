@@ -3,7 +3,7 @@
 # boot1 enumerates as 1d50:6196 and Xous (board-dabao) as 1d50:6197:
 #   xous-core bao1x-boot/boot1/src/platform/bao1x/usb/mod.rs (VENDOR_ID, PRODUCT_ID)
 #   xous-core services/usb-bao1x/src/hw.rs (pid 0x6197 for board-dabao)
-# Only the console tty and the Tiffin frames HID interface are matched; FIDO is not.
+# Matched: the console tty, the Tiffin frames HID interface and the FIDO HID interface.
 # Group "dabao" (not "dialout", which would grant every serial port on the host).
 # ID_MM_DEVICE_IGNORE keeps ModemManager from probing the port during a flash.
 #
@@ -16,7 +16,8 @@ SUBSYSTEM=="tty", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="6197", ATTRS{manuf
 
 # Tiffin USB router (docs/usb-router.md): the vendor HID interface, interface 0, as
 # /dev/dabao-frames. usb_id provides ID_USB_INTERFACE_NUM for hidraw nodes (udev can't match
-# the device's and the interface's attributes in one rule). The FIDO interface (1) is not
-# matched.
+# the device's and the interface's attributes in one rule). The FIDO interface (1) is
+# /dev/dabao-fido, for testing the Tiffin FIDO app over the bridge (the `fido` verb).
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="6197", ATTRS{manufacturer}=="Baochip", IMPORT{builtin}="usb_id"
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="6197", ATTRS{manufacturer}=="Baochip", ENV{ID_USB_INTERFACE_NUM}=="00", SYMLINK+="dabao-frames", GROUP="dabao", MODE="0660"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="6197", ATTRS{manufacturer}=="Baochip", ENV{ID_USB_INTERFACE_NUM}=="01", SYMLINK+="dabao-fido", GROUP="dabao", MODE="0660"

@@ -36,12 +36,13 @@ one hub port's power-control file. It never hands input to a shell.
 | `bio-load [--clear] [--quantum F] [--pads PX0,PX1]` | BIO `.bin` on stdin | Runs `bio_loader.py` (needs Xous with dabao-console running). Max 3840 bytes. |
 | `frame` | one Tiffin USB router request frame on stdin | Xous only. Writes it to `/dev/dabao-frames` (the Tiffin vendor HID interface, as 64-byte reports; it must be on the same USB device as `/dev/dabao`), prints the reply with the same seq as `FRAME <hex>`. Max 4096 bytes; checks the frame header and length, the device checks the rest (`docs/usb-router.md`). |
 | `frames` | request frames back to back on stdin (max 1 MiB, 1024 frames) | Like `frame`, for uploads: sends each after the previous reply, prints one `FRAME <hex>` per reply, stops at the first timeout. One SSH call instead of one per frame. |
+| `fido` | one CTAPHID request message on stdin (64-byte reports, max 32) | Xous only. Writes it to `/dev/dabao-fido` (the FIDO HID interface; same USB device, and its descriptor must be the FIDO usage page), prints the reply message on the same channel as `FIDO <hex>` (keepalives counted, not printed). Waits up to `fido_timeout` (40 s) for a press. For testing the Tiffin FIDO app (`docs/fido.md`). |
 | `watch [seconds]` | — | Xous only. Prints what the console outputs for up to 300 s (default 30), read-only. Doesn't take the board lock, so `frame`, `frames` and `console` run meanwhile; takes the serial lock, which `flash` and `bio-load` also take, so it never shares the port with them (`BUSY`). Ends early when the board disconnects. |
 | `log [n]` | — | Last n (max 500) lines of the gate's JSON log. |
 | `reset` | — | Power-cycles the configured hub port; `ERR NOT_CONFIGURED` otherwise. |
 
 Every reply ends with one line, `OK <verb> k=v ...` or `ERR <CODE> <message>` (exit 1).
-Codes: `NO_COMMAND UNKNOWN_VERB USAGE BAD_INPUT TOO_LARGE EMPTY BAD_UF2 RATE_LIMIT BUSY
+Codes: `NO_COMMAND UNKNOWN_VERB USAGE BAD_INPUT TOO_LARGE EMPTY BAD_UF2 BAD_FRAME BAD_FIDO RATE_LIMIT BUSY
 NO_DEVICE WRONG_MODE SERIAL UPLOAD_FAILED BOOT_FAILED DENIED NOT_CONFIGURED RESET_FAILED
 TOOL_TIMEOUT TOOL_MISSING BIO_FAILED TIMEOUT CONFIG INTERNAL`.
 

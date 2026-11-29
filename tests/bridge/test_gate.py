@@ -605,3 +605,103 @@ def test_watch_rejects_bad_seconds(env, args):
     e = env(mode="xous")
     rc, last, _ = gate(e, f"watch {args}")
     assert rc == 1 and last.startswith("ERR USAGE")
+
+
+# -- fido (CTAPHID to the FIDO HID interface, docs/fido.md) ---------------------
+
+
+def ctaphid(cid, cmd, data):
+    """CTAPHID reports of one message."""
+    out = cid + bytes([cmd]) + struct.pack(">H", len(data)) + data[:57]
+    out += bytes(64 - len(out))
+    rest, seq = data[57:], 0
+    while rest:
+        r = cid + bytes([seq]) + rest[:59]
+        out += r + bytes(64 - len(r))
+        rest, seq = rest[59:], seq + 1
+    return out
+
+
+class FakeFidoPort(FakeFramesPort):
+    """A pty standing in for /dev/dabao-fido: assembles each CTAPHID request and answers with
+    a report on another channel, two keepalives, then the data reversed (several reports)."""
+
+    DESCRIPTOR = bytes([0x06, 0xD0, 0xF1, 0x09, 0x01, 0xA1, 0x01])
+
+    def __init__(self, board, iface="1-1:1.1"):
+        super().__init__(board, iface=iface)
+        name = os.path.basename(os.ttyname(self.slave))
+        desc = os.path.join(os.path.realpath(os.path.join(board.sysfs, "class", "tty", name, "device")), "report_descriptor")
+        with open(desc, "wb") as fh:
+            fh.write(self.DESCRIPTOR)
+
+    def run(self):
+        raw, msg = b"", None
+        while True:
+            try:
+                raw += os.read(self.master, 4096)
+            except OSError:
+                return
+            while len(raw) >= 65:
+                rep, raw = raw[1:65], raw[65:]
+                if rep[4] & 0x80:
+                    msg = [rep[:4], rep[4], struct.unpack(">H", rep[5:7])[0], rep[7:]]
+                else:
+                    msg[3] += rep[5:]
+                if msg and len(msg[3]) >= msg[2]:
+                    cid, cmd, n, data = msg
+                    data = data[:n]
+                    self.received.append((cid, cmd, data))
+                    os.write(self.master, ctaphid(b"\x99\x99\x99\x99", 0x90, b"other channel"))
+                    os.write(self.master, ctaphid(cid, 0xBB, b"\x02") * 2)
+                    os.write(self.master, ctaphid(cid, cmd, data[::-1]))
+                    msg = None
+
+
+def fido_env(env, mode):
+    e = env(mode=mode)
+    fp = FakeFidoPort(e.board)
+    text = e.cfg.read_text().replace("[gate]\n", f"[gate]\nfido_device = {fp.link}\nfido_timeout = 3\n")
+    e.cfg.write_text(text)
+    return e, fp
+
+
+def test_fido_round_trip(env):
+    e, fp = fido_env(env, "xous")
+    data = bytes(range(200))
+    rc, last, text = gate(e, "fido", ctaphid(b"\x00\x00\x00\x07", 0x90, data))
+    assert rc == 0 and "keepalives=2" in last, text
+    reply = bytes.fromhex([l for l in text.split("\n") if l.startswith("FIDO ")][0][5:])
+    assert reply == ctaphid(b"\x00\x00\x00\x07", 0x90, data[::-1])
+    assert fp.received == [(b"\x00\x00\x00\x07", 0x90, data)]
+
+
+def test_fido_rejects_bad_input(env):
+    e, fp = fido_env(env, "xous")
+    good = ctaphid(b"\x00\x00\x00\x07", 0x90, bytes(100))
+    swapped = good[:64] + good[64:68][:4] + bytes([1]) + good[69:]
+    other_channel = good[:64] + b"\x00\x00\x00\x08" + good[68:]
+    for bad in (good[:-1], good[:64], good + bytes(64), good[64:], swapped, other_channel, b"",
+                ctaphid(b"\x00\x00\x00\x07", 0xBB, b"\x01")):
+        rc, last, _ = gate(e, "fido", bad)
+        assert rc == 1 and ("BAD_FIDO" in last or "EMPTY" in last), (bad[:8], last)
+    rc, last, _ = gate(e, "fido", ctaphid(b"\x00\x00\x00\x07", 0x90, bytes(2000)))
+    assert rc == 1 and "TOO_LARGE" in last
+    assert fp.received == []
+
+
+def test_fido_needs_xous(env):
+    e, fp = fido_env(env, "bootloader")
+    rc, last, _ = gate(e, "fido", ctaphid(b"\x00\x00\x00\x07", 0x90, b"\x04"))
+    assert rc == 1 and "DENIED" in last and fp.received == []
+
+
+def test_fido_refuses_another_interface(env):
+    # pointed at the frames interface: refused
+    e, fp = fido_env(env, "xous")
+    name = os.path.basename(os.ttyname(fp.slave))
+    desc = os.path.join(os.path.realpath(os.path.join(e.board.sysfs, "class", "tty", name, "device")), "report_descriptor")
+    with open(desc, "wb") as fh:
+        fh.write(bytes([0x06, 0x42, 0xFF, 0x09, 0x01]))
+    rc, last, _ = gate(e, "fido", ctaphid(b"\x00\x00\x00\x07", 0x90, b"\x04"))
+    assert rc == 1 and "NO_DEVICE" in last and fp.received == []
