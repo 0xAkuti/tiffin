@@ -95,6 +95,11 @@ Kept as small commits on the `tiffin` branch of `../xous-core`, on top of the pi
 | `feat(keystore): keep owner-approved apps in an rram app store` | `TiffinStore` (8201): owner key, challenge, persist, remove, list, read. |
 | `feat(usb-bao1x): persist apps and start them at boot` | Manager ops 0x14-0x19; stored apps start at boot. |
 | `refactor(apps): move the age and totp apps to bao-apps` | age, TOTP and `tiffin-otp` now live in the tiffin-apps repository, built with the Tiffin SDK and installed with `tiffin install` (`apps.md`). `tiffin-age-api` stays (the probe uses it). |
+| `fix(keystore-api): size the owner message by its domain` | The owner message was sized for the old 13-byte domain; the keystore panicked on every store write after the rename. |
+| `feat(tiffin-manifest): add the fido permission` | Bit 3, `fido`. |
+| `feat(keystore): give apps p-256 keys and random bytes` | `TiffinP256Public`/`TiffinP256Sign`/`TiffinRandom` (8202-8204), software P-256 (`p256` 0.13). See `fido.md`. |
+| `feat(usb-bao1x): give a fido app the fido interface and prog presses` | `FidoRecv`/`FidoSend`/`PresenceWait` (1283-1285), `fido.rs`, `presence.rs`. |
+| `feat(dabao-console): add a press command for remote fido tests` | `press` simulates PROG (dev only). |
 
 ## Flashing
 

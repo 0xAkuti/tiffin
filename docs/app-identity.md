@@ -172,7 +172,8 @@ in the signed bundle (the `tiffin` CLI will show them at install). Names as `tif
 | --- | --- | --- |
 | 0 | `keys` | a key namespace in the key service |
 | 1 | `usb-frames` | the USB router channel (`docs/usb-router.md`) |
-| 2 | `user-presence` | touch requests (not built yet) |
+| 2 | `user-presence` | wait for a PROG press (usb-bao1x `presence.rs`, `docs/fido.md`) |
+| 3 | `fido` | the FIDO HID interface, one app at a time (usb-bao1x `fido.rs`, `docs/fido.md`) |
 | 8 | `host-console` | full use of usb-bao1x: serial console hooks, CDC writes, keystrokes |
 | 9 | `reset` | reset the chip (susres reboot ops) |
 | 10 | `keystore-admin` | raw keystore operations: app-key slots outside the Tiffin range, wrap/unwrap oracle, ephemeral key, flags, bootwait, counters |

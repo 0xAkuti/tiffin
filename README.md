@@ -32,7 +32,7 @@ Make an app: `cargo install --git https://github.com/0xAkuti/tiffin-sdk cargo-ti
 | `docs/app-identity.md` | app identity, manifests, the key service |
 | `docs/usb-router.md` | how programs on the computer talk to apps |
 | `docs/hot-install.md`, `docs/app-store.md` | installing without reflashing; the owner-signed store |
-| `docs/age.md`, `docs/totp.md` | the two apps |
+| `docs/age.md`, `docs/totp.md`, `docs/fido.md` | the apps: age, TOTP, the FIDO2 security key |
 | `docs/malicious-app.md` | a malicious app against the isolation: 21 attacks stopped |
 | `docs/day1.md` | what the xous-core source says about isolation on this chip |
 | `docs/BUILD.md` | building the firmware, pins, Tiffin's patches to xous-core |
