@@ -5,3 +5,6 @@ __pycache__/
 target/
 *.uf2
 .keys/
+build/
+*.egg-info/
+dist/
