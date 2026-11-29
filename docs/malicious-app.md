@@ -13,9 +13,10 @@ tools/tiffin-evil-demo              # all steps; the last crashes tiffin-evil (r
 tools/tiffin-evil-demo --no-crash   # everything except the MMU fault
 ```
 
-Build the firmware with it: `tools/xous-build dabao dabao-console tiffin-probe tiffin-evil …` (dev
-only; never ship it), and install age and TOTP (`tiffin install age`, `tiffin install totp`): the
-demo attacks them.
+Build it (`tools/xous-build dabao dabao-console tiffin-probe tiffin-evil …`, dev only; never ship
+it), package it and load it until the next reboot: `tiffin package tiffin-evil -o tiffin-evil.tfn`,
+`tiffin load tiffin-evil.tfn` (the demo passed 21/21 against a loaded tiffin-evil). Install age and
+TOTP too (`tiffin install age`, `tiffin install totp`): the demo attacks them.
 
 ## The attacks
 

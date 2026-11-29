@@ -18,10 +18,15 @@ No compiler is needed on the host, only Docker:
 
 ```sh
 tools/xous-build dabao dabao-console --no-timestamp --kernel-feature debug-proc
-# with the isolation probe (docs/day1.md) and the malicious-app demo (docs/malicious-app.md;
-# dev only):
+# also build the isolation probe (docs/day1.md) and the malicious-app demo
+# (docs/malicious-app.md; dev only), then package them to load at runtime:
 tools/xous-build dabao dabao-console tiffin-probe tiffin-evil --no-timestamp --kernel-feature debug-proc
+tiffin package tiffin-evil -o tiffin-evil.tfn && tiffin load tiffin-evil.tfn
 ```
+
+The board's firmware has only the dev console: probe and evil take ~128 KiB of RAM all the
+time, room for one more running app. Flashing the second build would put them in the firmware
+too; load them instead.
 
 Apps with an `apps-dabao/<app>/tiffin.app` file are signed with the developer key in
 `.keys/tiffin-dev.key` (create it with `tiffin-sign-app keygen`; never commit it). Without the key
