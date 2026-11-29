@@ -270,13 +270,14 @@ def device_apps(transport):
 # --- manifests (libs/tiffin-manifest) ---
 
 MANIFEST_LEN = 240
-PERMS = [("keys", 1), ("usb-frames", 2), ("user-presence", 4),
+PERMS = [("keys", 1), ("usb-frames", 2), ("user-presence", 4), ("fido", 8),
          ("host-console", 1 << 8), ("reset", 1 << 9), ("keystore-admin", 1 << 10)]
 # what each permission means to an owner deciding whether to install
 PERM_HELP = {
     "keys": "its own keys in the key service",
     "usb-frames": "talk to host programs through the USB router",
-    "user-presence": "ask for a touch",
+    "user-presence": "ask you to press the device's button",
+    "fido": "be your FIDO security key for websites",
     "host-console": "SYSTEM: the USB console, type into the host",
     "reset": "SYSTEM: reset the chip",
     "keystore-admin": "SYSTEM: raw key store access (wrap oracle, other key slots)",
