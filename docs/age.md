@@ -129,6 +129,6 @@ Other checks on the board:
   bridge (`board:`); a run on a Linux host with the board attached is still to do. Linux
   only (hidraw); macOS and Windows need hidapi.
 - **No confirmation on the device.** Any host program that can open the frames interface can ask
-  for unwraps. A press per decryption could use `user-presence` (built for the FIDO app, `docs/fido.md`; the age plugin would have to repeat a request lost to PROG's USB disconnect).
+  for unwraps. A press per decryption could use `user-presence` (built for the FIDO app, `docs/fido.md`: a touch of PB1, which keeps USB up).
 - **One identity per device.** Purpose `age` only; more identities would use more purposes.
 - **Slow over the bridge:** each request is one gate call (one SSH connection).

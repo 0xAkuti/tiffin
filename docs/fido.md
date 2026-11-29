@@ -1,11 +1,11 @@
 # FIDO2 security key
 
-Status: works on the Dabao (2026-11-29): live tests pass over the bridge; first browser test pending.
+Status: works on the Dabao (2026-11-29): live tests pass over the bridge; registered and signed in on webauthn.io (PROG); touch on PB1 tested over the bridge.
 
 `tiffin install fido` turns the Dabao into a FIDO2 security key. Browsers use it directly, with
 nothing to install on the computer. Use it as a second factor ("security key") on sites like
-GitHub and Google, or try it on webauthn.io. Press **PROG** to confirm each registration
-and sign-in.
+GitHub and Google, or try it on webauthn.io. Touch the **PB1** pin to confirm each
+registration and sign-in (PROG works too, less smoothly: see below).
 
 ## Parts
 
@@ -15,7 +15,7 @@ and sign-in.
 | `tiffin-ctap` | tiffin-apps `libs/tiffin-ctap` | CTAPHID, CTAP2 (FIDO_2_0) and CBOR, with no syscalls (host tests: `cargo test -p tiffin-ctap`). |
 | Key service | keystore, `TiffinP256Public` / `TiffinP256Sign` / `TiffinRandom` (8202-8204) | Derives one P-256 key per credential and signs with it. The private key never leaves the key service. |
 | FIDO port | usb-bao1x `fido.rs` | Gives the FIDO HID interface (interface 1) to the one running app with `fido`. |
-| Presence | usb-bao1x `presence.rs` | Turns a PROG press into an approval for apps with `user-presence`. |
+| Presence | usb-bao1x `presence.rs`, `touch.rs` | Turns a touch of PB1 (or a PROG press) into an approval for apps with `user-presence`. |
 
 ## Credentials without storage
 
@@ -40,15 +40,34 @@ Attestation is `packed` self attestation, signed by the credential's own key. No
 attestation key links a user's accounts. The signature counter is always 0, which WebAuthn
 treats as "no counter".
 
+## Confirming: touch PB1
+
+PB1 is a capacitive touch pad (the BIO captouch driver, on BIO pin 1). Touch the pin with a
+finger, or better, a short wire or a bit of foil on it: the waiting request is approved and the
+reply goes straight back, USB stays up, and the browser shows success on the first try.
+
+- usb-bao1x starts the sensor the first time an app waits, and calibrates it again when it was
+  idle for a minute. It samples every 60 ms while someone waits; two touched samples in a row
+  count.
+- A touch counts only after the pad has been seen untouched, and once until it is released. A
+  sensor stuck at "touched", or calibrated with a finger on it, approves nothing.
+- A touch while nothing waits approves nothing (one still held when the next wait begins
+  counts, once). A touch leaves no extra approval: there is no reconnect to cover.
+- With touch in use, the dev console's `touch` command says the pin is busy.
+
 ## PROG and the USB disconnect
 
-On the Dabao, PROG shares its pin with the USB switch's SE0 control. Pressing it disconnects USB
-until it is released, and the host then re-enumerates the device. So:
+PROG works as well, but less smoothly. On the Dabao, PROG shares its pin with the USB switch's
+SE0 control: pressing it disconnects USB until it is released (in hardware, for any press: a tap
+or a hold makes no difference), and the host then re-enumerates the device. So:
 
 1. The browser sends a request; the app waits for a press, sending keepalives every 100 ms.
 2. PROG is pressed. The waiting request is approved, but its reply is lost with the connection.
 3. The board comes back; the browser sends the request again.
 4. If USB was reset after the press, usb-bao1x approves one more request within 10 s.
+
+Browsers usually report the first attempt as failed when the device disappears; clicking again
+goes through without another press.
 
 A press while nothing waits approves nothing. A press without a bus reset leaves no extra
 approval.

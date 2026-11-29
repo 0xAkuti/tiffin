@@ -276,7 +276,7 @@ PERMS = [("keys", 1), ("usb-frames", 2), ("user-presence", 4), ("fido", 8),
 PERM_HELP = {
     "keys": "its own keys in the key service",
     "usb-frames": "talk to host programs through the USB router",
-    "user-presence": "ask you to press the device's button",
+    "user-presence": "ask you to touch the device (or press its button)",
     "fido": "be your FIDO security key for websites",
     "host-console": "SYSTEM: the USB console, type into the host",
     "reset": "SYSTEM: reset the chip",
