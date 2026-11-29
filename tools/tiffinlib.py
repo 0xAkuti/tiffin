@@ -326,7 +326,7 @@ def verify_manifest(d):
 MGR_BEGIN, MGR_CHUNK, MGR_COMMIT, MGR_UNLOAD = 0x10, 0x11, 0x12, 0x13
 MGR_STATUS = {1: "bad request", 2: "image too large", 3: "bad image (or the manifest is for other code)",
               4: "refused by the key service (signature, system permissions, or already running)",
-              5: "out of memory or process slots", 6: "not an app loaded at runtime"}
+              5: "not enough memory on the device (stop an app with `tiffin unload`, then try again)", 6: "not an app loaded at runtime"}
 CHUNK = 2043  # frame payload 2048 minus op and offset
 
 
