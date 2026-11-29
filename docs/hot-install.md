@@ -116,6 +116,12 @@ the freed slot and the system stopped (fixed before commit: restore with `Proces
   (`user-presence`) is the fix.
 - **Names:** xous-names keeps a dead app's registered names; Tiffin apps use the router instead.
 - Images up to 256 KB; the laid-out span up to 512 KB.
+- **RAM.** The Dabao's 2 MiB hold the services (~1.2 MiB) and about four apps of 180-240 KB.
+  Images are uploaded (and read from the store) into pages of their own, given back before the
+  app runs. The manager asks the kernel how much RAM is free (platform call 0x101) and refuses
+  an app (`not enough memory`) unless its block plus 128 KiB fits. Running out hangs the
+  device (the kernel can't serve a page fault), so this check matters; an app that grows later
+  can still run the device out (PROGRESS.md revisit 58).
 
 ## The host side: app manager and UI
 

@@ -1,6 +1,6 @@
 # FIDO2 security key
 
-Status: built and unit-tested (2026-11-29); see PROGRESS.md for the board results.
+Status: works on the Dabao (2026-11-29): live tests pass over the bridge; first browser test pending.
 
 `tiffin install fido` turns the Dabao into a FIDO2 security key. Browsers use it directly, with
 nothing to install on the computer. Use it as a second factor ("security key") on sites like
@@ -52,6 +52,12 @@ until it is released, and the host then re-enumerates the device. So:
 
 A press while nothing waits approves nothing. A press without a bus reset leaves no extra
 approval.
+
+## RAM
+
+The app uses about 200 KiB of RAM. With three other apps running, the device has no room for
+it and `tiffin install fido` says `not enough memory`: stop one with `tiffin unload` first
+(a kept app starts again at the next boot).
 
 ## Not supported (yet)
 
