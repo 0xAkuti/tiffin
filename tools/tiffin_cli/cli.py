@@ -501,14 +501,14 @@ def cmd_list(args):
     kept = {s["identity"][:8].hex() for s in stored}
     inst = read_json("installed.json", {})
     w = max([28] + [len(a["app_id"] or "?") for a in apps] + [len(s["app_id"]) for s in stored])
-    print(f"{'PID':>3}  {'APP':{w}} {'VERSION':>9}  {'DEVELOPER':16}  {'WHERE':8}  {'RAM':>13}  PERMISSIONS")
+    print(f"{'PID':>3}  {'APP':{w}} {'VERSION':>9}  {'DEVELOPER':16}  {'WHERE':8}  {'RAM':>15}  PERMISSIONS")
     for a in apps:
         perms = ",".join(tiffinlib.perm_names(a["permissions"])) or "-"
         rec = inst.get(a["app_id"] or "", {})
         ver = rec.get("version") if rec.get("app_version") == a["version"] else None
         status = "" if a["status"] == "verified" else f"  ({a['status']})"
         print(f"{a['pid']:>3}  {(a['app_id'] or '?'):{w}} {ver or a['version']:>9}  {a['dev_key']:16}  "
-              f"{place_of(a, kept):8}  {ram_text(a):>13}  {perms}{status}")
+              f"{place_of(a, kept):8}  {ram_text(a):>15}  {perms}{status}")
     running = {a["identity"] for a in apps}
     for s in stopped:
         if s["identity"] in running:
@@ -516,7 +516,9 @@ def cmd_list(args):
         then = (f"starts again in {s['restart_in']} s" if s["restart_in"] is not None
                 else "stopped" + ("; failed too often (replug, or tiffin install it again)"
                                   if s["why"] in ("crashed", "out-of-ram") and s["identity"] in kept else ""))
-        print(f"  -  {s['app_id']:{w}} {s['version']:>9}  {tiffinlib.WHY.get(s['why'], s['why'])} holding "
+        rec = inst.get(s["app_id"], {})
+        ver = rec.get("version") if rec.get("app_version") == s["version"] else s["version"]
+        print(f"  -  {s['app_id']:{w}} {ver:>9}  {tiffinlib.WHY.get(s['why'], s['why'])} holding "
               f"{s['ram'] // 1024} KiB" + (f" (exit code {s['code']})" if s["why"] == "exited" else "") + f"; {then}")
     shown = running | {s["identity"] for s in stopped}
     for s in stored:
@@ -524,13 +526,13 @@ def cmd_list(args):
             print(f"  -  {s['app_id']:{w}} {s['version']:>9}  {s['dev_key']:16}  kept      (not running; starts at boot)")
     print(f"WHERE: firmware = part of the firmware; kept = installed, starts at every boot ({len(stored)} of 3 "
           "places used); ram = until the next reboot")
-    print("RAM: held now / the most the app may hold (its manifest), in KiB")
+    print("RAM in KiB: held now (the most it held) / the most it may hold (its manifest; - = not declared)")
 
 
 def ram_text(a):
     if a.get("ram") is None:
         return "-"
-    used = f"{a['ram'] // 1024}"
+    used = f"{a['ram'] // 1024}" + (f" ({a['ram_peak'] // 1024})" if a.get("ram_peak") else "")
     return f"{used} / {a['ram_limit'] // 1024}" if a.get("ram_limit") else f"{used} / -"
 
 

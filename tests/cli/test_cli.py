@@ -138,7 +138,7 @@ class CliTest(unittest.TestCase):
         self.assertIn("doesn't say how much RAM", self.tiffin("info", str(make_package(self.tmp / "o.tfn", self.dev))))
         self.tiffin("install", str(p), "--ram", "--yes")
         out = self.tiffin("list")
-        self.assertRegex(out, r"com\.example\.hello +1\.0\.0 .* 100 / 320 ")
+        self.assertRegex(out, r"com\.example\.hello +1\.0\.0 .* 100 \(150\) / 320 ")
 
     def test_list_shows_apps_that_ended(self):
         p = make_package(self.tmp / "hello-1.0.0.tfn", self.dev, ram=320 * 1024)
@@ -152,7 +152,7 @@ class CliTest(unittest.TestCase):
                           "code": 3, "identity": "00" * 8, "restart": "-"}]
         (self.tmp / "device.json").write_text(json.dumps(st))
         out = self.tiffin("list")
-        self.assertIn("ran out of RAM holding 320 KiB; starts again in 2 s", out)
+        self.assertIn("1.0.0  ran out of RAM holding 320 KiB; starts again in 2 s", out)
         self.assertIn("exited holding 4 KiB (exit code 3); stopped", out)
 
     def test_tampered_package_is_not_installed(self):

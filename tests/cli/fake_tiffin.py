@@ -235,7 +235,7 @@ def router(st, p):
     if p == b"apps":
         # as usb-bao1x router.rs: RAM held (here: 100 KiB) and the limit, then apps that ended
         lines = [f"{a['pid']} verified {a['app_id']} {a['version']} {a['perms']:x} {a['identity'][:16]} "
-                 f"{a['dev']}{' runtime' if a['runtime'] else ' boot'} ram:{100 * 1024}:{a.get('ram_limit') or '-'}\n"
+                 f"{a['dev']}{' runtime' if a['runtime'] else ' boot'} ram:{100 * 1024}:{a.get('ram_limit') or '-'}:{150 * 1024}\n"
                  for a in st["apps"]]
         lines += [f"- stopped {s['app_id']} {s['version']} {s['why']} {s['ram']} {s['code']} {s['identity']} "
                   f"{s['restart']}\n" for s in st.get("stopped", [])]

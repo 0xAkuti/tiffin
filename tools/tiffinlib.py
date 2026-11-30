@@ -257,7 +257,7 @@ class Transport:
 def device_apps(transport, stopped=None):
     """The router's app table: list of dicts (pid, status, app_id, version, permissions,
     identity and dev key hex prefixes, runtime: loaded by the app manager, ram: bytes held,
-    ram_limit: bytes or None). Apps that ended by themselves go into `stopped` if given (dicts:
+    ram_limit: bytes or None, ram_peak: the most it held, bytes or None). Apps that ended by themselves go into `stopped` if given (dicts:
     app_id, version, why, ram, code, identity, restart_in: seconds or None)."""
     text = transport.request(ROUTER, b"apps").decode("ascii", "replace")
     apps = []
@@ -274,10 +274,11 @@ def device_apps(transport, stopped=None):
             a = {"pid": int(f[0]), "status": f[1], "app_id": None if f[2] == "-" else f[2],
                  "version": int(f[3]), "permissions": int(f[4], 16),
                  "identity": f[5], "dev_key": f[6],
-                 "runtime": len(f) == 8 and f[7] == "runtime", "ram": None, "ram_limit": None}
+                 "runtime": len(f) == 8 and f[7] == "runtime", "ram": None, "ram_limit": None, "ram_peak": None}
             if ram:
-                _, used, limit = ram.split(":")
-                a["ram"], a["ram_limit"] = int(used), None if limit == "-" else int(limit)
+                r = ram.split(":")
+                a["ram"], a["ram_limit"] = int(r[1]), None if r[2] == "-" else int(r[2])
+                a["ram_peak"] = int(r[3]) if len(r) > 3 and int(r[3]) else None
             apps.append(a)
     return apps
 
