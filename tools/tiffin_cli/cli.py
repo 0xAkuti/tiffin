@@ -5,10 +5,13 @@ Apps
     tiffin list                          what the device runs and keeps
     tiffin search [WORDS]                apps in your app indexes
     tiffin info SOURCE                   show and check a package without installing it
-    tiffin install SOURCE [--yes]        install an app; it stays on the device and starts at
-                                      every boot (no reflash). --ram: only until the next reboot
+    tiffin install SOURCE [--yes]        install an app on the device and its commands on this
+                                      computer; it starts at every boot. --ram: until the next reboot
     tiffin update [APP_ID...] [--yes]    newer releases of the apps you installed from a source
     tiffin remove APP_ID [--yes]         uninstall (its keys stay; reinstalling brings them back)
+    tiffin sync [PKG...]                 set up this computer for the apps already on the device
+    tiffin APP COMMAND ...               an app's own commands, e.g. `tiffin totp code`
+                                      (`tiffin APP help` lists them)
 
 SOURCE is a .tfn file, an https URL, github:OWNER/REPO[@TAG][#APP], or an app name from
 an index (`tiffin search`).
@@ -55,7 +58,8 @@ import tiffinlib
 
 from . import __version__
 from . import sources
-from .package import Package, PackageError, host_tool_line
+from . import appcli
+from .package import ADAPTERS, Package, PackageError, host_tool_line
 
 HOME = os.environ.get("TIFFIN_HOME", os.path.join(os.path.expanduser("~"), ".local", "share", "tiffin"))
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
@@ -189,8 +193,136 @@ def remember(p, source, place):
     write_json("trust.json", t)
     inst = read_json("installed.json", {})
     inst[p.app_id] = {"source": source, "version": p.version, "app_version": p.app_version,
-                      "developer": p.developer.hex(), "place": place}
+                      "developer": p.developer.hex(), "place": place, "host": host_part(p)}
     write_json("installed.json", inst)
+
+
+# --- the computer side of apps (docs/app-commands.md) ---
+
+def host_part(p):
+    """What this computer keeps for an app: its declared commands, adapter and host tool."""
+    cli = p.cli
+    if cli is not None:
+        clash = cli["name"] in COMMANDS or cli["name"] in ("help", "sync") or any(
+            rec.get("host", {}).get("cli", {}) and rec["host"]["cli"]["name"] == cli["name"] and a != p.app_id
+            for a, rec in read_json("installed.json", {}).items())
+        if clash:
+            print(f"  note: its commands are called {cli['name']!r}, which another command or app uses; "
+                  f"not set up (run them with `tiffin run {p.app_id} ...`)")
+    return {"identity": p.identity.hex(), "app_version": p.app_version, "cli": cli,
+            "adapter": p.adapter, "host_tool": p.host_tool}
+
+
+def host_summary(p, out=print):
+    """Says what an install set up on this computer."""
+    if p.cli:
+        out(f"     on this computer: `tiffin {p.cli['name']} help` lists its commands")
+    if p.adapter in ADAPTERS:
+        a = ADAPTERS[p.adapter]
+        missing = [n for n in a["needs"] if not shutil.which(n)]
+        out(f"     on this computer: {a['use']}"
+            + (f" (not found here: {', '.join(missing)})" if missing else ""))
+    elif p.host_tool:
+        out("     to use it from this computer: " + host_tool_line(p.host_tool))
+
+
+def app_by_command(name):
+    for app_id, rec in read_json("installed.json", {}).items():
+        cli = (rec.get("host") or {}).get("cli")
+        if cli and (cli["name"] == name or app_id == name):
+            return app_id, rec
+    return None, None
+
+
+def cmd_run(args):
+    """`tiffin run APP_ID ...`, also how `tiffin NAME ...` reaches an app's commands."""
+    if not args:
+        die("usage: tiffin run APP_ID|NAME COMMAND ...")
+    app_id, rec = app_by_command(args[0])
+    if rec is None:
+        die(f"no app called {args[0]!r} on this computer (tiffin --help; `tiffin sync` sets up the apps on the device)")
+    host = rec["host"]
+    t = transport()
+    if args[1:2] and args[1] not in ("help", "-h", "--help"):
+        running = [a for a in device_call(tiffinlib.device_apps, t) if a["identity"] == host["identity"][:16]]
+        if not running:
+            die(f"{app_id} isn't running on the device (tiffin list)")
+        if running[0]["version"] != host["app_version"]:
+            die(f"the device runs another version of {app_id} ({semver(running[0]['version'])}) than this computer "
+                f"knows ({semver(host['app_version'])}): run `tiffin sync`")
+    try:
+        appcli.run(host["cli"], f"{app_id}@{host['identity'][:16]}", args[1:], transport=t)
+    except appcli.CommandError as e:
+        die(f"{host['cli']['name']}: {e}")
+    except (RuntimeError, OSError) as e:
+        die(str(e))
+
+
+def semver(app_version):
+    """1002001 as 1.2.1 (the app_version `cargo tiffin` derives from a version)."""
+    return f"{app_version // 1_000_000}.{app_version // 1000 % 1000}.{app_version % 1000}"
+
+
+def package_candidates(app_id, rec, given=()):
+    """Packages that may hold an app: files given, cached downloads, its source, index entries."""
+    for path in given:
+        yield path, None
+    cache = cache_dir()
+    for root, _, files in os.walk(cache):
+        for f in sorted(files):
+            if f.endswith(".tfn"):
+                yield os.path.join(root, f), None
+    specs = [rec["source"]] if rec and rec.get("source") else []
+    try:
+        if sources.lookup(indexes(), app_id) is not None and app_id not in specs:
+            specs.append(app_id)  # resolves through the index, with its developer pin
+    except (sources.SourceError, RuntimeError, OSError):
+        pass
+    for spec in specs:
+        try:
+            r = resolve(spec)
+            yield r.path, spec
+        except SystemExit:
+            continue
+
+
+def cmd_sync(args):
+    """Sets up this computer for the apps on the device: their commands and adapters, from the
+    package files given, the download cache, an app's source, or the indexes."""
+    for a in args:
+        if not os.path.isfile(a):
+            die(f"usage: tiffin sync [PACKAGE.tfn ...]  ({a}: no such file)")
+    t = transport()
+    apps = [a for a in device_call(tiffinlib.device_apps, t) if a["status"] == "verified" and a["runtime"]]
+    kept = {s["identity"][:8].hex() for s in device_call(tiffinlib.stored_apps, t)}
+    inst = read_json("installed.json", {})
+    trust = read_json("trust.json", {})
+    for a in apps:
+        rec = inst.get(a["app_id"]) or {}
+        host = rec.get("host") or {}
+        if host.get("identity", "")[:16] == a["identity"] and host.get("app_version") == a["version"]:
+            print(f"{a['app_id']}: set up")
+            continue
+        found = None
+        for path, spec in package_candidates(a["app_id"], rec, args):
+            try:
+                p, _ = checked_package(path)
+            except SystemExit:
+                continue
+            if p.identity[:8].hex() == a["identity"] and p.app_version == a["version"]:
+                found = (p, spec)
+                break
+        if not found:
+            print(f"{a['app_id']}: no package of version {semver(a['version'])} found (download cache, its source, "
+                  "the indexes); give it: `tiffin sync PACKAGE.tfn`")
+            continue
+        p, spec = found
+        if trust.get(p.app_id) not in (None, p.developer.hex()):
+            print(f"{a['app_id']}: the package found is from another developer than the one this computer knows; skipped")
+            continue
+        remember(p, spec or rec.get("source"), "kept" if a["identity"] in kept else "ram")
+        print(f"{a['app_id']}: set up ({p.version})")
+        host_summary(p)
 
 
 def forget_installed(app_id):
@@ -627,8 +759,7 @@ def install_runtime(spec, keep, yes, force, allow_downgrade=False, expect_newer_
     remember(p, source, "kept" if keep else "ram")
     print(f"tiffin: {p.app_id} {p.version} is running (PID {pid}, {time.monotonic() - t0:.0f} s)"
           + ("; it starts at every boot" if keep else "; until the next reboot"))
-    if p.host_tool:
-        print("     to use it from this computer: " + host_tool_line(p.host_tool))
+    host_summary(p)
 
 
 def cmd_update(args):
@@ -746,6 +877,19 @@ def cmd_doctor(args):
             print(f"  answers: {len(apps)} apps running, {len(stored)} of 3 install places used, "
                   f"owner {cur[:8].hex() if enrolled else 'none yet'}")
             print(f"  keys: {tiffinlib.ORIGINS.get(origin, origin)}")
+            inst = read_json("installed.json", {})
+            for a in apps:
+                if a["status"] != "verified" or not a["runtime"]:
+                    continue
+                host = (inst.get(a["app_id"]) or {}).get("host") or {}
+                if host.get("identity", "")[:16] != a["identity"] or host.get("app_version") != a["version"]:
+                    print(f"  {a['app_id']}: not set up on this computer (tiffin sync)")
+                elif host.get("cli"):
+                    print(f"  {a['app_id']}: tiffin {host['cli']['name']} ...")
+                elif host.get("adapter") in ADAPTERS:
+                    need = [n for n in ADAPTERS[host['adapter']]['needs'] if not shutil.which(n)]
+                    print(f"  {a['app_id']}: {ADAPTERS[host['adapter']]['use']}"
+                          + (f" (MISSING: {', '.join(need)})" if need else ""))
             if origin == 0:
                 ok = False
                 print("  apps can't use keys or keep data until you run `tiffin setup`")
@@ -1025,7 +1169,8 @@ COMMANDS = {"list": cmd_list, "search": cmd_search, "info": cmd_info, "install":
             "update": cmd_update, "remove": cmd_remove, "owner": cmd_owner, "index": cmd_index,
             "doctor": cmd_doctor, "send": cmd_send, "unload": cmd_unload, "package": cmd_package,
             "init": cmd_init, "load": cmd_load, "keep": cmd_keep, "forget": cmd_forget,
-            "setup": cmd_setup, "reset": cmd_reset, "backup": cmd_backup, "restore": cmd_restore}
+            "setup": cmd_setup, "reset": cmd_reset, "backup": cmd_backup, "restore": cmd_restore,
+            "sync": cmd_sync, "run": cmd_run}
 
 
 def main(argv=None):
@@ -1037,8 +1182,10 @@ def main(argv=None):
         print(f"tiffin {__version__}")
         return
     fn = COMMANDS.get(argv[0])
+    if fn is None and app_by_command(argv[0])[1] is not None:
+        fn, argv = cmd_run, ["run"] + argv
     if fn is None:
-        die(f"unknown command {argv[0]!r} (tiffin --help)")
+        die(f"unknown command {argv[0]!r} (tiffin --help; an app's commands appear once it is installed or synced)")
     try:
         fn(argv[1:])
     except KeyboardInterrupt:

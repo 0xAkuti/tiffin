@@ -324,7 +324,32 @@ def handle(st, target, payload):
         return 3, b"noapp"
     if len(hits) > 1:
         return 3, b"ambiguous"
+    if app_id == "com.example.notes":
+        return 2, notes(st, payload)
     return 2, (b"\x00hello" if payload[:1] == b"\x01" else b"\x01")
+
+
+def notes(st, p):
+    """A small app for declared commands: 1 add (str8 name, data), 2 list (str8 name, u16 length,
+    u8 kind), 3 remove (str8 name), 4 time (u64): echoes it."""
+    db = st.setdefault("notes", {})
+    st["last_payload"] = p.hex()
+    op, body = p[0], p[1:]
+    if op in (1, 3):
+        n = body[0]
+        name, data = body[1:1 + n].decode(), body[1 + n:]
+        if op == 1:
+            if name in db:
+                return b"\x06"
+            db[name] = data.hex()
+            return b"\x00"
+        return b"\x00" if db.pop(name, None) is not None else b"\x07"
+    if op == 2:
+        return b"\x00" + b"".join(bytes([len(k)]) + k.encode() + struct.pack("<HB", len(v) // 2, 2)
+                                  for k, v in sorted(db.items()))
+    if op == 4:
+        return b"\x00" + body[:8]
+    return b"\x01"
 
 
 def frame(kind, seq, payload):

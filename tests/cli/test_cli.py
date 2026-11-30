@@ -31,8 +31,31 @@ def raw(k):
     return k.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
 
 
+NOTES_CLI = {
+    "name": "notes", "about": "notes kept on the device",
+    "errors": {"6": "a note with this name exists", "7": "no such note"},
+    "commands": [
+        {"name": "add", "help": "add a note", "request": [{"u8": 1}, {"str8": "name"}, {"bytes": "text"}],
+         "args": [{"name": "name", "type": "text", "max": 16}, {"name": "text", "type": "text"}],
+         "done": "added {name}"},
+        {"name": "list", "request": [{"u8": 2}],
+         "args": [{"name": "names", "type": "text", "many": True, "filter": "name"}],
+         "reply": {"each": [{"str8": "name"}, {"u16": "size"}, {"u8": "kind", "names": {"2": "text"}}],
+                   "show": "{name:8}|{size:4}|{kind}", "empty": "no notes"}},
+        {"name": "remove", "touch": True, "request": [{"u8": 3}, {"str8": "name"}],
+         "args": [{"name": "name", "type": "text"}], "done": "removed {name}"},
+        {"name": "when", "request": [{"u8": 4}, {"u64": "@now"}],
+         "reply": {"one": [{"u64": "t"}], "show": "{t:012}"}},
+        {"name": "key", "request": [{"u8": 1}, {"str8": "name"}, {"u8": "algo"}, {"u16": "period"}, {"bytes": "k"}],
+         "args": [{"name": "name", "type": "text"}, {"name": "k", "type": "base32", "max": 8, "secret": True},
+                  {"name": "algo", "type": "choice", "option": True, "default": "b", "choices": {"a": 1, "b": 2}},
+                  {"name": "period", "type": "int", "option": True, "default": 30, "min": 1, "max": 65535}],
+         "done": "key {name} ({algo}, {period})"},
+    ]}
+
+
 def make_package(path, dev, app_id="com.example.hello", version="1.0.0", perms=3, code=b"code", tamper=None,
-                 ram=0):
+                 ram=0, cli=None, adapter=None):
     """A format 2 package like `cargo tiffin build` writes (the image is not a real program).
     `ram` (bytes): a format 2 manifest declaring it."""
     major, minor, patch = map(int, version.split("."))
@@ -48,6 +71,10 @@ def make_package(path, dev, app_id="com.example.hello", version="1.0.0", perms=3
             "host_tool": {"name": "hello-cli", "install": "pipx install hello-cli"}}
     if ram:
         meta["ram"] = ram
+    if cli is not None:
+        meta["cli"] = cli
+    if adapter:
+        meta["adapter"] = adapter
     meta = json.dumps(meta).encode()
     elf = b"\x7fELF fake"
     sig = dev.sign(b"tiffin.package.v2\0" + b"".join(hashlib.sha512(x).digest() for x in (meta, man, image, elf)))
@@ -154,6 +181,89 @@ class CliTest(unittest.TestCase):
         out = self.tiffin("list")
         self.assertIn("1.0.0  ran out of RAM holding 320 KiB; starts again in 2 s", out)
         self.assertIn("exited holding 4 KiB (exit code 3); stopped", out)
+
+    # --- the computer side: declared commands (docs/app-commands.md) ---
+
+    def notes_pkg(self, version="1.0.0", cli=NOTES_CLI):
+        return make_package(self.tmp / f"notes-{version}.tfn", self.dev, app_id="com.example.notes",
+                            version=version, cli=cli, ram=256 * 1024)
+
+    def test_declared_commands(self):
+        out = self.tiffin("install", str(self.notes_pkg()), "--ram", "--yes")
+        self.assertIn("tiffin notes add|list|remove|when|key", out)
+        self.assertIn("`tiffin notes help` lists its commands", out)
+        self.assertIn("tiffin notes add NAME TEXT", self.tiffin("notes", "help"))
+        self.assertIn("added groceries", self.tiffin("notes", "add", "groceries", "milk"))
+        self.assertEqual(bytes.fromhex(self.device()["last_payload"]), b"\x01\x09groceries" + b"milk")
+        self.tiffin("notes", "add", "todo", "call bob")
+        self.assertIn("a note with this name exists", self.tiffin("notes", "add", "todo", "x", ok=False))
+        out = self.tiffin("notes", "list")
+        self.assertIn("groceries|   4|text", out)
+        self.assertIn("todo    |   8|text", out)
+        out = self.tiffin("notes", "list", "todo")
+        self.assertNotIn("groceries", out)
+        self.assertIn("no nope", self.tiffin("notes", "list", "nope", ok=False))
+        self.assertIn("removed todo", self.tiffin("notes", "remove", "todo"))
+        self.assertIn("no such note", self.tiffin("notes", "remove", "todo", ok=False))
+        self.assertRegex(self.tiffin("notes", "when"), r"^\d{12}")
+        # typed arguments and their encoding
+        self.assertIn("key k1 (a, 60)", self.tiffin("notes", "key", "k1", "MFRGG===", "--algo", "a", "--period", "60"))
+        self.assertEqual(bytes.fromhex(self.device()["last_payload"]), b"\x01\x02k1\x01\x3c\x00abc")
+        self.assertIn("algo: one of a, b", self.tiffin("notes", "key", "k2", "MFRGG===", "--algo", "c", ok=False))
+        self.assertIn("not valid base32", self.tiffin("notes", "key", "k2", "!!", ok=False))
+        self.assertIn("missing TEXT", self.tiffin("notes", "add", "x", ok=False))
+        self.assertIn("no command 'edit'", self.tiffin("notes", "edit", ok=False))
+        # the same through `tiffin run APP_ID`
+        self.assertIn("groceries", self.tiffin("run", "com.example.notes", "list"))
+        # removing the app removes its commands
+        self.tiffin("remove", "com.example.notes", "--yes")
+        self.assertIn("unknown command 'notes'", self.tiffin("notes", "list", ok=False))
+
+    def test_malformed_commands_are_refused(self):
+        bad = dict(NOTES_CLI, commands=[{"name": "add", "request": [{"u8": "missing"}]}])
+        out = self.tiffin("info", str(self.notes_pkg(cli=bad)), ok=False)
+        self.assertIn("commands for the computer are malformed", out)
+        bad = dict(NOTES_CLI, commands=[{"name": "show", "request": [{"u8": 2}],
+                                         "reply": {"each": [{"str8": "n"}], "show": "{n.__class__}"}}])
+        self.assertIn("malformed", self.tiffin("info", str(self.notes_pkg(cli=bad)), ok=False))
+
+    def test_commands_named_like_a_tiffin_command(self):
+        cli = dict(NOTES_CLI, name="list")
+        out = self.tiffin("install", str(self.notes_pkg(cli=cli)), "--ram", "--yes")
+        self.assertIn("not set up (run them with `tiffin run com.example.notes ...`)", out)
+        self.assertIn("RAM in KiB", self.tiffin("list"))  # still the built-in list
+        self.assertIn("no notes", self.tiffin("run", "com.example.notes", "list"))
+
+    def test_sync_sets_up_another_computer(self):
+        pkg = self.notes_pkg()
+        self.release("someone", "notes", "v1.0.0", [pkg])
+        self.index([{"name": "notes", "app_id": "com.example.notes", "developer": raw(self.dev).hex(),
+                     "source": "github:someone/notes"}])
+        self.tiffin("install", "notes", "--ram", "--yes")
+        self.tiffin("notes", "add", "a", "b")
+        # a second computer: its own state, the same device
+        self.env["TIFFIN_HOME"] = str(self.tmp / "home2")
+        (self.tmp / "home2").mkdir()
+        (self.tmp / "home2" / "config.json").write_text((self.home / "config.json").read_text())
+        self.assertIn("unknown command 'notes'", self.tiffin("notes", "list", ok=False))
+        self.assertIn("not set up on this computer (tiffin sync)", self.tiffin("doctor", ok=False))
+        out = self.tiffin("sync")
+        self.assertIn("com.example.notes: set up (1.0.0)", out)
+        self.assertIn("a       |   1|text", self.tiffin("notes", "list"))
+        self.assertIn("com.example.notes: set up", self.tiffin("sync"))
+
+    def test_commands_of_another_version(self):
+        self.tiffin("install", str(self.notes_pkg()), "--ram", "--yes")
+        inst = json.loads((self.home / "installed.json").read_text())
+        inst["com.example.notes"]["host"]["app_version"] = 999
+        (self.home / "installed.json").write_text(json.dumps(inst))
+        self.assertIn("run `tiffin sync`", self.tiffin("notes", "list", ok=False))
+
+    def test_adapter(self):
+        p = make_package(self.tmp / "age.tfn", self.dev, app_id="com.example.age", adapter="age-plugin")
+        self.assertIn("works with   age files", self.tiffin("info", str(p)))
+        p = make_package(self.tmp / "x.tfn", self.dev, app_id="com.example.x", adapter="ssh-agent")
+        self.assertIn("which this tiffin CLI doesn't know", self.tiffin("info", str(p)))
 
     def test_tampered_package_is_not_installed(self):
         bad = make_package(self.tmp / "bad.tfn", self.dev, tamper="meta")
