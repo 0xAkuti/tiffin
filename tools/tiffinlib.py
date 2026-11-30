@@ -25,7 +25,8 @@ class RouterError(RuntimeError):
 
     def __init__(self, reason):
         hint = {"noapp": " (no such app with usb-frames in the image)",
-                "ambiguous": " (two apps claim this id; pin one with app@<identity prefix>)"}.get(reason, "")
+                "ambiguous": " (two apps claim this id; pin one with app@<identity prefix>)",
+                "app": " (the app ended before it answered: `tiffin list` says why)"}.get(reason, "")
         super().__init__(f"USB router: {reason}{hint}")
         self.reason = reason
 
