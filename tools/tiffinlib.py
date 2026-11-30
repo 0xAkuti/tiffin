@@ -480,7 +480,7 @@ class SetupSession:
         signed = bytes([mode, length]) + self.host_key + self.device_key + sealed
         sig = sign(owner_message(OWNER_SETUP, self.challenge, hashlib.sha512(signed).digest()))
         req = bytes([MGR_SETUP, mode, length]) + self.host_key + sealed.ljust(48, b"\0") + sig
-        r = _store_touch(self.t, req)
+        r = _setup_call(self.t, req, TOUCH_TIMEOUT)
         if mode != SETUP_GENERATE:
             return None
         n = r[0]
@@ -493,16 +493,16 @@ class SetupSession:
         from cryptography.hazmat.primitives import hashes
         from cryptography.hazmat.primitives.kdf.hkdf import HKDF
         proof = HKDF(hashes.SHA256(), 32, self._session_key(), b"tiffin.setup.confirm").derive(entropy)
-        _store(self.t, bytes([MGR_SETUP_CONFIRM]) + proof)
+        _setup_call(self.t, bytes([MGR_SETUP_CONFIRM]) + proof)
 
     def reset(self, sign):
         """Erases the master and all app data (the device asks for a touch)."""
         sig = sign(owner_message(OWNER_RESET, self.challenge, hashlib.sha512(b"tiffin.reset.v1").digest()))
-        _store_touch(self.t, bytes([MGR_RESET]) + sig)
+        _setup_call(self.t, bytes([MGR_RESET]) + sig, TOUCH_TIMEOUT)
 
 
-def _store_touch(transport, payload):
-    r = transport.request(ROUTER, payload, TOUCH_TIMEOUT)
+def _setup_call(transport, payload, timeout=TIMEOUT):
+    r = transport.request(ROUTER, payload, timeout)
     if r[:1] == b"\x07" and len(r) == 5:
         code = struct.unpack("<I", r[1:5])[0]
         raise RuntimeError(f"device setup: {STORE_STATUS.get(code, f'error {code}')}")
