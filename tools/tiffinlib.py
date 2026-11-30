@@ -171,11 +171,13 @@ class Transport:
             return _HidrawConn(self.arg)
         return _HidapiConn(bytes.fromhex(self.arg))
 
-    def request(self, target, payload):
-        """Sends one frame to `target`; returns the reply payload or raises RouterError."""
-        return self.request_many([(target, payload)])[0]
+    def request(self, target, payload, timeout=TIMEOUT):
+        """Sends one frame to `target`; returns the reply payload or raises RouterError. `timeout`
+        (s) is how long to wait for the answer over USB (longer for a request that waits for a
+        touch); the bridge has its own limit."""
+        return self.request_many([(target, payload)], timeout)[0]
 
-    def request_many(self, items):
+    def request_many(self, items, timeout=TIMEOUT):
         """Sends (target, payload) requests in order; returns their reply payloads. Over USB the
         device stays open for all of them; through the bridge this is one `frames` call."""
         self.resolve()
@@ -186,7 +188,7 @@ class Transport:
         else:
             conn = self._open()
             try:
-                frames = [self._exchange(conn, r, q) for r, q in zip(reqs, seqs)]
+                frames = [self._exchange(conn, r, q, timeout) for r, q in zip(reqs, seqs)]
             finally:
                 conn.close()
         replies = []
@@ -198,14 +200,14 @@ class Transport:
         return replies
 
     @staticmethod
-    def _exchange(conn, req, seq):
+    def _exchange(conn, req, seq, timeout=TIMEOUT):
         """One frame in 64-byte reports (byte 0 = valid bytes, 1-63); waits for its reply."""
         while conn.read(0):
             pass  # drop stale input
         for i in range(0, len(req), 63):
             c = req[i:i + 63]
             conn.write(bytes([len(c)]) + c + bytes(63 - len(c)))
-        raw, stream, end = b"", b"", time.monotonic() + TIMEOUT
+        raw, stream, end = b"", b"", time.monotonic() + timeout
         while time.monotonic() < end:
             raw += conn.read(0.2)
             while len(raw) >= 64:
