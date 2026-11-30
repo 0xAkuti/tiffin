@@ -55,6 +55,10 @@ or `board:/path/to/tools/board` (the development bridge).
 `tiffin remove` removes a kept app from the store (owner-signed) and stops it. Its keys stay in
 the key service: installing the same app again brings back access to its sealed data.
 
+`tiffin list` shows each app's RAM: held now, the most held so far (in brackets), and the
+limit its manifest declares. Then come the apps that ended by themselves, with the reason
+(exited, crashed, ran out of RAM), and whether they start again (`docs/ram.md`).
+
 ## Local state (`TIFFIN_HOME`, default `~/.local/share/tiffin`)
 
 | File | What |
@@ -86,7 +90,8 @@ releases and an index: install, update, downgrade, other developer, index pin, t
 packages, system permissions, owner setup and refusal, store full, remove, discovery, and
 device setup (import, prefixes, bad checksum, a generated phrase stored only once confirmed,
 reset, owner signatures, single-use sessions), app data backup and restore (round trip, damage,
-other setups, the same words after a reset), with BIP39 test vectors.
+other setups, the same words after a reset), with BIP39 test vectors, and declared RAM and
+stopped apps in `tiffin list`.
 
 ## Board results (2026-11-28, through the bridge)
 
