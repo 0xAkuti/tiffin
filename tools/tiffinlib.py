@@ -293,15 +293,15 @@ MANIFEST_LEN = 240
 PERMS = [("keys", 1), ("usb-frames", 2), ("user-presence", 4), ("fido", 8), ("storage", 16),
          ("host-console", 1 << 8), ("reset", 1 << 9), ("keystore-admin", 1 << 10)]
 # what each permission means to an owner deciding whether to install
-PERM_HELP = {
-    "keys": "its own keys in the key service",
-    "usb-frames": "talk to host programs through the USB router",
-    "user-presence": "ask you to touch the device (or press its button)",
-    "fido": "be your FIDO security key for websites",
-    "storage": "keep its own data on the device (sealed: only it can read it)",
-    "host-console": "SYSTEM: the USB console, type into the host",
-    "reset": "SYSTEM: reset the chip",
-    "keystore-admin": "SYSTEM: raw key store access (wrap oracle, other key slots)",
+PERM_HELP = {  # what each permission lets an app do, for people deciding whether to install it
+    "keys": "keys of its own on the Dabao",
+    "usb-frames": "talk to programs on this computer",
+    "user-presence": "ask you to touch the Dabao",
+    "fido": "act as a security key for websites",
+    "storage": "keep data on the Dabao (only it can read it)",
+    "host-console": "the console (built-in apps only)",
+    "reset": "restart the Dabao (built-in apps only)",
+    "keystore-admin": "raw key access (built-in apps only)",
 }
 SYSTEM_PERMS = 0xFF00
 
@@ -347,10 +347,10 @@ def verify_manifest(d):
 # --- app manager (docs/hot-install.md) ---
 
 MGR_BEGIN, MGR_CHUNK, MGR_COMMIT, MGR_UNLOAD = 0x10, 0x11, 0x12, 0x13
-MGR_STATUS = {1: "bad request", 2: "image too large", 3: "bad image (or the manifest is for other code)",
-              4: "refused by the key service (signature, system permissions, or already running)",
-              5: "not enough memory on the device (stop an app with `tiffin stop`, then try again)", 6: "not an app loaded at runtime",
-              8: "nobody touched the device", 9: "something else is waiting for a touch on the device"}
+MGR_STATUS = {1: "bad request", 2: "the app is too large for the Dabao", 3: "the app is damaged (its code doesn't match)",
+              4: "the Dabao refused the app (signature, or it is already running)",
+              5: "not enough memory on the Dabao: stop an app first", 6: "that app can't be stopped",
+              8: "nobody touched the Dabao", 9: "the Dabao is already waiting for a touch"}
 CHUNK = 2043  # frame payload 2048 minus op and offset
 
 
@@ -361,73 +361,71 @@ def _mgr(transport, payload):
     return r[1:]
 
 
-def load_app(transport, image, manifest, progress=None):
-    """Uploads a runtime image and starts it. Returns (pid, identity)."""
-    reqs = [bytes([MGR_BEGIN]) + struct.pack("<I", len(image))]
-    reqs += [bytes([MGR_CHUNK]) + struct.pack("<I", off) + image[off:off + CHUNK] for off in range(0, len(image), CHUNK)]
-    for r in transport.request_many([(ROUTER, q) for q in reqs]):
-        if not r or r[0] != 0:
-            raise RuntimeError(f"app manager: {MGR_STATUS.get(r[0] if r else -1, 'no answer')}")
-    if progress:
-        progress(len(image), len(image))
-    r = _mgr(transport, bytes([MGR_COMMIT]) + manifest)
-    return r[0], r[1:33]
-
-
 def unload_app(transport, pid):
     _mgr(transport, bytes([MGR_UNLOAD, pid]))
 
 
 # --- app store (docs/app-store.md) ---
 
-MGR_PERSIST, MGR_CHALLENGE, MGR_FORGET, MGR_STORE_LIST, MGR_ENROLL, MGR_OWNER = 0x14, 0x15, 0x16, 0x17, 0x18, 0x19
-STORE_STATUS = {1: "not signed by the enrolled owner key", 2: "no owner enrolled (tiffin owner enroll)",
-                3: "an owner is already enrolled", 4: "refused (system permissions, or the developer manifest doesn't verify)",
-                5: "an older version than the one stored", 6: "the store is full", 7: "bad input",
-                8: "out of sequence", 9: "the image written is not the one signed", 10: "RRAM write failed",
-                11: "not in the store", 12: "the device is already set up (`tiffin reset` erases it first)",
-                13: "not confirmed: the phrase was dropped; start the setup again",
-                14: "the device has no keys yet (tiffin setup)",
-                15: "the backup doesn't open on this device: it is from another device or another setup, or damaged"}
-OWNER_PERSIST, OWNER_REMOVE, OWNER_SETUP, OWNER_RESET, OWNER_BACKUP, OWNER_RESTORE = 1, 2, 3, 4, 5, 6
+MGR_PERSIST, MGR_CHALLENGE, MGR_FORGET, MGR_STORE_LIST, MGR_PAIR, MGR_OWNER = 0x14, 0x15, 0x16, 0x17, 0x18, 0x19
+MGR_UNPAIR, MGR_STORE_READ = 0x25, 0x26
+STORE_STATUS = {1: "this computer isn't paired with the Dabao", 2: "no computer is paired with the Dabao yet",
+                3: "already paired", 4: "the Dabao refused the app (its signature doesn't check out)",
+                5: "a newer version is installed", 6: "no room: the Dabao keeps 3 apps (remove one first)",
+                7: "bad request", 8: "out of order; try again", 9: "the upload was damaged; try again",
+                10: "the Dabao's storage failed", 11: "not installed", 12: "the Dabao is already set up",
+                13: "the words didn't match; nothing was changed", 14: "the Dabao isn't set up yet",
+                15: "this backup belongs to another Dabao, or is damaged"}
+OWNER_PERSIST, OWNER_REMOVE, OWNER_SETUP, OWNER_RESET, OWNER_BACKUP, OWNER_RESTORE, OWNER_UNPAIR = 1, 2, 3, 4, 5, 6, 7
+MAX_HOST_PART = 8192
 
 
 def owner_message(op, challenge, digest):
     return b"tiffin.owner.v1\0" + bytes([op]) + challenge + digest
 
 
-def _store(transport, payload):
-    r = transport.request(ROUTER, payload)
+def _store(transport, payload, timeout=TIMEOUT):
+    r = transport.request(ROUTER, payload, timeout)
     if r[:1] == b"\x07" and len(r) == 5:
         code = struct.unpack("<I", r[1:5])[0]
-        raise RuntimeError(f"app store: {STORE_STATUS.get(code, f'error {code}')}")
+        raise RuntimeError(STORE_STATUS.get(code, f"the Dabao said no (store error {code})"))
     if not r or r[0] != 0:
-        raise RuntimeError(f"app manager: {MGR_STATUS.get(r[0] if r else -1, 'no answer')}")
+        raise RuntimeError(MGR_STATUS.get(r[0] if r else -1, "no answer from the Dabao"))
     return r[1:]
 
 
-def owner_info(transport):
-    """(enrolled, public key)."""
+def owners(transport):
+    """The paired computers' public keys."""
     r = _store(transport, bytes([MGR_OWNER]))
-    return r[0] == 1, r[4:36]
+    return [r[4 + 32 * i:36 + 32 * i] for i in range(r[0])]
 
 
-def enroll_owner(transport, pubkey):
-    _store(transport, bytes([MGR_ENROLL]) + pubkey)
+def pair(transport, pubkey):
+    """Pairs a computer; the device waits for a hold of PB1 (2 s)."""
+    _store(transport, bytes([MGR_PAIR]) + pubkey, TOUCH_TIMEOUT)
 
 
-def upload(transport, image):
-    reqs = [bytes([MGR_BEGIN]) + struct.pack("<I", len(image))]
-    reqs += [bytes([MGR_CHUNK]) + struct.pack("<I", off) + image[off:off + CHUNK] for off in range(0, len(image), CHUNK)]
+def unpair(transport, pubkey, sign):
+    challenge = _store(transport, bytes([MGR_CHALLENGE]))[:32]
+    sig = sign(owner_message(OWNER_UNPAIR, challenge, hashlib.sha512(pubkey).digest()))
+    _store(transport, bytes([MGR_UNPAIR]) + pubkey + sig)
+
+
+def upload(transport, image, host=b""):
+    """Uploads a runtime image and its host part (kept with the app if it is persisted)."""
+    data = image + host
+    reqs = [bytes([MGR_BEGIN]) + struct.pack("<II", len(data), len(image))]
+    reqs += [bytes([MGR_CHUNK]) + struct.pack("<I", off) + data[off:off + CHUNK] for off in range(0, len(data), CHUNK)]
     for r in transport.request_many([(ROUTER, q) for q in reqs]):
         if not r or r[0] != 0:
-            raise RuntimeError(f"app manager: {MGR_STATUS.get(r[0] if r else -1, 'no answer')}")
+            raise RuntimeError(MGR_STATUS.get(r[0] if r else -1, "no answer from the Dabao"))
 
 
-def persist_uploaded(transport, image, manifest, sign):
-    """Stores the uploaded image; `sign(message) -> 64-byte signature` with the owner key."""
+def persist_uploaded(transport, image, manifest, sign, host=b""):
+    """Stores the uploaded image and host part; `sign(message) -> 64-byte signature` with a
+    paired computer's key."""
     challenge = _store(transport, bytes([MGR_CHALLENGE]))[:32]
-    sig = sign(owner_message(OWNER_PERSIST, challenge, hashlib.sha512(manifest + image).digest()))
+    sig = sign(owner_message(OWNER_PERSIST, challenge, hashlib.sha512(manifest + image + host).digest()))
     _store(transport, bytes([MGR_PERSIST]) + sig + manifest)
 
 
@@ -443,23 +441,36 @@ def forget_app(transport, identity, sign):
 
 
 def stored_apps(transport):
-    """List of dicts: slot, app_id, version, identity (full, bytes), dev_key (prefix), bytes."""
+    """List of dicts: slot, app_id, version, identity (bytes), dev_pubkey (bytes), dev_key
+    (prefix hex), bytes (image), host_bytes."""
     text = _store(transport, bytes([MGR_STORE_LIST])).decode("ascii", "replace")
     out = []
     for line in text.splitlines():
         f = line.split(" ")
-        if len(f) == 6:
+        if len(f) == 7:
             out.append({"slot": int(f[0]), "app_id": f[1], "version": int(f[2]), "identity": bytes.fromhex(f[3]),
-                        "dev_key": f[4], "bytes": int(f[5])})
+                        "dev_pubkey": bytes.fromhex(f[4]), "dev_key": f[4][:16], "bytes": int(f[5]),
+                        "host_bytes": int(f[6])})
     return out
+
+
+def stored_host_part(transport, entry):
+    """The host part the device keeps with a stored app (bytes; empty if none)."""
+    out = b""
+    off, end = entry["bytes"], entry["bytes"] + min(entry["host_bytes"], MAX_HOST_PART)
+    reqs = [(ROUTER, bytes([MGR_STORE_READ, entry["slot"]]) + struct.pack("<I", o)) for o in range(off, end, 3072)]
+    for r in transport.request_many(reqs) if reqs else []:
+        if not r or r[0] != 0:
+            raise RuntimeError("couldn't read the app's details from the Dabao")
+        out += r[1:]
+    return out[:end - off]
 
 
 # --- device setup: the master secret and recovery words (docs/recovery.md) ---
 
 MGR_SETUP_STATUS, MGR_SETUP_START, MGR_SETUP, MGR_SETUP_CONFIRM, MGR_RESET = 0x1a, 0x1b, 0x1c, 0x1d, 0x1e
 SETUP_GENERATE, SETUP_IMPORT, SETUP_NO_WORDS = 1, 2, 3
-ORIGINS = {0: "not set up", 2: "recovery words made by the device (shown once)", 3: "recovery words you brought",
-           4: "no recovery words (random, never shown)"}
+ORIGINS = {0: "not set up", 2: "recovery phrase", 3: "recovery phrase", 4: "no recovery phrase"}
 TOUCH_TIMEOUT = 40.0  # the device waits 30 s for a touch
 
 
@@ -526,9 +537,9 @@ def _setup_call(transport, payload, timeout=TIMEOUT):
     r = transport.request(ROUTER, payload, timeout)
     if r[:1] == b"\x07" and len(r) == 5:
         code = struct.unpack("<I", r[1:5])[0]
-        raise RuntimeError(f"device setup: {STORE_STATUS.get(code, f'error {code}')}")
+        raise RuntimeError(STORE_STATUS.get(code, f"the Dabao said no (error {code})"))
     if not r or r[0] != 0:
-        raise RuntimeError(f"device setup: {MGR_STATUS.get(r[0] if r else -1, 'no answer')}")
+        raise RuntimeError(MGR_STATUS.get(r[0] if r else -1, "no answer from the Dabao"))
     return r[1:]
 
 
@@ -557,7 +568,7 @@ def backup_device(transport, sign):
     out = [header]
     for r in transport.request_many([(ROUTER, bytes([MGR_BACKUP_READ]) + struct.pack("<H", i)) for i in range(count)]):
         if r[:1] != b"\x00" or len(r) != 1 + BACKUP_CHUNK:
-            raise RuntimeError(f"backup: {MGR_STATUS.get(r[0] if r else -1, 'bad answer')}")
+            raise RuntimeError(MGR_STATUS.get(r[0] if r else -1, "the Dabao gave a bad answer"))
         out.append(r[1:])
     data = b"".join(out)
     backup_parse(data)
@@ -573,9 +584,9 @@ def restore_device(transport, data, sign):
     for r in transport.request_many(reqs):
         if r[:1] == b"\x07" and len(r) == 5:
             code = struct.unpack("<I", r[1:5])[0]
-            raise RuntimeError(f"restore: {STORE_STATUS.get(code, f'error {code}')}")
+            raise RuntimeError(STORE_STATUS.get(code, f"the Dabao said no (error {code})"))
         if r[:1] != b"\x00":
-            raise RuntimeError(f"restore: {MGR_STATUS.get(r[0] if r else -1, 'no answer')}")
+            raise RuntimeError(MGR_STATUS.get(r[0] if r else -1, "no answer from the Dabao"))
     s = SetupSession(transport)
     sig = sign(owner_message(OWNER_RESTORE, s.challenge, hashlib.sha512(data).digest()))
     _setup_call(transport, bytes([MGR_RESTORE_COMMIT]) + sig, TOUCH_TIMEOUT)

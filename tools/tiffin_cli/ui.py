@@ -31,8 +31,9 @@ class UI:
         """One of `options` [(key, label)], or None."""
         return None
 
-    def touch(self, what):
-        """The device waits for a touch of PB1 (or PROG) to approve `what`."""
+    def touch(self, what, hold=False):
+        """The Dabao waits for a touch of its touch pad to `what` (`hold`: a 2-second hold, which
+        pairing, erasing and restoring need)."""
 
     def progress(self, done, total, what):
         """`done` of `total` bytes of `what` (an upload)."""

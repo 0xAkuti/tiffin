@@ -55,8 +55,8 @@ NOTES_CLI = {
 
 
 def make_package(path, dev, app_id="com.example.hello", version="1.0.0", perms=3, code=b"code", tamper=None,
-                 ram=256 * 1024, cli=None, adapter=None):
-    """A package like `cargo tiffin build` writes (the image is not a real program)."""
+                 ram=256 * 1024, cli=None, adapter=None, title="Hello", screen=None):
+    """A package like `cargo tiffin build` writes (format 3; the image is not a real program)."""
     major, minor, patch = map(int, version.split("."))
     app_version = major * 1_000_000 + minor * 1000 + patch
     image = b"TFNI" + struct.pack("<II", 0x10000, 0) + code
@@ -65,24 +65,27 @@ def make_package(path, dev, app_id="com.example.hello", version="1.0.0", perms=3
     head = struct.pack("<4I", 1, app_version, perms | (ram // 4096) << 16, len(aid))
     msg = b"tiffin.app.v1\0" + head + aid + raw(dev) + code_hash
     man = head + aid.ljust(64, b"\0") + raw(dev) + code_hash + dev.sign(msg)
-    meta = {"format": 2, "name": app_id.split(".")[-1], "app_id": app_id, "version": version,
-            "app_version": app_version, "description": "a test app",
-            "host_tool": {"name": "hello-cli", "install": "pipx install hello-cli"}}
-    meta["ram"] = ram
-    if cli is not None:
-        meta["cli"] = cli
-    if adapter:
-        meta["adapter"] = adapter
-    meta = json.dumps(meta).encode()
+    identity = hashlib.sha512(b"tiffin.id.v1\0" + raw(dev) + struct.pack("<I", len(aid)) + aid).digest()[:32]
+    meta = json.dumps({"format": 3, "name": app_id.split(".")[-1], "app_id": app_id, "version": version,
+                       "app_version": app_version, "description": "a test app", "ram": ram}).encode()
+    host = {"title": title, "about": "a test app"}
+    for k, v in (("cli", cli), ("adapter", adapter), ("screen", screen)):
+        if v is not None:
+            host[k] = v
+    host_json = json.dumps(host).encode()
+    host_sig = dev.sign(b"tiffin.host.v1\0" + identity + struct.pack("<I", app_version) + hashlib.sha512(host_json).digest())
     elf = b"\x7fELF fake"
-    sig = dev.sign(b"tiffin.package.v2\0" + b"".join(hashlib.sha512(x).digest() for x in (meta, man, image, elf)))
+    sig = dev.sign(b"tiffin.package.v3\0" + b"".join(hashlib.sha512(x).digest()
+                                                     for x in (meta, man, image, elf, host_json, host_sig)))
     if tamper == "meta":
         meta = meta.replace(b"a test app", b"a nice app")
     if tamper == "image":
         image = image[:-1] + b"X"
+    if tamper == "host":
+        host_json = host_json.replace(b"a test app", b"a nice app")
     with zipfile.ZipFile(path, "w") as z:
         for n, d in (("tiffin-package.json", meta), ("manifest.bin", man), ("app.img", image), ("app.elf", elf),
-                     ("package.sig", sig)):
+                     ("host.json", host_json), ("host.sig", host_sig), ("package.sig", sig)):
             z.writestr(n, d)
     return path
 
@@ -147,23 +150,23 @@ class CliTest(unittest.TestCase):
     def test_info_checks_signatures(self):
         good = make_package(self.tmp / "hello-1.0.0.tfn", self.dev)
         out = self.tiffin("info", str(good))
-        self.assertIn("com.example.hello 1.0.0", out)
-        self.assertIn("checks       ok", out)
-        self.assertIn("hello-cli", out)
+        self.assertIn("Hello 1.0.0", out)
+        self.assertIn("com.example.hello", out)
+        self.assertIn("Checked    signed by its developer", out)
         for t in ("meta", "image"):
             bad = make_package(self.tmp / f"bad-{t}.tfn", self.dev, tamper=t)
-            self.assertIn("do not install", self.tiffin("info", str(bad), ok=False))
+            self.assertIn("don't install it", self.tiffin("info", str(bad), ok=False))
 
     def test_ram_declared_in_the_manifest(self):
         p = make_package(self.tmp / "hello-1.0.0.tfn", self.dev, ram=320 * 1024)
         out = self.tiffin("info", str(p))
-        self.assertIn("at most 320 KiB on the device", out)
-        self.assertIn("checks       ok", out)
+        self.assertIn("up to 320 KiB", out)
+        self.assertIn("Checked    signed by its developer", out)
         self.assertNotIn("doesn't say how much RAM", out)
         self.assertIn("unsupported manifest", self.tiffin("info", str(make_package(self.tmp / "o.tfn", self.dev, ram=0)), ok=False))
         self.tiffin("install", str(p), "--ram", "--yes")
         out = self.tiffin("list")
-        self.assertRegex(out, r"com\.example\.hello +1\.0\.0 .* 100 \(150\) / 320 ")
+        self.assertRegex(self.tiffin("list", "-v"), r"Hello +com\.example\.hello +1\.0\.0 .* 100 \(150\) / 320 ")
 
     def test_list_shows_apps_that_ended(self):
         p = make_package(self.tmp / "hello-1.0.0.tfn", self.dev, ram=320 * 1024)
@@ -177,8 +180,8 @@ class CliTest(unittest.TestCase):
                           "code": 3, "identity": "00" * 8, "restart": "-"}]
         (self.tmp / "device.json").write_text(json.dumps(st))
         out = self.tiffin("list")
-        self.assertIn("1.0.0  ran out of RAM holding 320 KiB; starts again in 2 s", out)
-        self.assertIn("exited holding 4 KiB (exit code 3); stopped", out)
+        self.assertIn("Out of memory, restarting in 2 s", out)
+        self.assertRegex(out, r"Other +0\.1\.0 +Stopped")
 
     # --- the computer side: declared commands (docs/app-commands.md) ---
 
@@ -188,39 +191,39 @@ class CliTest(unittest.TestCase):
 
     def test_declared_commands(self):
         out = self.tiffin("install", str(self.notes_pkg()), "--ram", "--yes")
-        self.assertIn("tiffin notes add|list|remove|when|key", out)
-        self.assertIn("its commands: tiffin notes help", out)
+        self.assertIn("tiffin notes help", out)
+        self.assertIn("tiffin notes help", out)
         self.assertIn("tiffin notes add NAME TEXT", self.tiffin("notes", "help"))
         self.assertIn("added groceries", self.tiffin("notes", "add", "groceries", "milk"))
         self.assertEqual(bytes.fromhex(self.device()["last_payload"]), b"\x01\x09groceries" + b"milk")
         self.tiffin("notes", "add", "todo", "call bob")
-        self.assertIn("a note with this name exists", self.tiffin("notes", "add", "todo", "x", ok=False))
+        self.assertIn("A note with this name exists", self.tiffin("notes", "add", "todo", "x", ok=False))
         out = self.tiffin("notes", "list")
         self.assertIn("groceries|   4|text", out)
         self.assertIn("todo    |   8|text", out)
         out = self.tiffin("notes", "list", "todo")
         self.assertNotIn("groceries", out)
-        self.assertIn("no nope", self.tiffin("notes", "list", "nope", ok=False))
+        self.assertIn("Not found: nope", self.tiffin("notes", "list", "nope", ok=False))
         self.assertIn("removed todo", self.tiffin("notes", "remove", "todo"))
-        self.assertIn("no such note", self.tiffin("notes", "remove", "todo", ok=False))
+        self.assertIn("No such note", self.tiffin("notes", "remove", "todo", ok=False))
         self.assertRegex(self.tiffin("notes", "when"), r"^\d{12}")
         # typed arguments and their encoding
         self.assertIn("key k1 (a, 60)", self.tiffin("notes", "key", "k1", "MFRGG===", "--algo", "a", "--period", "60"))
         self.assertEqual(bytes.fromhex(self.device()["last_payload"]), b"\x01\x02k1\x01\x3c\x00abc")
-        self.assertIn("algo: one of a, b", self.tiffin("notes", "key", "k2", "MFRGG===", "--algo", "c", ok=False))
+        self.assertIn("Algo: one of a, b", self.tiffin("notes", "key", "k2", "MFRGG===", "--algo", "c", ok=False))
         self.assertIn("not valid base32", self.tiffin("notes", "key", "k2", "!!", ok=False))
-        self.assertIn("missing TEXT", self.tiffin("notes", "add", "x", ok=False))
-        self.assertIn("no command 'edit'", self.tiffin("notes", "edit", ok=False))
+        self.assertIn("Missing TEXT", self.tiffin("notes", "add", "x", ok=False))
+        self.assertIn("No command 'edit'", self.tiffin("notes", "edit", ok=False))
         # the same through `tiffin run APP_ID`
         self.assertIn("groceries", self.tiffin("run", "com.example.notes", "list"))
         # removing the app removes its commands
         self.tiffin("remove", "com.example.notes", "--yes")
-        self.assertIn("unknown command 'notes'", self.tiffin("notes", "list", ok=False))
+        self.assertIn("Unknown command 'notes'", self.tiffin("notes", "list", ok=False))
 
     def test_malformed_commands_are_refused(self):
         bad = dict(NOTES_CLI, commands=[{"name": "add", "request": [{"u8": "missing"}]}])
         out = self.tiffin("info", str(self.notes_pkg(cli=bad)), ok=False)
-        self.assertIn("commands for the computer are malformed", out)
+        self.assertIn("computer side is malformed", out)
         bad = dict(NOTES_CLI, commands=[{"name": "show", "request": [{"u8": 2}],
                                          "reply": {"each": [{"str8": "n"}], "show": "{n.__class__}"}}])
         self.assertIn("malformed", self.tiffin("info", str(self.notes_pkg(cli=bad)), ok=False))
@@ -228,8 +231,8 @@ class CliTest(unittest.TestCase):
     def test_commands_named_like_a_tiffin_command(self):
         cli = dict(NOTES_CLI, name="list")
         out = self.tiffin("install", str(self.notes_pkg(cli=cli)), "--ram", "--yes")
-        self.assertIn("run them with `tiffin run com.example.notes ...`", out)
-        self.assertIn("RAM KiB", self.tiffin("list"))  # still the built-in list
+        self.assertIn("use `tiffin run com.example.notes`", out)
+        self.assertIn("APP", self.tiffin("list"))  # still the built-in list
         self.assertIn("no notes", self.tiffin("run", "com.example.notes", "list"))
 
     def test_sync_sets_up_another_computer(self):
@@ -243,25 +246,43 @@ class CliTest(unittest.TestCase):
         self.env["TIFFIN_HOME"] = str(self.tmp / "home2")
         (self.tmp / "home2").mkdir()
         (self.tmp / "home2" / "config.json").write_text((self.home / "config.json").read_text())
-        self.assertIn("unknown command 'notes'", self.tiffin("notes", "list", ok=False))
-        self.assertIn("not set up on this computer\n    fix: tiffin sync", self.tiffin("doctor", ok=False))
+        self.assertIn("Unknown command 'notes'", self.tiffin("notes", "list", ok=False))
+        self.assertIn("loaded from another computer\n    tiffin sync", self.tiffin("doctor", ok=False))
         out = self.tiffin("sync")
-        self.assertIn("com.example.notes: set up (1.0.0)", out)
+        self.assertIn("Hello: ready", out)
         self.assertIn("a       |   1|text", self.tiffin("notes", "list"))
-        self.assertIn("com.example.notes: set up", self.tiffin("sync"))
+        self.assertIn("Hello: ready", self.tiffin("sync"))
+
+    def test_another_computer_learns_installed_apps_from_the_device(self):
+        self.tiffin("install", str(self.notes_pkg()), "--yes")
+        self.tiffin("notes", "add", "a", "b")
+        stored = [x for x in self.device()["store"] if x][0]
+        self.assertGreater(stored["host_len"], 64)  # host.sig + host.json kept with the app
+        # another computer: nothing set up, no package files
+        self.env["TIFFIN_HOME"] = str(self.tmp / "home2")
+        self.assertIn("a       |   1|text", self.tiffin("notes", "list"))
+        self.assertRegex(self.tiffin("list"), r"Hello +1\.0\.0 +Running")
+        # a host part changed on the device isn't taken
+        st = self.device()
+        img = bytearray.fromhex(st["store"][0]["image"])
+        img[-3] ^= 1
+        st["store"][0]["image"] = img.hex()
+        (self.tmp / "device.json").write_text(json.dumps(st))
+        self.env["TIFFIN_HOME"] = str(self.tmp / "home3")
+        self.assertIn("Unknown command 'notes'", self.tiffin("notes", "list", ok=False))
 
     def test_commands_of_another_version(self):
         self.tiffin("install", str(self.notes_pkg()), "--ram", "--yes")
         inst = json.loads((self.home / "installed.json").read_text())
         inst["com.example.notes"]["host"]["app_version"] = 999
         (self.home / "installed.json").write_text(json.dumps(inst))
-        self.assertIn("hint: tiffin sync", self.tiffin("notes", "list", ok=False))
+        self.assertIn("another version", self.tiffin("notes", "list", ok=False))
 
     def test_adapter(self):
         p = make_package(self.tmp / "age.tfn", self.dev, app_id="com.example.age", adapter="age-plugin")
-        self.assertIn("works with   age files", self.tiffin("info", str(p)))
+        self.assertIn("Decrypt files with age", self.tiffin("info", str(p)))
         p = make_package(self.tmp / "x.tfn", self.dev, app_id="com.example.x", adapter="ssh-agent")
-        self.assertIn("which this tiffin CLI doesn't know", self.tiffin("info", str(p)))
+        self.assertIn("an adapter this CLI doesn't know", self.tiffin("info", str(p), ok=False))
 
     def test_tampered_package_is_not_installed(self):
         bad = make_package(self.tmp / "bad.tfn", self.dev, tamper="meta")
@@ -273,18 +294,19 @@ class CliTest(unittest.TestCase):
     def test_install_sets_up_owner_and_keeps_the_app(self):
         pkg = make_package(self.tmp / "hello-1.0.0.tfn", self.dev)
         out = self.tiffin("install", str(pkg), "--yes")
-        self.assertIn("has no owner yet", out)
-        self.assertIn("starts at every boot", out)
+        self.assertIn("isn't paired with the Dabao yet", out)
+        self.assertIn("Hello 1.0.0 is installed", out)
         self.assertTrue((self.home / "owner.key").exists())
         st = self.device()
         self.assertEqual([s["app_id"] for s in st["store"] if s], ["com.example.hello"])
         self.assertIn("com.example.hello", [a["app_id"] for a in st["apps"]])
-        self.assertIn("kept", self.tiffin("list"))
+        self.assertIn("Running", self.tiffin("list"))
+        self.assertIn("Installed", self.tiffin("list", "-v"))
         self.assertEqual(self.tiffin("dev", "send", "com.example.hello", "01").strip(), b"\x00hello".hex())
 
     def test_ram_install_needs_no_owner(self):
         pkg = make_package(self.tmp / "hello-1.0.0.tfn", self.dev)
-        self.assertIn("until the next reboot", self.tiffin("install", str(pkg), "--ram", "--yes"))
+        self.assertIn("running until the Dabao restarts", self.tiffin("install", str(pkg), "--ram", "--yes"))
         self.assertFalse((self.home / "owner.key").exists())
         self.assertEqual(self.device()["store"], [None, None, None])
 
@@ -296,14 +318,14 @@ class CliTest(unittest.TestCase):
         st = self.device()
         self.assertEqual([s["version"] for s in st["store"] if s], [1_001_000])
         self.assertEqual([a["version"] for a in st["apps"] if a["app_id"] == "com.example.hello"], [1_001_000])
-        self.assertIn("has a newer version", self.tiffin("install", str(v1), "--yes", ok=False))
+        self.assertIn("A newer Hello (1.1.0) is installed", self.tiffin("install", str(v1), "--yes", ok=False))
 
     def test_other_developer_for_the_same_app_is_refused(self):
         self.tiffin("install", str(make_package(self.tmp / "a.tfn", self.dev)), "--yes")
         evil = Ed25519PrivateKey.from_private_bytes(b"\x02" * 32)
         pkg = make_package(self.tmp / "b.tfn", evil, version="2.0.0")
         out = self.tiffin("install", str(pkg), "--yes", ok=False)
-        self.assertIn("installed com.example.hello from developer", out)
+        self.assertIn("another developer than before", out)
         self.assertEqual([s["version"] for s in self.device()["store"] if s], [1_000_000])
 
     def test_system_permissions_are_refused(self):
@@ -316,21 +338,39 @@ class CliTest(unittest.TestCase):
         st = self.device()
         self.assertEqual(st["store"], [None, None, None])
         self.assertNotIn("com.example.hello", [a["app_id"] for a in st["apps"]])
-        self.assertIn("not on the device", self.tiffin("remove", "com.example.hello", "--yes", ok=False))
-        self.assertIn("part of the firmware", self.tiffin("remove", "io.github.0xakuti.tiffin.dabao-console", "--yes", ok=False))
+        self.assertIn("isn't on the Dabao", self.tiffin("remove", "com.example.hello", "--yes", ok=False))
+        self.assertIn("built into the Dabao", self.tiffin("remove", "io.github.0xakuti.tiffin.dabao-console", "--yes", ok=False))
 
-    def test_other_owner_is_refused(self):
+    def test_a_second_computer_pairs_with_a_hold(self):
         self.tiffin("install", str(make_package(self.tmp / "a.tfn", self.dev)), "--yes")
+        first = self.device()["owners"]
+        # another computer: its own key, the same Dabao
         (self.home / "owner.key").unlink()
-        (self.home / "owner.key").write_bytes(b"\x05" * 32)
+        st = self.device()
+        st["no_touch"] = True
+        (self.tmp / "device.json").write_text(json.dumps(st))
         pkg = make_package(self.tmp / "b.tfn", self.dev, app_id="com.example.other")
-        self.assertIn("belongs to owner", self.tiffin("install", str(pkg), "--yes", ok=False))
+        self.assertIn("Nobody touched the Dabao", self.tiffin("install", str(pkg), "--yes", ok=False))
+        self.assertEqual(self.device()["owners"], first)
+        st = self.device()
+        st["no_touch"] = False
+        (self.tmp / "device.json").write_text(json.dumps(st))
+        self.assertIn("is installed", self.tiffin("install", str(pkg), "--yes"))
+        self.assertEqual(len(self.device()["owners"]), 2)
+        out = self.tiffin("computers")
+        self.assertIn("this computer", out)
+        # it can unpair the first one, then itself
+        self.tiffin("computers", "unpair", first[0][:8], "--yes")
+        self.assertEqual(len(self.device()["owners"]), 1)
+        self.tiffin("computers", "unpair", "this", "--yes")
+        self.assertEqual(self.device()["owners"], [])
+        self.assertIn("isn't paired", self.tiffin("backup", str(self.tmp / "x"), ok=False))
 
     def test_store_full(self):
         for i in range(3):
             self.tiffin("install", str(make_package(self.tmp / f"a{i}.tfn", self.dev, app_id=f"com.example.a{i}")), "--yes")
         pkg = make_package(self.tmp / "a3.tfn", self.dev, app_id="com.example.a3")
-        self.assertIn("the store is full", self.tiffin("install", str(pkg), "--yes", ok=False))
+        self.assertIn("No room: the Dabao keeps 3 apps", self.tiffin("install", str(pkg), "--yes", ok=False))
 
     # --- sources ---
 
@@ -338,13 +378,13 @@ class CliTest(unittest.TestCase):
         v1 = make_package(self.tmp / "hello-1.0.0.tfn", self.dev, code=b"v1")
         self.release("someone", "hello", "v1.0.0", [v1])
         self.assertIn("release v1.0.0", self.tiffin("install", "github:someone/hello", "--yes"))
-        self.assertIn("not newer", self.tiffin("update", "--yes"))
+        self.assertIn("up to date", self.tiffin("update", "--yes"))
         v2 = make_package(self.tmp / "hello-1.1.0.tfn", self.dev, version="1.1.0", code=b"v2")
         self.release("someone", "hello", "v1.1.0", [v2])
-        self.assertIn("1.1.0 is running", self.tiffin("update", "--yes"))
+        self.assertIn("Hello 1.1.0 is installed", self.tiffin("update", "--yes"))
         self.assertEqual([s["version"] for s in self.device()["store"] if s], [1_001_000])
         # an older release, even only until the next reboot: refused (same keys as the newer one)
-        self.assertIn("newer version", self.tiffin("install", "github:someone/hello@v1.0.0", "--ram", "--yes", ok=False))
+        self.assertIn("A newer Hello", self.tiffin("install", "github:someone/hello@v1.0.0", "--ram", "--yes", ok=False))
 
     def test_github_release_with_several_apps(self):
         a = make_package(self.tmp / "tiffin-age-1.0.0.tfn", self.dev, app_id="io.github.0xakuti.tiffin.age")
@@ -352,7 +392,7 @@ class CliTest(unittest.TestCase):
         self.release("o", "apps", "v1", [a, b])
         self.assertIn("several apps", self.tiffin("info", "github:o/apps", ok=False))
         out = self.tiffin("info", "github:o/apps#tiffin-age")
-        self.assertIn("io.github.0xakuti.tiffin.age 1.0.0", out)
+        self.assertIn("io.github.0xakuti.tiffin.age", out)
         self.assertNotIn("io.github.0xakuti.tiffin.agent", out)
 
     def test_index_search_install_and_pin(self):
@@ -361,8 +401,8 @@ class CliTest(unittest.TestCase):
         self.release("o", "apps", "v1", [pkg])
         self.index([{"name": "totp", "app_id": "io.github.0xakuti.tiffin.totp", "developer": dev, "description": "one-time codes",
                      "source": "github:o/apps", "package": "tiffin-totp"}])
-        self.assertIn("io.github.0xakuti.tiffin.totp", self.tiffin("search", "one-time"))
-        self.assertIn("as the index says", self.tiffin("install", "totp", "--yes"))
+        self.assertIn("totp", self.tiffin("search", "one-time"))
+        self.assertIn("from the index", self.tiffin("install", "totp", "--yes"))
         # the index vouches for another developer than the release has: refused
         self.index([{"name": "totp", "app_id": "io.github.0xakuti.tiffin.totp", "developer": "ab" * 32, "source": "github:o/apps",
                      "package": "tiffin-totp"}])
@@ -404,15 +444,15 @@ class SetupTest(unittest.TestCase):
     def owner(self):
         from tiffin_cli.state import public_key
         key = Ed25519PrivateKey.from_private_bytes((self.tmp / "home" / "owner.key").read_bytes())
-        self.assertEqual(public_key(key), bytes.fromhex(self.device()["owner"]))
+        self.assertEqual(public_key(key), bytes.fromhex(self.device()["owners"][0]))
         return key
 
     def test_import_words_sets_up_once(self):
-        self.assertIn("not set up", self.tiffin("setup", "status"))
+        self.assertIn("Not set up", self.tiffin("setup", "status"))
         out = self.tiffin("setup", "--import", "--yes", stdin=self.PHRASE + "\n")
-        self.assertIn("from your 24 words", out)
+        self.assertIn("from your recovery phrase", out)
         self.assertEqual(self.device()["master"], self.master_of(self.ENTROPY))
-        self.assertIn("words you brought", self.tiffin("setup", "status"))
+        self.assertIn("Recovery phrase", self.tiffin("setup", "status"))
         self.assertIn("already set up", self.tiffin("setup", "--import", "--yes", stdin=self.PHRASE + "\n", ok=False))
         self.assertIn("already set up", self.tiffin("setup", "--no-words", "--yes", ok=False))
 
@@ -428,16 +468,16 @@ class SetupTest(unittest.TestCase):
 
     def test_reset_then_setup_without_words(self):
         self.tiffin("setup", "--import", "--yes", stdin=self.PHRASE + "\n")
-        self.assertIn("erased", self.tiffin("reset", "--yes"))
+        self.assertIn("Erased", self.tiffin("reset", "--yes"))
         d = self.device()
         self.assertEqual((d["origin"], d["master"], set(bytes.fromhex(d["data"]))), (0, None, {0}))
         self.tiffin("setup", "--no-words", "--yes")
-        self.assertIn("no recovery words", self.tiffin("setup", "status"))
+        self.assertIn("No recovery phrase", self.tiffin("setup", "status"))
 
     def test_reset_needs_the_owner(self):
         self.tiffin("setup", "--no-words", "--yes")
         (self.tmp / "home" / "owner.key").write_bytes(b"\x02" * 32)
-        self.assertIn("only the device's owner", self.tiffin("reset", "--yes", ok=False))
+        self.assertIn("isn't paired", self.tiffin("reset", "--yes", ok=False))
         self.assertEqual(self.device()["origin"], 4)
 
     def test_generated_phrase_is_stored_only_when_confirmed(self):
@@ -450,9 +490,9 @@ class SetupTest(unittest.TestCase):
         entropy = s.setup(tiffinlib.SETUP_GENERATE, key.sign)
         self.assertEqual(len(bip39.to_words(entropy)), 24)
         self.assertEqual(self.device()["origin"], 0)  # nothing stored yet
-        with self.assertRaisesRegex(RuntimeError, "not confirmed"):
+        with self.assertRaisesRegex(RuntimeError, "didn't match"):
             s.confirm(b"\0" * 32)
-        with self.assertRaisesRegex(RuntimeError, "not confirmed"):
+        with self.assertRaisesRegex(RuntimeError, "didn't match"):
             s.confirm(entropy)  # one attempt only
         self.assertEqual(self.device()["origin"], 0)
         s = tiffinlib.SetupSession(t)
@@ -468,12 +508,12 @@ class SetupTest(unittest.TestCase):
         t = tiffinlib.Transport()
         tiffinlib.SetupSession(t).reset(key.sign)
         other = Ed25519PrivateKey.from_private_bytes(b"\x03" * 32)
-        with self.assertRaisesRegex(RuntimeError, "not signed by the enrolled owner"):
+        with self.assertRaisesRegex(RuntimeError, "isn't paired"):
             tiffinlib.SetupSession(t).setup(tiffinlib.SETUP_NO_WORDS, other.sign)
         s = tiffinlib.SetupSession(t)
         s.setup(tiffinlib.SETUP_NO_WORDS, key.sign)
         tiffinlib.SetupSession(t).reset(key.sign)
-        with self.assertRaisesRegex(RuntimeError, "out of sequence"):
+        with self.assertRaisesRegex(RuntimeError, "out of order"):
             s.setup(tiffinlib.SETUP_NO_WORDS, key.sign)  # the session was used
 
 
@@ -486,14 +526,14 @@ class SetupTest(unittest.TestCase):
         self.tiffin("setup", "--import", "--yes", stdin=self.PHRASE + "\n")
         before = bytes.fromhex(self.device()["data"])
         path = self.tmp / "app-data.tfb"
-        self.assertIn("same recovery words", self.tiffin("backup", str(path)))
+        self.assertIn("same recovery phrase", self.tiffin("backup", str(path)))
         file = path.read_bytes()
         self.assertEqual(oct(path.stat().st_mode & 0o777), "0o600")
         self.assertEqual(len(file), 28 + 64 * 1040)
         self.assertNotIn(before[:64], file, "sealed, not the region as is")
         self.assertIn("exists", self.tiffin("backup", str(path), ok=False))
         self.set_data(bytes(0x10000))
-        self.assertIn("restored", self.tiffin("restore", str(path), "--yes"))
+        self.assertIn("Restored", self.tiffin("restore", str(path), "--yes"))
         self.assertEqual(bytes.fromhex(self.device()["data"]), before)
 
     def test_restore_refuses_other_devices_and_damage(self):
@@ -504,13 +544,13 @@ class SetupTest(unittest.TestCase):
         file[28 + 5 * 1040 + 3] ^= 1
         bad = self.tmp / "bad.tfb"
         bad.write_bytes(file)
-        self.assertIn("doesn't open on this device", self.tiffin("restore", str(bad), "--yes", ok=False))
+        self.assertIn("belongs to another Dabao", self.tiffin("restore", str(bad), "--yes", ok=False))
         (self.tmp / "short.tfb").write_bytes(path.read_bytes()[:-1])
         self.assertIn("cut short", self.tiffin("restore", str(self.tmp / "short.tfb"), "--yes", ok=False))
         # the same words on a new device open it; other words don't
         self.tiffin("reset", "--yes")
         self.tiffin("setup", "--no-words", "--yes")
-        self.assertIn("doesn't open on this device", self.tiffin("restore", str(path), "--yes", ok=False))
+        self.assertIn("belongs to another Dabao", self.tiffin("restore", str(path), "--yes", ok=False))
         self.tiffin("reset", "--yes")
         self.tiffin("setup", "--import", "--yes", stdin=self.PHRASE + "\n")
         self.tiffin("restore", str(path), "--yes")
@@ -518,9 +558,9 @@ class SetupTest(unittest.TestCase):
     def test_backup_needs_the_owner_and_keys(self):
         self.tiffin("setup", "--no-words", "--yes")
         self.tiffin("reset", "--yes")
-        self.assertIn("no keys yet", self.tiffin("backup", str(self.tmp / "x"), ok=False))
+        self.assertIn("isn't set up yet", self.tiffin("backup", str(self.tmp / "x"), ok=False))
         (self.tmp / "home" / "owner.key").write_bytes(b"\x02" * 32)
-        self.assertIn("only the device's owner", self.tiffin("backup", str(self.tmp / "x"), ok=False))
+        self.assertIn("isn't paired", self.tiffin("backup", str(self.tmp / "x"), ok=False))
 
 
 class Bip39Test(unittest.TestCase):

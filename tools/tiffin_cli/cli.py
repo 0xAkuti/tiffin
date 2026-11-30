@@ -1,40 +1,30 @@
 # SPDX-License-Identifier: Apache-2.0
-"""tiffin: install and use apps on a Dabao running Tiffin (docs/tiffin-cli.md).
+"""tiffin: apps for your Dabao (docs/tiffin-cli.md).
+
+  tiffin tui                 everything below, in a full-screen app
 
 Apps
-  list                      what the device runs and keeps, with each app's RAM
-  search [WORDS]            apps in your app indexes
-  info SOURCE               show and check a package without installing it
-  install SOURCE            install an app on the device (it starts at every boot) and its
-                            commands on this computer. --ram: only until the next reboot
-  update [APP_ID...]        newer releases of the apps you installed from a source
-  remove APP_ID             uninstall (its keys stay; installing it again brings them back)
-  stop APP_ID|PID           stop an app until the next boot (frees its RAM)
-  sync [PKG...]             set up this computer for the apps already on the device
-  APP COMMAND ...           an app's own commands, e.g. `tiffin totp code` (`tiffin APP help`)
+  list                       your apps and what they're doing
+  search [WORDS]             find apps
+  info SOURCE                show an app before installing it
+  install SOURCE             install an app (--ram: only until the Dabao restarts)
+  update [APP...]            install newer versions
+  remove APP                 remove an app (its data stays on the Dabao)
+  stop APP                   stop an app until the Dabao restarts
+  APP COMMAND ...            use an app, e.g. `tiffin totp code` (`tiffin APP help`)
 
-Device
-  setup [status]            make the device's keys, once: new recovery words shown once
-                            (--new), yours (--import), or none (--no-words)
-  reset                     erase the device's keys and all app data (for a new setup)
-  backup FILE               save all app data (passkeys, PIN, TOTP accounts), sealed to the device
-  restore FILE              put a backup's app data back (replaces what is there)
-  doctor                    find the device and check everything this computer needs
-  owner [show|init|enroll]  the owner key that signs app store changes
-  index [list|add|remove]   your app indexes
-  tui                       all of this in a full-screen terminal interface
+Your Dabao
+  setup                      set up its keys, once (with a recovery phrase)
+  pair                       let this computer install and remove apps (hold the touch pad)
+  computers [unpair KEY]     the computers paired with it
+  backup FILE, restore FILE  save and restore app data (passkeys, accounts)
+  reset                      erase its keys and app data
+  doctor                     check that everything works
 
-Developers
-  dev send TARGET HEX       one raw frame to an app
-  dev package NAME          a signed package of an app from the xous-core build (demo apps)
-
-SOURCE is a .tfn file, an https URL, github:OWNER/REPO[@TAG][#APP], or an app name from an index.
-Options: -y/--yes answers yes to every question; --json prints data for scripts (list, search,
-info, doctor, setup status). `tiffin COMMAND --help` says more.
-
-Environment: TIFFIN_TRANSPORT picks the device (hid:/dev/hidrawN, usb:PATH, board:/path/to/board;
-unset: the Dabao plugged in); TIFFIN_HOME holds this computer's state (~/.local/share/tiffin);
-XOUS_CORE is the xous-core checkout for `tiffin dev`; NO_COLOR turns colours off.
+More: index (app indexes), sync (set this computer up), dev (developers).
+SOURCE: a .tfn file, an https URL, github:OWNER/REPO, or an app name from an index.
+-y answers yes to every question; --json prints data for scripts; COMMAND --help says more.
+Environment: TIFFIN_TRANSPORT picks the Dabao, TIFFIN_HOME this computer's state, NO_COLOR.
 """
 import argparse
 import getpass
@@ -46,7 +36,7 @@ import tiffinlib
 
 from . import __version__
 from .errors import Cancelled, TiffinError
-from .ops import RESERVED, UDEV_RULE, STORE_PLACES, Tiffin, ram_text, semver
+from .ops import RESERVED, UDEV_RULE, Tiffin, ram_text
 from .ui import UI
 
 
@@ -79,9 +69,7 @@ def table(rows, headers, right=()):
     def line(r, style=lambda s: s):
         parts = [(r[i].rjust(widths[i]) if i in right else r[i].ljust(widths[i])) for i in range(len(r))]
         return style("  ".join(parts).rstrip())
-    out = [line(list(headers), OUT.bold)]
-    out += [line(r) for r in cells]
-    return "\n".join(out)
+    return "\n".join([line(list(headers), OUT.bold)] + [line(r) for r in cells])
 
 
 def tty():
@@ -100,7 +88,7 @@ class TermUI(UI):
             print(msg)
 
     def warn(self, msg):
-        print(f"{OUT.yellow('warning:')} {msg}")
+        print(OUT.yellow(msg))
 
     def ok(self, msg):
         print(f"{OUT.green('✓')} {msg}")
@@ -109,15 +97,14 @@ class TermUI(UI):
         if self.yes:
             return True
         if not tty():
-            raise TiffinError("not a terminal", "pass --yes to confirm")
-        q = OUT.red(question) if danger else OUT.bold(question)
-        return input(f"{q} [y/N] ").strip().lower() in ("y", "yes")
+            raise TiffinError("Not a terminal", "add --yes to go ahead")
+        return input(f"{OUT.red(question) if danger else OUT.bold(question)} [y/N] ").strip().lower() in ("y", "yes")
 
     def type_to_confirm(self, question, word):
         if self.yes:
             return True
         if not tty():
-            raise TiffinError("not a terminal", "pass --yes to confirm")
+            raise TiffinError("Not a terminal", "add --yes to go ahead")
         return input(f"{OUT.red(question)}: ").strip() == word
 
     def ask(self, prompt, secret=False):
@@ -135,25 +122,26 @@ class TermUI(UI):
         pick = input(f"{', '.join(str(i) for i in range(1, len(options) + 1))}? ").strip()
         return options[int(pick) - 1][0] if pick.isdigit() and 1 <= int(pick) <= len(options) else None
 
-    def touch(self, what):
-        print(OUT.cyan(f"Touch PB1 on the Dabao (or press PROG) to {what} ..."), flush=True)
+    def touch(self, what, hold=False):
+        how = "Hold your finger on the Dabao's touch pad for 2 seconds" if hold else "Touch the Dabao's touch pad"
+        print(OUT.cyan(f"{how} to {what} …"), flush=True)
 
     def progress(self, done, total, what):
         if done == 0 and not self.quiet:
-            print(OUT.dim(f"uploading {what} ({total // 1024} KiB) ..."), flush=True)
+            print(OUT.dim(f"Sending {what} to the Dabao …"), flush=True)
 
     def recovery_words(self, words):
         if not tty():
-            raise TiffinError("not a terminal: the words can only be shown on one")
+            raise TiffinError("Not a terminal: the recovery phrase can only be shown on one")
+        print("Your recovery phrase. Write it on paper, in order, and keep it safe and offline: anyone with")
+        print("it has every key this Dabao makes. It is shown only now.\n")
         rows = (len(words) + 2) // 3
-        print()
         for r in range(rows):
             print("   " + "".join(OUT.bold(f"{i + 1:>3}. {words[i]:<12}") for i in (r, r + rows, r + 2 * rows)
                                   if i < len(words)))
         print()
-        input("Write them down, then press Enter (the words are cleared from the screen) ")
-        # the screen and, where the terminal supports it, the scrollback
-        print("\033[2J\033[3J\033[H", end="", flush=True)
+        input("Press Enter when you have written it down (the screen is cleared) ")
+        print("\033[2J\033[3J\033[H", end="", flush=True)  # the screen, and where possible the scrollback
         print("Check your paper: type these words from it.")
 
     def check_words(self, positions):
@@ -161,9 +149,9 @@ class TermUI(UI):
 
 
 def fail(e):
-    print(f"{ERR.red('tiffin:')} {e.msg}", file=sys.stderr)
+    print(f"{ERR.red('✗')} {e.msg}", file=sys.stderr)
     if e.hint:
-        print(f"  {ERR.dim('hint:')} {e.hint}", file=sys.stderr)
+        print(f"  {ERR.dim(e.hint)}", file=sys.stderr)
     return 1
 
 
@@ -177,26 +165,25 @@ def cmd_list(tf, a):
     s = tf.snapshot()
     if a.json:
         return dump(s.to_json())
-    rows = []
-    for x in s.apps:
-        perms = ",".join(tiffinlib.perm_names(x["permissions"])) or "-"
-        status = "" if x["status"] == "verified" else f" ({x['status']})"
-        rows.append([x["pid"], (x["app_id"] or "?") + status, x["shown_version"], x["place"], ram_text(x),
-                     x["host"] or "-", perms])
-    print(table(rows, ["PID", "APP", "VERSION", "WHERE", "RAM KiB", "HERE", "PERMISSIONS"], right=(0, 4)))
-    for x in s.stopped:
-        then = (f"starts again in {x['restart_in']} s" if x["restart_in"] is not None
-                else "stopped" + ("; failed too often (replug, or install it again)"
-                                  if x["why"] in ("crashed", "out-of-ram") and x["kept"] else ""))
-        print(f"  -  {x['app_id']}  {x['shown_version']}  " + OUT.yellow(
-            f"{tiffinlib.WHY.get(x['why'], x['why'])} holding {x['ram'] // 1024} KiB"
-            + (f" (exit code {x['code']})" if x["why"] == "exited" else "")) + f"; {then}")
-    for x in s.stored_idle:
-        print(f"  -  {x['app_id']}  {x['shown_version']}  kept, not running (starts at boot)")
-    print(OUT.dim(f"WHERE: firmware, kept (starts at every boot; {s.stored_count} of {STORE_PLACES} places used), "
-                  "ram (until the next reboot). RAM KiB: held now (the most it held) / its limit. "
-                  "HERE: how this computer uses it."))
-    print(OUT.dim(f"keys: {s.origin_text}; owner: {s.owner[:16] or 'none yet'}"))
+    apps = [x for x in s.apps if x["runtime"] or a.verbose]
+    if a.verbose:
+        rows = [[x["pid"], x["title"], x["app_id"] or "?", x["shown_version"], x["status"], ram_text(x),
+                 x["host"] or "-", ",".join(tiffinlib.perm_names(x["permissions"])) or "-"] for x in apps]
+        print(table(rows, ["PID", "APP", "ID", "VERSION", "STATUS", "MEMORY KiB", "HERE", "PERMISSIONS"], right=(0, 5)))
+    else:
+        rows = [[x["title"], x["shown_version"], "Running" if x["place"] == "kept" else x["status"],
+                 f"{x['ram'] // 1024} of {x['ram_limit'] // 1024} KiB" if x.get("ram") and x.get("ram_limit") else ""]
+                for x in apps]
+        rows += [[x["title"], x["shown_version"], OUT.yellow(x["status"]), ""] for x in s.stopped]
+        rows += [[x["title"], x["shown_version"], x["status"], ""] for x in s.stored_idle]
+        if rows:
+            print(table(rows, ["APP", "VERSION", "STATUS", "MEMORY"]))
+        else:
+            print("No apps yet: tiffin search, then tiffin install NAME")
+    if not s.origin:
+        print(OUT.yellow("The Dabao isn't set up yet: tiffin setup"))
+    elif not s.paired:
+        print(OUT.dim("This computer isn't paired, so it can't install apps: tiffin pair"))
 
 
 def cmd_search(tf, a):
@@ -204,42 +191,41 @@ def cmd_search(tf, a):
     if a.json:
         return dump([h for _, h in hits])
     for url, err, have in problems:
-        print(OUT.dim(f"(index {url}: {err}{'; using the last copy' if have else ''})"))
+        print(OUT.dim(f"(couldn't read {url}{': using the last copy' if have else ''})"))
     if not hits:
-        print("no apps found" + ("" if tf.home.index_urls() else " (tiffin index add URL adds an index)"))
+        print("No apps found" + ("" if tf.home.index_urls() else " (add an index: tiffin index add URL)"))
         return
-    print(table([[h["name"], h["app_id"], h["developer"][:16], h.get("description", "")] for _, h in hits],
-                ["NAME", "APP", "DEVELOPER", "ABOUT"]))
+    print(table([[h.get("title") or h["name"], h["name"], h.get("description", "")] for _, h in hits],
+                ["APP", "INSTALL AS", "ABOUT"]))
 
 
 def cmd_info(tf, a):
     try:
-        r, p, warnings = tf.info(a.source)
+        r, p, _ = tf.info(a.source)
     except TiffinError as e:
         if a.json:
             dump({"ok": False, "error": str(e)})
             return 1
         raise
     if a.json:
-        return dump({"ok": True, "app_id": p.app_id, "version": p.version, "app_version": p.app_version,
-                     "developer": p.developer.hex(), "identity": p.identity.hex(), "permissions":
-                     tiffinlib.perm_names(p.permissions), "ram": p.ram, "cli": p.cli, "adapter": p.adapter,
-                     "warnings": warnings, "index_developer": r.pin})
-    print(f"{OUT.bold(r.label)}:")
+        return dump({"ok": True, "app_id": p.app_id, "title": p.title, "about": p.about, "version": p.version,
+                     "developer": p.developer.hex(), "identity": p.identity.hex(),
+                     "permissions": tiffinlib.perm_names(p.permissions), "ram": p.ram, "cli": p.cli,
+                     "screen": p.screen, "adapter": p.adapter, "index_developer": r.pin})
     p.describe()
-    for w in warnings:
-        print(f"  note         {w}")
-    print(f"  checks       {OUT.green('ok')}: signed by the developer above, and the code is what they signed")
+    if r.source:
+        print(f"  {'From':10} {r.label}")
+    print(f"  {'Checked':10} {OUT.green('signed by its developer')}")
     if r.pin:
-        print(f"  index        says the developer is {r.pin[:16]}"
-              + (" (matches)" if r.pin == p.developer.hex() else OUT.red(" (DOES NOT MATCH)")))
+        print(f"  {'Index':10} " + ("names the same developer" if r.pin == p.developer.hex()
+                                    else OUT.red(f"names another developer ({r.pin[:16]})")))
 
 
 def installed_line(res):
-    print(f"{OUT.green('✓')} {res['app_id']} {res['version']} is running (PID {res['pid']}, {res['seconds']} s)"
-          + ("; it starts at every boot" if res["place"] == "kept" else "; until the next reboot"))
+    print(f"{OUT.green('✓')} {res['title']} {res['version']} is "
+          + ("installed" if res["place"] == "kept" else "running until the Dabao restarts"))
     for n in res["notes"]:
-        print(f"  on this computer: {n}")
+        print(f"  {n}")
 
 
 def cmd_install(tf, a):
@@ -248,10 +234,21 @@ def cmd_install(tf, a):
         installed_line(res)
 
 
+def app_id_of(tf, name):
+    """An app id from what people type: an id, an app's command name, or its title."""
+    found = tf.app_by_command(name)[0]
+    if found:
+        return found
+    for app_id, rec in tf.home.installed().items():
+        if (rec.get("host") or {}).get("title", "").lower() == name.lower():
+            return app_id
+    return name
+
+
 def cmd_update(tf, a):
-    todo = a.app_ids or list(tf.updatable())
+    todo = [app_id_of(tf, x) for x in a.apps] or list(tf.updatable())
     if not todo:
-        print("nothing to update (only apps installed from a URL, github: or an index can be updated)")
+        print("Nothing to update (apps installed from files are updated by installing the new file)")
     failed = 0
     for app_id in todo:
         try:
@@ -266,22 +263,23 @@ def cmd_update(tf, a):
 
 
 def cmd_remove(tf, a):
-    tf.remove(a.app_id)
-    tf.ui.ok(f"{a.app_id} removed")
+    app_id = app_id_of(tf, a.app)
+    title = tf.title_of(app_id)
+    tf.remove(app_id)
+    tf.ui.ok(f"{title} removed")
 
 
 def cmd_stop(tf, a):
-    for x in tf.stop(a.app):
-        tf.ui.ok(f"stopped {x['app_id']} (PID {x['pid']}); a kept app starts again at the next boot")
+    for x in tf.stop(app_id_of(tf, a.app)):
+        tf.ui.ok(f"{tf.title_of(x['app_id'])} stopped until the Dabao restarts")
 
 
 def cmd_sync(tf, a):
-    marks = {"ok": OUT.green("✓"), "set up": OUT.green("+"), "missing": OUT.yellow("!"), "skipped": OUT.red("x")}
     result = tf.sync(a.packages)
-    for app_id, state, detail in result:
-        print(f"{marks[state]} {app_id}: {detail}")
+    for title, state, detail in result:
+        print(f"{OUT.yellow('!') if state == 'missing' else OUT.green('✓')} {title}: {detail}")
     if not result:
-        print("no installed apps on the device")
+        print("No apps on the Dabao yet")
 
 
 def cmd_run(tf, a):
@@ -291,57 +289,76 @@ def cmd_run(tf, a):
 def cmd_setup(tf, a):
     if a.status:
         origin, text = tf.setup_status()
-        return dump({"origin": origin, "text": text}) if a.json else print(f"device keys: {text}")
+        return dump({"origin": origin, "text": text}) if a.json else print(text)
     mode = "new" if a.new else "import" if a.import_ else "no-words" if a.no_words else None
     if mode is None:
         tf._need_unset()
         if not tty():
-            raise TiffinError("not a terminal", "pass --new, --import or --no-words")
-        mode = tf.ui.choose("The device has no keys yet. Choose how it gets them:", [
-            ("new", "new recovery words, made by the device and shown here once (recommended)"),
-            ("import", "recovery words you already have (a BIP39 phrase)"),
-            ("no-words", "no recovery words: keys that never leave the device, and no backup")])
+            raise TiffinError("Not a terminal", "choose: --new, --import or --no-words")
+        mode = tf.ui.choose("How should the Dabao get its keys?", [
+            ("new", "A new recovery phrase, shown once (recommended)"),
+            ("import", "A recovery phrase you already have"),
+            ("no-words", "No recovery phrase (nothing to write down, but no way back if it's lost)")])
         if mode is None:
             raise Cancelled()
     if mode == "new":
         tf.setup_new(16 if a.twelve else 32)
-        tf.ui.ok("the device has its keys. Your paper is now the only copy of the recovery words.")
+        tf.ui.ok("Your Dabao is set up. The paper is the only copy of your recovery phrase.")
     elif mode == "import":
         tf._need_unset()
-        print("Type your recovery words (12 to 24 BIP39 words, or their first four letters), separated by spaces.")
-        print("They are not shown while you type. The device keeps only a key derived from them.")
+        print("Type your recovery phrase (12 to 24 words, or their first four letters). It isn't shown.")
         for attempt in range(3):
-            phrase = tf.ui.ask("words", secret=True) or ""
+            phrase = tf.ui.ask("Recovery phrase", secret=True) or ""
             try:
-                n = tf.setup_import(phrase)
+                tf.setup_import(phrase)
                 break
             except TiffinError as e:
                 if not tty() or attempt == 2 or "nothing was changed" not in (e.hint or ""):
                     raise
                 print(f"  {e.msg}")
-        tf.ui.ok(f"the device has its keys from your {n} words")
+        tf.ui.ok("Your Dabao is set up from your recovery phrase.")
     else:
         tf.setup_no_words()
-        tf.ui.ok("the device has its keys (no recovery words)")
+        tf.ui.ok("Your Dabao is set up (no recovery phrase).")
+
+
+def cmd_pair(tf, a):
+    tf.pair()
+    tf.ui.ok("This computer is paired: it can install and remove apps")
+
+
+def cmd_computers(tf, a):
+    if a.action == "unpair":
+        if not a.key:
+            raise TiffinError("Which one?", "tiffin computers unpair KEY (or: this)")
+        tf.unpair(a.key)
+        tf.ui.ok("Unpaired")
+        return
+    comps = tf.computers()
+    if a.json:
+        return dump([{"key": k, "this": me} for k, me in comps])
+    for k, me in comps:
+        print(f"{k[:16]}" + (OUT.green("  this computer") if me else ""))
+    if not comps:
+        print("No computer is paired yet: tiffin pair")
+    elif not any(me for _, me in comps):
+        print(OUT.dim("This computer isn't one of them: tiffin pair"))
 
 
 def cmd_reset(tf, a):
     tf.reset()
-    tf.ui.ok("keys and app data erased. Unplug the device and plug it back in so the apps start fresh, "
-             "then run `tiffin setup`.")
+    tf.ui.ok("Erased. Unplug the Dabao and plug it back in, then: tiffin setup")
 
 
 def cmd_backup(tf, a):
     n, origin = tf.backup(a.file, force=a.force)
-    tf.ui.ok(f"app data saved to {a.file} ({n // 1024} KiB, sealed).")
-    print("  It opens only on this device, or on one set up with the same recovery words." if origin in (2, 3)
-          else "  It opens only on this device: it has no recovery words, so a lost device takes it along.")
-    print("  Passkeys made after now are not in it; restoring it brings back today's PIN retry count.")
+    tf.ui.ok(f"App data saved to {a.file} ({n // 1024} KiB, encrypted)")
+    print("  It opens only on this Dabao" + (", or one set up with the same recovery phrase." if origin in (2, 3) else "."))
 
 
 def cmd_restore(tf, a):
     tf.restore(a.file)
-    tf.ui.ok("app data restored. Unplug the device and plug it back in so the apps read it again.")
+    tf.ui.ok("Restored. Unplug the Dabao and plug it back in so its apps read the data again.")
 
 
 def cmd_doctor(tf, a):
@@ -353,25 +370,10 @@ def cmd_doctor(tf, a):
         dump([c.__dict__ for c in checks])
     else:
         for c in checks:
-            print(f"{OUT.green('✓') if c.ok else OUT.red('✗')} {c.name}: {c.detail}"
-                  + (f"\n    {OUT.dim('fix:')} {c.fix}" if c.fix else ""))
+            print(f"{OUT.green('✓') if c.ok else OUT.red('✗')} {c.name}: {c.detail}" + (f"\n    {OUT.dim(c.fix)}" if c.fix else ""))
         bad = [c for c in checks if not c.ok]
-        print(OUT.green("everything looks fine") if not bad else OUT.yellow(f"{len(bad)} to fix, see above"))
+        print(OUT.green("Everything looks fine") if not bad else OUT.yellow(f"{len(bad)} to fix"))
     return 1 if any(not c.ok for c in checks) else 0
-
-
-def cmd_owner(tf, a):
-    if a.action == "init":
-        k = tf.owner_init()
-        tf.ui.ok(f"owner key {k[:16]} created in {tf.home.owner_key_path}; back it up")
-    elif a.action == "enroll":
-        k = tf.owner_enroll()
-        tf.ui.ok(f"the device's app store now belongs to owner {k[:16]}")
-    else:
-        dev, mine = tf.owner()
-        print(f"device owner: {dev[:16] or 'none yet (tiffin install sets one up)'}")
-        if mine:
-            print(f"this computer's owner key: {mine[:16]}" + (" (the device's owner)" if mine == dev else ""))
 
 
 def cmd_index(tf, a):
@@ -381,16 +383,16 @@ def cmd_index(tf, a):
         tf.index_remove(a.url)
     else:
         for url, name, n, err in tf.index_list():
-            print(f"{url}  {name}  {n} apps" + (f"  ({err})" if err else ""))
+            print(f"{url}  {name}  {n} apps" + (f"  (couldn't read: {err})" if err else ""))
         return
-    print("indexes: " + (", ".join(tf.home.index_urls()) or "none"))
+    print("Indexes: " + (", ".join(tf.home.index_urls()) or "none"))
 
 
 def cmd_tui(tf, a):
     try:
         from .tui import run
     except ImportError as e:
-        raise TiffinError(f"the TUI needs the Python package `textual` ({e})", "pip install 'textual>=8.2,<9'")
+        raise TiffinError(f"The full-screen app needs the Python package textual ({e})", "pip install 'textual>=8.2,<9'")
     return run(tf.home, tf._spec)
 
 
@@ -399,7 +401,7 @@ def cmd_dev(tf, a):
         try:
             payload = bytes.fromhex(a.hex)
         except ValueError:
-            raise TiffinError("the payload must be hex")
+            raise TiffinError("The payload must be hex")
         print(tf.send(a.target, payload).hex())
     else:
         from .devpkg import package
@@ -424,48 +426,51 @@ def parser():
         s.set_defaults(fn=fn)
         return s
 
-    cmd("list", cmd_list, "what the device runs and keeps, with each app's RAM")
-    s = cmd("search", cmd_search, "apps in your app indexes")
+    s = cmd("list", cmd_list, "your apps and what they're doing")
+    s.add_argument("-v", "--verbose", action="store_true", help="ids, memory and permissions too")
+    s = cmd("search", cmd_search, "find apps in your app indexes")
     s.add_argument("words", nargs="*")
-    s = cmd("info", cmd_info, "show and check a package without installing it")
+    s = cmd("info", cmd_info, "show an app before installing it")
     s.add_argument("source", help=".tfn file, https URL, github:OWNER/REPO[@TAG][#APP], or an app name")
-    s = cmd("install", cmd_install, "install an app on the device and its commands on this computer")
+    s = cmd("install", cmd_install, "install an app")
     s.add_argument("source", help=".tfn file, https URL, github:OWNER/REPO[@TAG][#APP], or an app name")
-    s.add_argument("--ram", action="store_true", help="only until the next reboot (no owner key needed)")
+    s.add_argument("--ram", action="store_true", help="only until the Dabao restarts")
     s.add_argument("--force", action="store_true", help="accept a developer other than the one known")
-    s = cmd("update", cmd_update, "newer releases of the apps you installed from a source")
-    s.add_argument("app_ids", nargs="*", metavar="APP_ID")
+    s = cmd("update", cmd_update, "install newer versions of your apps")
+    s.add_argument("apps", nargs="*", metavar="APP")
     s.add_argument("--force", action="store_true")
-    s = cmd("remove", cmd_remove, "uninstall an app (its keys stay on the device)")
-    s.add_argument("app_id")
-    s = cmd("stop", cmd_stop, "stop an installed app until the next boot")
-    s.add_argument("app", metavar="APP_ID|PID")
-    s = cmd("sync", cmd_sync, "set up this computer for the apps already on the device")
-    s.add_argument("packages", nargs="*", metavar="PKG", help="package files to set up from")
-    s = cmd("run", cmd_run, "an app's own commands (also: tiffin APP COMMAND ...)")
+    s = cmd("remove", cmd_remove, "remove an app (its data stays on the Dabao)")
+    s.add_argument("app", metavar="APP")
+    s = cmd("stop", cmd_stop, "stop an app until the Dabao restarts")
+    s.add_argument("app", metavar="APP")
+    s = cmd("sync", cmd_sync, "set this computer up for the apps on the Dabao")
+    s.add_argument("packages", nargs="*", metavar="PKG", help="package files of apps loaded until restart")
+    s = cmd("run", cmd_run, "an app's commands (also: tiffin APP COMMAND ...)")
     s.add_argument("app", metavar="APP")
     s.add_argument("args", nargs=argparse.REMAINDER)
-    s = cmd("setup", cmd_setup, "make the device's keys, once")
-    s.add_argument("status", nargs="?", choices=["status"], help="say how the device's keys were made")
+    s = cmd("setup", cmd_setup, "set up the Dabao's keys, once")
+    s.add_argument("status", nargs="?", choices=["status"], help="how the keys were set up")
     m = s.add_mutually_exclusive_group()
-    m.add_argument("--new", action="store_true", help="new recovery words, made by the device and shown once")
-    m.add_argument("--import", dest="import_", action="store_true", help="recovery words you already have")
-    m.add_argument("--no-words", action="store_true", help="keys that never leave the device, and no backup")
+    m.add_argument("--new", action="store_true", help="a new recovery phrase, shown once")
+    m.add_argument("--import", dest="import_", action="store_true", help="a recovery phrase you already have")
+    m.add_argument("--no-words", action="store_true", help="no recovery phrase")
     s.add_argument("--12", dest="twelve", action="store_true", help="with --new: 12 words instead of 24")
-    cmd("reset", cmd_reset, "erase the device's keys and all app data")
-    s = cmd("backup", cmd_backup, "save all app data, sealed to the device")
+    cmd("pair", cmd_pair, "let this computer install and remove apps (hold the touch pad)")
+    s = cmd("computers", cmd_computers, "the computers paired with the Dabao")
+    s.add_argument("action", nargs="?", choices=["list", "unpair"], default="list")
+    s.add_argument("key", nargs="?", help="the start of a computer's key, or: this")
+    cmd("reset", cmd_reset, "erase the Dabao's keys and all app data")
+    s = cmd("backup", cmd_backup, "save all app data, encrypted for this Dabao")
     s.add_argument("file")
     s.add_argument("--force", action="store_true", help="replace the file if it exists")
-    s = cmd("restore", cmd_restore, "put a backup's app data back (replaces what is there)")
+    s = cmd("restore", cmd_restore, "put a backup's app data back")
     s.add_argument("file")
-    s = cmd("doctor", cmd_doctor, "find the device and check everything this computer needs")
-    s.add_argument("--udev-rule", action="store_true", help="print the udev rule that lets you use the device")
-    s = cmd("owner", cmd_owner, "the owner key that signs app store changes")
-    s.add_argument("action", nargs="?", choices=["show", "init", "enroll"], default="show")
+    s = cmd("doctor", cmd_doctor, "check that everything works")
+    s.add_argument("--udev-rule", action="store_true", help="print the udev rule that lets you use the Dabao")
     s = cmd("index", cmd_index, "your app indexes")
     s.add_argument("action", nargs="?", choices=["list", "add", "remove"], default="list")
     s.add_argument("url", nargs="?")
-    cmd("tui", cmd_tui, "a full-screen terminal interface for all of this")
+    cmd("tui", cmd_tui, "the full-screen app")
     s = cmd("dev", cmd_dev, "developer commands")
     dev = s.add_subparsers(dest="dev", metavar="DEV_COMMAND", required=True)
     d = dev.add_parser("send", help="one raw frame to an app")
@@ -481,12 +486,17 @@ def parser():
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     p = parser()
-    # `tiffin APP COMMAND ...`: an installed app's declared commands
+    # `tiffin APP COMMAND ...`: an installed app's commands
     first = next((i for i, x in enumerate(argv) if not x.startswith("-")), None)
     if first is not None and argv[first] not in RESERVED:
-        if Tiffin().app_by_command(argv[first])[1] is None:
-            return fail(TiffinError(f"unknown command {argv[first]!r}",
-                                    "tiffin --help; an app's commands appear once it is installed or synced"))
+        probe = Tiffin()
+        if probe.app_by_command(argv[first])[1] is None:
+            try:
+                probe.learn_from_device()  # an app installed from another computer
+            except TiffinError:
+                pass
+        if probe.app_by_command(argv[first])[1] is None:
+            return fail(TiffinError(f"Unknown command {argv[first]!r}", "tiffin --help"))
         argv = argv[:first] + ["run"] + argv[first:]
     try:
         a = p.parse_args(argv)
@@ -503,13 +513,11 @@ def main(argv=None):
     tf = Tiffin(ui=TermUI(yes=getattr(a, "yes", False), quiet=getattr(a, "json", False)))
     try:
         return a.fn(tf, a) or 0
-    except Cancelled as e:
-        return fail(e)
     except TiffinError as e:
         return fail(e)
     except KeyboardInterrupt:
         print()
-        return fail(Cancelled("interrupted"))
+        return fail(Cancelled("Cancelled"))
 
 
 def entry():

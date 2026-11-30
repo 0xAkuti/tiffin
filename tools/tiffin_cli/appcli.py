@@ -91,6 +91,7 @@ def validate(cli):
             raise SchemaError(f"{what}: named twice (or \"help\")")
         seen.add(c["name"])
         _text(c.get("help", ""), f"{what}.help")
+        _text(c.get("label", ""), f"{what}.label", 24)
         if not isinstance(c.get("touch", False), bool):
             raise SchemaError(f"{what}.touch: want true or false")
         args = c.get("args", [])
@@ -107,6 +108,8 @@ def validate(cli):
             if a.get("type") not in ARG_TYPES:
                 raise SchemaError(f"{aw}: type is one of {', '.join(ARG_TYPES)}")
             _text(a.get("help", ""), f"{aw}.help")
+            _text(a.get("label", ""), f"{aw}.label", 32)
+            _text(a.get("placeholder", ""), f"{aw}.placeholder", 60)
             for k in ("min", "max"):
                 if k in a and (not isinstance(a[k], int) or isinstance(a[k], bool) or a[k] < 0):
                     raise SchemaError(f"{aw}.{k}: want a number")
@@ -174,6 +177,111 @@ def validate(cli):
                 raise SchemaError(f"{what}: filter {f!r} is not a field of the reply")
         _template(c.get("done", ""), names, f"{what}.done")
     return cli
+
+
+def _command(cli, name):
+    return next((c for c in cli["commands"] if c["name"] == name), None)
+
+
+def each_fields(c):
+    """Field names of a command's `each` reply records, or None."""
+    items = (c.get("reply") or {}).get("each")
+    if not items:
+        return None
+    return [next(v for k, v in i.items() if k != "names") for i in items]
+
+
+def required_args(c):
+    return [a["name"] for a in c.get("args", []) if "default" not in a and not a.get("many")]
+
+
+def validate_screen(screen, cli):
+    """Checks an app screen against its commands (tiffin-sdk `cli.rs` `validate_screen`):
+    `list` (rows), `key`, `columns`, optional `refresh` (merged into rows by key), `add`, and
+    row `actions`. Raises SchemaError; returns it."""
+    if not isinstance(screen, dict):
+        raise SchemaError("screen: want a table")
+
+    def cmd(k):
+        v = screen.get(k)
+        name = v.get("command") if isinstance(v, dict) else v
+        c = _command(cli, name) if isinstance(name, str) else None
+        if c is None:
+            raise SchemaError(f"screen.{k}: no command {name!r}")
+        return c
+    lst = cmd("list")
+    fields = each_fields(lst)
+    if fields is None or required_args(lst):
+        raise SchemaError("screen.list: its command must reply with each = [...] and need no arguments")
+    key = screen.get("key")
+    if key not in fields:
+        raise SchemaError("screen.key: want a field of the list's records")
+    fields = list(fields)
+    if "refresh" in screen:
+        r = cmd("refresh")
+        rf = each_fields(r)
+        if rf is None or key not in rf or required_args(r):
+            raise SchemaError("screen.refresh: its records need the key field, and it can't need arguments")
+        _text(screen["refresh"].get("label", "") if isinstance(screen["refresh"], dict) else "", "screen.refresh.label", 24)
+        fields += rf
+    cols = screen.get("columns")
+    if not isinstance(cols, list) or not 1 <= len(cols) <= 8:
+        raise SchemaError("screen.columns: want 1-8 columns")
+    for c in cols:
+        if not isinstance(c, dict) or c.get("field") not in fields:
+            raise SchemaError(f"screen.columns: {c.get('field') if isinstance(c, dict) else c!r} is not a field of the rows")
+        _text(c.get("label", ""), "screen.columns.label", 24)
+        if not isinstance(c.get("countdown", False), bool) or c.get("pad", fields[0]) not in fields:
+            raise SchemaError("screen.columns: countdown is true or false; pad names a field")
+    if "add" in screen:
+        cmd("add")
+    for a in screen.get("actions", []):
+        c = _command(cli, a.get("command")) if isinstance(a, dict) else None
+        if c is None:
+            raise SchemaError("screen.actions: each needs a command")
+        arg = a.get("arg")
+        if not any(x["name"] == arg for x in c.get("args", [])) or any(r != arg for r in required_args(c)):
+            raise SchemaError(f"screen.actions: {c['name']} must take {arg} and need nothing else")
+        _text(a.get("label", ""), "screen.actions.label", 24)
+        _template(a.get("confirm", ""), fields, "screen.actions.confirm")
+    _text(screen.get("empty", ""), "screen.empty")
+    return screen
+
+
+def execute(cli, target, name, values, transport, now=None, on_touch=None):
+    """Runs command `name` with `values` {arg: text, or a list for a `many` argument}, as a form
+    gives them. Returns the reply records (a list of dicts) for a command with a reply, else
+    the `done` text. Raises CommandError."""
+    c = _command(cli, name)
+    if c is None:
+        raise CommandError(f"no command {name!r}")
+    got = {}
+    for a in c.get("args", []):
+        v = values.get(a["name"])
+        if a.get("many"):
+            got[a["name"]] = [parse_arg(a, x) for x in (v or [])]
+        elif v not in (None, ""):
+            got[a["name"]] = parse_arg(a, str(v))
+        elif "default" in a:
+            got[a["name"]] = parse_arg(a, str(a["default"]))
+        else:
+            raise CommandError(f"{a.get('label') or a['name']} is needed")
+    r = call(transport, target, encode(c, got, now), c.get("touch", False), on_touch)
+    if not r:
+        raise CommandError("no answer from the app")
+    if r[0] != 0:
+        raise CommandError(cli.get("errors", {}).get(str(r[0]), f"the app said no (status {r[0]})"))
+    reply, data = c.get("reply"), r[1:]
+    if reply is None:
+        shown = {k: (v if isinstance(v, list) else v[1]) for k, v in got.items()}
+        return render(c.get("done", ""), shown) if c.get("done") else ""
+    if "one" in reply:
+        return [decode(reply["one"], data)[0]]
+    recs = []
+    while data:
+        rec, data = decode(reply["each"], data)
+        recs.append(rec)
+    return recs
 
 
 def parse_arg(a, raw):
@@ -395,7 +503,7 @@ def run(cli, target, argv, transport=None, out=print, now=None, on_touch=None, a
             want = [x[1] for x in got[a["name"]]]
             missing = sorted(set(want) - {r[a["filter"]] for r in recs})
             if missing:
-                raise CommandError(f"no {', '.join(missing)}")
+                raise CommandError(f"not found: {', '.join(missing)}")
             recs = [r for r in recs if r[a["filter"]] in want]
     if not recs and reply.get("empty"):
         out(reply["empty"])

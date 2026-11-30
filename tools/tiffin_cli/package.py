@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""App packages (.tfn), tiffin-sdk docs/package-format.md: tiffin-package.json, manifest.bin,
-app.img, app.elf and package.sig, the developer's signature over all four (`cargo tiffin build`).
+"""App packages (.tfn), tiffin-sdk docs/package-format.md (format 3): tiffin-package.json,
+manifest.bin, app.img, app.elf, host.json and host.sig (the computer side, signed for this app
+and version), and package.sig over all six (`cargo tiffin build`).
 """
 import hashlib
 import json
@@ -11,17 +12,18 @@ import tiffinlib
 
 from . import appcli
 
-# what the CLI sets up on the computer for an app that names an adapter (docs/app-commands.md):
-# programs it needs, and how the app is used
+# built-in integrations an app can name instead of commands (docs/app-commands.md): what they
+# need on the computer, and one line on how the app is used
 ADAPTERS = {
     "age-plugin": {"needs": ["age", "age-plugin-tiffin"],
-                   "use": "age files: age -d -i IDENTITY_FILE (age-plugin-tiffin --help)"},
-    "browser": {"needs": [], "use": "websites use it as a security key; nothing to install"},
+                   "use": "Decrypt files with age: age -d -i your-identity.txt (age-plugin-tiffin makes it)"},
+    "browser": {"needs": [], "use": "Websites use it when you sign in with a security key or passkey."},
 }
 
 MAX_PACKAGE = 8 * 1024 * 1024
-FORMAT = 2
-PACKAGE_DOMAIN = b"tiffin.package.v2\0"
+FORMAT = 3
+PACKAGE_DOMAIN = b"tiffin.package.v3\0"
+HOST_DOMAIN = b"tiffin.host.v1\0"
 CODE_DOMAIN = b"tiffin.code.v1\0"
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
@@ -39,12 +41,54 @@ def _ed25519_verify(pubkey, sig, msg):
     try:
         Ed25519PublicKey.from_public_bytes(pubkey).verify(sig, msg)
         return True
-    except InvalidSignature:
+    except (InvalidSignature, ValueError):
         return False
 
 
 def image_code_hash(image):
     return hashlib.sha512(CODE_DOMAIN + image[4:]).digest()
+
+
+def host_message(identity, app_version, host_json):
+    return HOST_DOMAIN + identity + app_version.to_bytes(4, "little") + hashlib.sha512(host_json).digest()
+
+
+def open_host_part(blob, dev_pubkey, identity, app_version):
+    """The computer side the device keeps with an app (`host.sig` || `host.json`), checked
+    against the developer's key for this app and version. Raises PackageError."""
+    if len(blob) < 66:
+        raise PackageError("no host part")
+    sig, host_json = blob[:64], blob[64:]
+    if not _ed25519_verify(dev_pubkey, sig, host_message(identity, app_version, host_json)):
+        raise PackageError("its host part isn't signed by its developer")
+    try:
+        host = json.loads(host_json)
+    except ValueError:
+        raise PackageError("its host part is not JSON")
+    check_host(host)
+    return host
+
+
+def check_host(host):
+    """Raises PackageError unless `host` is a well-formed host.json."""
+    if not isinstance(host, dict) or not isinstance(host.get("title"), str) or not host["title"].strip():
+        raise PackageError("host.json: no title")
+    if len(host["title"]) > 32 or len(host.get("about", "")) > 160:
+        raise PackageError("host.json: title or about too long")
+    if host.get("adapter") not in (None, *ADAPTERS):
+        raise PackageError(f"host.json: an adapter this CLI doesn't know ({host.get('adapter')!r})")
+    ht = host.get("host_tool")
+    if ht is not None and not (isinstance(ht, dict) and isinstance(ht.get("name"), str)):
+        raise PackageError("host.json: bad host_tool")
+    try:
+        if host.get("cli") is not None:
+            appcli.validate(host["cli"])
+        if host.get("screen") is not None:
+            if host.get("cli") is None:
+                raise appcli.SchemaError("a screen needs commands")
+            appcli.validate_screen(host["screen"], host["cli"])
+    except appcli.SchemaError as e:
+        raise PackageError(f"its computer side is malformed ({e})")
 
 
 class Package:
@@ -54,16 +98,18 @@ class Package:
             with zipfile.ZipFile(path) as z:
                 if sum(i.file_size for i in z.infolist()) > MAX_PACKAGE:
                     raise PackageError("larger than a package can be")
-                self.meta_json = z.read("tiffin-package.json")
-                self.manifest_bytes = z.read("manifest.bin")
-                self.image = z.read("app.img")
-                self.elf = z.read("app.elf")
-                self.signature = z.read("package.sig")
+                read = z.read
+                self.meta_json, self.manifest_bytes = read("tiffin-package.json"), read("manifest.bin")
+                self.image, self.elf = read("app.img"), read("app.elf")
+                self.host_json, self.host_sig, self.signature = read("host.json"), read("host.sig"), read("package.sig")
             self.meta = json.loads(self.meta_json)
+            self.host = json.loads(self.host_json)
         except (OSError, KeyError, zipfile.BadZipFile, ValueError) as e:
             raise PackageError(f"not a Tiffin package ({e})")
         if not isinstance(self.meta, dict) or self.meta.get("format") != FORMAT:
-            raise PackageError("unsupported package format (a newer tiffin CLI may read it)")
+            raise PackageError("an unsupported package format (a newer tiffin may read it)")
+        if not isinstance(self.host, dict):
+            raise PackageError("host.json is not a table")
         self.name = self.meta.get("name")
         try:
             self.m = tiffinlib.parse_manifest(self.manifest_bytes)
@@ -76,71 +122,68 @@ class Package:
         self.identity = self.m["identity"]
         self.permissions = self.m["permissions"]
         self.ram = self.m["ram"]
-        self.description = self.meta.get("description", "")
-        ht = self.meta.get("host_tool")
-        self.host_tool = ht if isinstance(ht, dict) and isinstance(ht.get("name"), str) else None
-        # the computer side: declared commands and a standard adapter (signed with the package)
-        self.cli = self.meta.get("cli")
-        self.adapter = self.meta.get("adapter", "")
+        self.title = self.host.get("title") or self.app_id
+        self.about = self.host.get("about", "")
+        self.cli = self.host.get("cli")
+        self.screen = self.host.get("screen")
+        self.adapter = self.host.get("adapter", "")
+        self.host_tool = self.host.get("host_tool")
+
+    def host_part(self):
+        """What the device keeps with the installed app."""
+        return self.host_sig + self.host_json
 
     def check(self):
         """Raises PackageError if the package must not be installed; returns warnings."""
-        warn = []
         if not isinstance(self.name, str) or not NAME_RE.match(self.name):
             raise PackageError(f"bad program name {self.name!r}")
         if not _ed25519_verify(self.developer, self.m["signature"], self.m["message"]):
             raise PackageError("the developer signature on the manifest is invalid")
         if self.image[:4] != b"TFNI" or image_code_hash(self.image) != self.m["code_hash"]:
             raise PackageError("app.img is not the code the developer signed")
-        msg = PACKAGE_DOMAIN + b"".join(hashlib.sha512(x).digest()
-                                        for x in (self.meta_json, self.manifest_bytes, self.image, self.elf))
+        msg = PACKAGE_DOMAIN + b"".join(hashlib.sha512(x).digest() for x in (
+            self.meta_json, self.manifest_bytes, self.image, self.elf, self.host_json, self.host_sig))
         if len(self.signature) != 64 or not _ed25519_verify(self.developer, self.signature, msg):
             raise PackageError("the package signature is invalid (its contents changed after signing)")
+        if not _ed25519_verify(self.developer, self.host_sig, host_message(self.identity, self.app_version, self.host_json)):
+            raise PackageError("host.sig is not the developer's signature over host.json")
         if (self.meta.get("app_id") != self.app_id or self.meta.get("app_version") != self.app_version
                 or self.meta.get("ram") != self.ram):
             raise PackageError("tiffin-package.json does not match the signed manifest")
         if self.permissions & tiffinlib.SYSTEM_PERMS:
             raise PackageError("asks for system permissions, which only the firmware's own apps have")
-        if self.cli is not None:
-            try:
-                appcli.validate(self.cli)
-            except appcli.SchemaError as e:
-                raise PackageError(f"its commands for the computer are malformed ({e})")
-        if not isinstance(self.adapter, str):
-            raise PackageError("bad adapter")
-        if self.adapter and self.adapter not in ADAPTERS:
-            warn.append(f"works through {self.adapter!r}, which this tiffin CLI doesn't know (a newer one may)")
-        return warn
+        if len(self.host_part()) > tiffinlib.MAX_HOST_PART:
+            raise PackageError("its host part is too large")
+        check_host(self.host)
+        return []
 
     def facts(self):
-        """[(label, text)] describing the package, for people deciding whether to install it."""
-        f = [("app", f"{self.app_id} {self.version}")]
-        if self.description:
-            f.append(("about", self.description))
-        f += [("developer", f"{self.developer[:8].hex()}  (key {self.developer.hex()})"),
-              ("identity", self.identity[:8].hex()),
-              ("ram", f"at most {self.ram // 1024} KiB on the device")]
+        """[(label, text)] for people deciding whether to install it."""
+        f = [("App", f"{self.title} {self.version}")]
+        if self.about:
+            f.append(("About", self.about))
+        f.append(("Developer", self.developer[:8].hex()))
         names = tiffinlib.perm_names(self.permissions)
-        f.append(("permissions", ", ".join(names) or "none"))
-        f += [("", f"{n}: {tiffinlib.PERM_HELP.get(n, 'unknown permission')}") for n in names]
-        if self.cli:
-            f.append(("commands", f"tiffin {self.cli['name']} " + "|".join(c["name"] for c in self.cli["commands"])
-                      + " (set up by install; nothing to download)"))
+        f.append(("It can", "; ".join(tiffinlib.PERM_HELP.get(n, n) for n in names) or "nothing special"))
+        f.append(("Memory", f"up to {self.ram // 1024} KiB"))
         if self.adapter in ADAPTERS:
-            f.append(("works with", ADAPTERS[self.adapter]["use"]))
+            f.append(("Use", ADAPTERS[self.adapter]["use"]))
+        elif self.cli:
+            f.append(("Use", f"in the Tiffin app, or: tiffin {self.cli['name']} help"))
         if self.host_tool:
-            f.append(("host tool", host_tool_line(self.host_tool)))
+            f.append(("Needs", host_tool_line(self.host_tool)))
+        f.append(("Id", self.app_id))
         return f
 
     def describe(self, out=print):
         for label, text in self.facts():
-            out(f"  {label:12} {text}" if label else f"    {text}")
+            out(f"  {label:10} {text}")
 
 
 def host_tool_line(h):
     s = h["name"]
     if h.get("install"):
-        s += f"  (get it: {h['install']})"
+        s += f" (get it: {h['install']})"
     if h.get("url"):
-        s += f"  {h['url']}"
+        s += f" {h['url']}"
     return s

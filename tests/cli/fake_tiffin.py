@@ -33,7 +33,7 @@ def load():
         with open(os.environ["FAKE_STATE"]) as fh:
             return json.load(fh)
     except FileNotFoundError:
-        return {"apps": FIRMWARE, "upload": "", "owner": None, "challenge": None, "store": [None, None, None],
+        return {"apps": FIRMWARE, "upload": "", "owners": [], "challenge": None, "store": [None, None, None],
                 "master": None, "origin": 0, "setup": None, "pending": None, "data": INITIAL_DATA.hex(),
                 "export": None, "import": None}
 
@@ -41,6 +41,11 @@ def load():
 def save(st):
     with open(os.environ["FAKE_STATE"], "w") as fh:
         json.dump(st, fh)
+
+
+def owned(st, sig, msg):
+    """Signed by one of the paired computers."""
+    return any(verify(bytes.fromhex(k), sig, msg) for k in st["owners"])
 
 
 def verify(pk, sig, msg):
@@ -113,12 +118,12 @@ def setup_op(st, op, body):
     s, st["setup"], st["pending"] = st["setup"], None, None  # single use
     if s is None:
         return store_err(8)
-    if not st["owner"]:
+    if not st["owners"]:
         return store_err(2)
-    owner, ch, dev = bytes.fromhex(st["owner"]), bytes.fromhex(s["challenge"]), bytes.fromhex(s["public"])
+    ch, dev = bytes.fromhex(s["challenge"]), bytes.fromhex(s["public"])
     if op == 0x1e:
         msg = b"tiffin.owner.v1\0\x04" + ch + hashlib.sha512(b"tiffin.reset.v1").digest()
-        if len(body) != 64 or not verify(owner, body, msg):
+        if len(body) != 64 or not owned(st, body, msg):
             return store_err(1)
         st["master"], st["origin"], st["data"] = None, 0, bytes(DATA_LEN).hex()
         return b"\x00"
@@ -127,7 +132,7 @@ def setup_op(st, op, body):
     mode, n, host, sealed, sig = body[0], body[1], body[2:34], body[34:82], body[82:146]
     ok_len = 16 <= n <= 32 and n % 4 == 0
     signed = bytes([mode, n]) + host + dev + (sealed[:n + 16] if mode == 2 and ok_len else b"")
-    if not verify(owner, sig, b"tiffin.owner.v1\0\x03" + ch + hashlib.sha512(signed).digest()):
+    if not owned(st, sig, b"tiffin.owner.v1\0\x03" + ch + hashlib.sha512(signed).digest()):
         return store_err(1)
     if st["origin"]:
         return store_err(12)
@@ -165,9 +170,9 @@ def backup_op(st, op, body):
         ch = challenge()
         if ch is None:
             return store_err(8)
-        if not st["owner"]:
+        if not st["owners"]:
             return store_err(2)
-        if not verify(bytes.fromhex(st["owner"]), sig, b"tiffin.owner.v1\0" + bytes([op_byte]) + ch + digest):
+        if not owned(st, sig, b"tiffin.owner.v1\0" + bytes([op_byte]) + ch + digest):
             return store_err(1)
         return None
 
@@ -247,7 +252,8 @@ def router(st, p):
         return backup_op(st, op, body)
     up = bytes.fromhex(st["upload"])
     if op == 0x10:
-        st["upload"] = "00" * struct.unpack("<I", body[:4])[0]
+        total, image_len = struct.unpack("<II", body[:8])
+        st["upload"], st["upload_image"] = "00" * total, image_len
         return b"\x00"
     if op == 0x11:
         off = struct.unpack("<I", body[:4])[0]
@@ -256,7 +262,7 @@ def router(st, p):
         st["upload"] = up.hex()
         return b"\x00"
     if op == 0x12:
-        return start(st, up, body)
+        return start(st, up[:st.get("upload_image", len(up))], body)
     if op == 0x13:
         hit = [a for a in st["apps"] if a["pid"] == body[0] and a["runtime"]]
         if not hit:
@@ -267,18 +273,39 @@ def router(st, p):
         st["challenge"] = os.urandom(32).hex()
         return b"\x00" + bytes.fromhex(st["challenge"])
     if op == 0x19:
-        return b"\x00" + bytes([1 if st["owner"] else 0, 0, 0, 0]) + bytes.fromhex(st["owner"] or "00" * 32)
-    if op == 0x18:
-        if st["owner"]:
-            return store_err(3)
-        st["owner"] = body[:32].hex()
+        return b"\x00" + bytes([len(st["owners"]), 0, 0, 0]) + b"".join(bytes.fromhex(k) for k in st["owners"])
+    if op == 0x18:  # pair: the device waits for a hold of PB1 (always given here)
+        if st.get("no_touch"):
+            return b"\x08"
+        key = body[:32].hex()
+        if key not in st["owners"]:
+            if len(st["owners"]) >= 4:
+                return store_err(6)
+            st["owners"].append(key)
+        return b"\x00"
+    if op == 0x25:  # unpair
+        key, sig = body[:32], body[32:96]
+        ch, st["challenge"] = st["challenge"], None
+        if ch is None:
+            return store_err(8)
+        if not owned(st, sig, b"tiffin.owner.v1\0\x07" + bytes.fromhex(ch) + hashlib.sha512(key).digest()):
+            return store_err(1)
+        if key.hex() not in st["owners"]:
+            return store_err(11)
+        st["owners"].remove(key.hex())
         return b"\x00"
     if op == 0x17:
         return b"\x00" + "".join(
-            f"{i} {s['app_id']} {s['version']} {s['identity']} {s['dev']} {len(s['image']) // 2}\n"
+            f"{i} {s['app_id']} {s['version']} {s['identity']} {s['dev']} {s['image_len']} {s['host_len']}\n"
             for i, s in enumerate(st["store"]) if s).encode()
+    if op == 0x26:  # read a stored app's bytes (image, then host part)
+        s = st["store"][body[0]] if body[0] < 3 else None
+        if s is None:
+            return store_err(11)
+        off = struct.unpack("<I", body[1:5])[0]
+        return b"\x00" + bytes.fromhex(s["image"])[off:off + 3072]
     if op in (0x14, 0x16):
-        if not st["owner"]:
+        if not st["owners"]:
             return store_err(2)
         ch, st["challenge"] = st["challenge"], None  # single use
         if ch is None:
@@ -286,10 +313,12 @@ def router(st, p):
         if op == 0x14:
             sig, man = body[:64], body[64:304]
             msg = b"tiffin.owner.v1\0\x01" + bytes.fromhex(ch) + hashlib.sha512(man + up).digest()
-            if not verify(bytes.fromhex(st["owner"]), sig, msg):
+            if not owned(st, sig, msg):
                 return store_err(1)
             m = manifest(man)
-            if not m["ok"] or m["perms"] & 0xFF00 or hashlib.sha512(b"tiffin.code.v1\0" + up[4:]).digest() != m["code"]:
+            image_len = st.get("upload_image", len(up))
+            code = hashlib.sha512(b"tiffin.code.v1\0" + up[4:image_len]).digest()
+            if not m["ok"] or m["perms"] & 0xFF00 or code != m["code"]:
                 return store_err(4)
             old = [i for i, s in enumerate(st["store"]) if s and s["identity"] == m["identity"].hex()]
             if old and st["store"][old[0]]["version"] > m["version"]:
@@ -298,13 +327,14 @@ def router(st, p):
             if not free:
                 return store_err(6)
             st["store"][free[0]] = {"app_id": m["app_id"], "version": m["version"], "identity": m["identity"].hex(),
-                                    "dev": m["dev"][:8].hex(), "image": up.hex(), "manifest": man.hex()}
+                                    "dev": m["dev"].hex(), "image": up.hex(), "manifest": man.hex(),
+                                    "image_len": image_len, "host_len": len(up) - image_len}
             for i in old:
                 st["store"][i] = None
             return b"\x00"
         ident, sig = body[:32], body[32:96]
         msg = b"tiffin.owner.v1\0\x02" + bytes.fromhex(ch) + hashlib.sha512(ident).digest()
-        if not verify(bytes.fromhex(st["owner"]), sig, msg):
+        if not owned(st, sig, msg):
             return store_err(1)
         hit = [i for i, s in enumerate(st["store"]) if s and s["identity"] == ident.hex()]
         if not hit:

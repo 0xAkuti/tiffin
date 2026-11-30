@@ -14,7 +14,7 @@ import zipfile
 import tiffinlib
 
 from .errors import TiffinError
-from .package import FORMAT, PACKAGE_DOMAIN
+from .package import FORMAT, PACKAGE_DOMAIN, host_message
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 IMAGE = "tiffin-xous-build:1.98.1-2"
@@ -72,9 +72,13 @@ def package(name, out, key_path=None):
     meta = json.dumps({"format": FORMAT, "name": name, "app_id": m["app_id"], "version": str(m["version"]),
                        "app_version": m["version"], "ram": m["ram"], "built_with": "tiffin dev package"},
                       indent=1).encode()
-    sig = key.sign(PACKAGE_DOMAIN + b"".join(hashlib.sha512(x).digest() for x in (meta, manifest, image, elf_bytes)))
+    title = name.replace("tiffin-", "").replace("-", " ").capitalize()
+    host_json = json.dumps({"title": title, "about": "A Tiffin demo app (development only)."}).encode()
+    host_sig = key.sign(host_message(m["identity"], m["version"], host_json))
+    sig = key.sign(PACKAGE_DOMAIN + b"".join(hashlib.sha512(x).digest()
+                                             for x in (meta, manifest, image, elf_bytes, host_json, host_sig)))
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         for n, d in (("tiffin-package.json", meta), ("manifest.bin", manifest), ("app.img", image),
-                     ("app.elf", elf_bytes), ("package.sig", sig)):
+                     ("app.elf", elf_bytes), ("host.json", host_json), ("host.sig", host_sig), ("package.sig", sig)):
             z.writestr(n, d)
     return out
