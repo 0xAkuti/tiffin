@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""tiffin-totp: TOTP codes from a Dabao (docs/totp.md).
+"""tiffin-totp: TOTP codes from a Dabao (docs/totp.md). Now `tiffin totp`, which this forwards to.
 
     tiffin-totp add NAME SECRET [--digits 6] [--period 30] [--algo sha1|sha256|sha512]
     tiffin-totp add NAME --uri 'otpauth://totp/...'
@@ -9,15 +9,9 @@
     tiffin-totp remove NAME             touch PB1 when asked
     tiffin-totp import                  accounts from tiffin-totp 1.0 ($TIFFIN_HOME/totp.json)
 
-SECRET is the base32 key a service shows when you set up two-factor login. The accounts live on
-the device, sealed so that only its TOTP app can open them: any computer with this tool gets
-the codes, and nothing secret is kept here. The current time comes from this computer, because
-the Dabao has no battery-backed clock; the device refuses a time more than a minute away from
-the one it was first given since it started (replug it after changing the clock).
-
-The TOTP app is pinned by identity on first use ($TIFFIN_HOME/totp.json). If two apps claim
-io.github.0xakuti.tiffin.totp, set TIFFIN_TOTP_TARGET=io.github.0xakuti.tiffin.totp@<identity prefix>
-once (see `tiffin list`).
+The commands come with the TOTP app (`tiffin install totp`, or `tiffin sync` on a computer where
+the app is already on the device): `tiffin totp help`. This program adds two things to them:
+`--uri` (an otpauth:// link instead of the secret) and `import` (accounts kept by tiffin-totp 1.0).
 """
 import base64
 import json
@@ -159,10 +153,6 @@ class App:
         print(f"tiffin-totp: pinned {APP_ID} identity {ident[:8].hex()}", file=sys.stderr)
         return self.st["app"]
 
-    def add(self, name, algo, digits, period, secret):
-        rec = bytes([algo, digits]) + struct.pack("<H", period) + secret
-        self.call(self.target(), bytes([OP_ADD]) + name_bytes(name) + rec)
-
     def import_blob(self, name, blob):
         self.call(self.target(), bytes([OP_IMPORT]) + name_bytes(name) + blob)
 
@@ -171,19 +161,6 @@ class App:
         r = self.call(self.target(), bytes([OP_LIST]))
         return [(n, ALGO_NAMES.get(t[0], "?"), t[1], struct.unpack("<H", t[2:])[0]) for n, t in entries(r, 4)]
 
-    def codes(self, when=None):
-        """[(name, code, seconds left)] for all accounts; asks for a touch."""
-        t = int(time.time() if when is None else when)
-        r = self.call(self.target(), bytes([OP_CODES]) + struct.pack("<Q", t), touch=True)
-        out = []
-        for n, tail in entries(r, 7):
-            code, digits, left = struct.unpack("<IBH", tail)
-            out.append((n, f"{code:0{digits}d}", left))
-        return out
-
-    def remove(self, name):
-        self.call(self.target(), bytes([OP_REMOVE]) + name_bytes(name), touch=True)
-
 
 def hint_import(st):
     if st.get("accounts"):
@@ -191,69 +168,33 @@ def hint_import(st):
               "run `tiffin-totp import`", file=sys.stderr)
 
 
-def cmd_add(args):
-    if not args:
-        die("usage: tiffin-totp add NAME SECRET|--uri URI [--digits N] [--period S] [--algo A]")
-    name, rest = args[0], args[1:]
-    name_bytes(name)
-    opts = {"digits": 6, "period": 30, "algo": "sha1"}
-    secret = None
+def translate_add(args):
+    """`add NAME --uri URI ...` as `add NAME SECRET --digits --period --algo`."""
+    out, rest = [], list(args)
     while rest:
         a = rest.pop(0)
         if a == "--uri":
-            opts.update(parse_uri(rest.pop(0)))
-            secret = opts.pop("secret")
-        elif a in ("--digits", "--period", "--algo"):
-            v = rest.pop(0)
-            opts[a[2:]] = v.lower() if a == "--algo" else int(v)
+            if not rest:
+                die("--uri needs an otpauth:// link")
+            u = parse_uri(rest.pop(0))
+            out += [base64.b32encode(u["secret"]).decode().rstrip("="), "--digits", str(u["digits"]),
+                    "--period", str(u["period"]), "--algo", u["algo"]]
         elif a == "--issuer":
             rest.pop(0)  # tiffin-totp 1.0 kept it; the name says enough
-        elif secret is None:
-            secret = b32decode(a)
         else:
-            die(f"unexpected {a}")
-    if secret is None:
-        die("no secret")
-    if opts["algo"] not in ALGOS or not 6 <= opts["digits"] <= 8 or not 1 <= opts["period"] <= 65535:
-        die("unsupported parameters")
-    if not 1 <= len(secret) <= 64:
-        die("secret must be 1-64 bytes")
-    st = load()
-    App(st).add(name, ALGOS[opts["algo"]], opts["digits"], opts["period"], secret)
-    print(f"added {name}: kept on the device; nothing is stored here")
-    hint_import(st)
+            out.append(a)
+    # the name first, then the secret: `add NAME --uri URI` puts the options after the name
+    return out
 
 
-def cmd_code(args):
-    st = load()
-    hint_import(st)
-    codes = App(st).codes()
-    if not codes:
-        die("no accounts on the device (tiffin-totp add)")
-    want = set(args)
-    missing = want - {n for n, _, _ in codes}
-    if missing:
-        die(f"no account {', '.join(sorted(missing))}")
-    for n, code, left in codes:
-        if not want or n in want:
-            print(f"{n:24} {code}  ({left:2d}s)")
-
-
-def cmd_list(args):
-    st = load()
-    app = App(st)
-    accounts = app.list()
-    print(f"app: {app.target()}")
-    for n, algo, digits, period in accounts:
-        print(f"{n:24} {algo} {digits} digits / {period}s")
-    hint_import(st)
-
-
-def cmd_remove(args):
-    if len(args) != 1:
-        die("usage: tiffin-totp remove NAME")
-    App(load()).remove(args[0])
-    print(f"removed {args[0]}")
+def forward(argv):
+    from tiffin_cli import cli
+    _, rec = cli.app_by_command("totp")
+    if rec is None:
+        die("this computer isn't set up for the TOTP app yet: run `tiffin sync` "
+            "(or `tiffin install totp` if it isn't on the device)")
+    hint_import(load())
+    cli.main(["totp"] + argv)
 
 
 def cmd_import(args):
@@ -276,11 +217,13 @@ def cmd_import(args):
 
 
 def main():
-    cmds = {"add": cmd_add, "code": cmd_code, "list": cmd_list, "remove": cmd_remove, "import": cmd_import}
-    if len(sys.argv) < 2 or sys.argv[1] not in cmds:
+    if len(sys.argv) < 2 or sys.argv[1] not in ("add", "code", "list", "remove", "import"):
         sys.exit(__doc__)
     try:
-        cmds[sys.argv[1]](sys.argv[2:])
+        if sys.argv[1] == "import":
+            return cmd_import(sys.argv[2:])
+        args = sys.argv[2:]
+        forward([sys.argv[1]] + (translate_add(args) if sys.argv[1] == "add" else args))
     except (RuntimeError, OSError) as e:
         die(str(e))
 
