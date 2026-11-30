@@ -291,7 +291,7 @@ class SetupTest(unittest.TestCase):
         self.tiffin("setup", "--import", "--yes", stdin=self.PHRASE + "\n")
         self.assertIn("erased", self.tiffin("reset", "--yes"))
         d = self.device()
-        self.assertEqual((d["origin"], d["master"], d["data"]), (0, None, ""))
+        self.assertEqual((d["origin"], d["master"], set(bytes.fromhex(d["data"]))), (0, None, {0}))
         self.tiffin("setup", "--no-words", "--yes")
         self.assertIn("no recovery words", self.tiffin("setup", "status"))
 
@@ -336,6 +336,52 @@ class SetupTest(unittest.TestCase):
         tiffinlib.SetupSession(t).reset(key.sign)
         with self.assertRaisesRegex(RuntimeError, "out of sequence"):
             s.setup(tiffinlib.SETUP_NO_WORDS, key.sign)  # the session was used
+
+
+    def set_data(self, data):
+        st = self.device()
+        st["data"] = data.hex()
+        (self.tmp / "device.json").write_text(json.dumps(st))
+
+    def test_backup_and_restore(self):
+        self.tiffin("setup", "--import", "--yes", stdin=self.PHRASE + "\n")
+        before = bytes.fromhex(self.device()["data"])
+        path = self.tmp / "app-data.tfb"
+        self.assertIn("same recovery words", self.tiffin("backup", str(path)))
+        file = path.read_bytes()
+        self.assertEqual(oct(path.stat().st_mode & 0o777), "0o600")
+        self.assertEqual(len(file), 28 + 64 * 1040)
+        self.assertNotIn(before[:64], file, "sealed, not the region as is")
+        self.assertIn("exists", self.tiffin("backup", str(path), ok=False))
+        self.set_data(bytes(0x10000))
+        self.assertIn("restored", self.tiffin("restore", str(path), "--yes"))
+        self.assertEqual(bytes.fromhex(self.device()["data"]), before)
+
+    def test_restore_refuses_other_devices_and_damage(self):
+        self.tiffin("setup", "--import", "--yes", stdin=self.PHRASE + "\n")
+        path = self.tmp / "b.tfb"
+        self.tiffin("backup", str(path))
+        file = bytearray(path.read_bytes())
+        file[28 + 5 * 1040 + 3] ^= 1
+        bad = self.tmp / "bad.tfb"
+        bad.write_bytes(file)
+        self.assertIn("doesn't open on this device", self.tiffin("restore", str(bad), "--yes", ok=False))
+        (self.tmp / "short.tfb").write_bytes(path.read_bytes()[:-1])
+        self.assertIn("cut short", self.tiffin("restore", str(self.tmp / "short.tfb"), "--yes", ok=False))
+        # the same words on a new device open it; other words don't
+        self.tiffin("reset", "--yes")
+        self.tiffin("setup", "--no-words", "--yes")
+        self.assertIn("doesn't open on this device", self.tiffin("restore", str(path), "--yes", ok=False))
+        self.tiffin("reset", "--yes")
+        self.tiffin("setup", "--import", "--yes", stdin=self.PHRASE + "\n")
+        self.tiffin("restore", str(path), "--yes")
+
+    def test_backup_needs_the_owner_and_keys(self):
+        self.tiffin("setup", "--no-words", "--yes")
+        self.tiffin("reset", "--yes")
+        self.assertIn("no keys yet", self.tiffin("backup", str(self.tmp / "x"), ok=False))
+        (self.tmp / "home" / "owner.key").write_bytes(b"\x02" * 32)
+        self.assertIn("only the device's owner", self.tiffin("backup", str(self.tmp / "x"), ok=False))
 
 
 class Bip39Test(unittest.TestCase):

@@ -18,6 +18,9 @@ Device and setup
                                       once (--new), takes yours (--import), or keeps none
                                       (--no-words). `tiffin setup status` says which
     tiffin reset                         erase the device's keys and all app data (for a new setup)
+    tiffin backup FILE                   save all app data (passkeys, PIN, TOTP accounts), sealed:
+                                      only this device, or one set up with its words, opens it
+    tiffin restore FILE                  put a backup's app data back (replaces what is there)
     tiffin doctor                        find the device and check everything this CLI needs
     tiffin owner [show|init|enroll]      the owner key that signs app store changes (install
                                       sets it up the first time)
@@ -411,10 +414,7 @@ def cmd_reset(args):
         die("usage: tiffin reset [--yes]")
     t = transport()
     origin = device_call(tiffinlib.setup_status, t)
-    key = owner_key()
-    enrolled, cur = device_call(tiffinlib.owner_info, t)
-    if not enrolled or cur != owner_pub(key):
-        die("only the device's owner can reset it (tiffin owner show)")
+    key = owner_of_device(t)
     print(f"The device's keys: {tiffinlib.ORIGINS.get(origin, origin)}.")
     print("A reset erases them and all app data: passkeys and the FIDO PIN, TOTP accounts, and every")
     print("app's keys (age identities, security-key logins). Installed apps and the owner stay.")
@@ -432,6 +432,57 @@ def cmd_reset(args):
     device_call(s.reset, key.sign)
     print("tiffin: keys and app data erased. Unplug the device and plug it back in so the apps start")
     print("fresh, then run `tiffin setup`.")
+
+
+def owner_of_device(t):
+    key = owner_key()
+    enrolled, cur = device_call(tiffinlib.owner_info, t)
+    if not enrolled or cur != owner_pub(key):
+        die("only the device's owner can do this (tiffin owner show)")
+    return key
+
+
+def cmd_backup(args):
+    rest, opts = split_opts(args, ("--force",))
+    if len(rest) != 1:
+        die("usage: tiffin backup FILE [--force]")
+    path = rest[0]
+    if os.path.exists(path) and "--force" not in opts:
+        die(f"{path} exists (--force replaces it)")
+    t = transport()
+    key = owner_of_device(t)
+    origin = device_call(tiffinlib.setup_status, t)
+    data = device_call(tiffinlib.backup_device, t, key.sign)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(data)
+    print(f"tiffin: app data saved to {path} ({len(data) // 1024} KiB, sealed).")
+    if origin in (2, 3):
+        print("     It opens only on this device, or on one set up with the same recovery words.")
+    else:
+        print("     It opens only on this device: it has no recovery words, so a lost device takes it along.")
+    print("     Passkeys made after now are not in it; restoring it brings back today's PIN retry count.")
+
+
+def cmd_restore(args):
+    rest, opts = split_opts(args, ("--yes",))
+    if len(rest) != 1:
+        die("usage: tiffin restore FILE [--yes]")
+    try:
+        with open(rest[0], "rb") as fh:
+            data = fh.read(4 << 20)
+        tiffinlib.backup_parse(data)
+    except (OSError, RuntimeError) as e:
+        die(f"{rest[0]}: {e}")
+    t = transport()
+    key = owner_of_device(t)
+    print("Restoring replaces all app data on the device with the backup's: passkeys, the FIDO PIN and")
+    print("its retry count, TOTP accounts. Anything added since the backup is lost.")
+    if not confirm("Restore it?", "--yes" in opts):
+        die("cancelled")
+    touch_prompt()
+    device_call(tiffinlib.restore_device, t, data, key.sign)
+    print("tiffin: app data restored. Unplug the device and plug it back in so the apps read it again.")
 
 
 # --- commands: apps ---
@@ -953,7 +1004,7 @@ COMMANDS = {"list": cmd_list, "search": cmd_search, "info": cmd_info, "install":
             "update": cmd_update, "remove": cmd_remove, "owner": cmd_owner, "index": cmd_index,
             "doctor": cmd_doctor, "send": cmd_send, "unload": cmd_unload, "package": cmd_package,
             "init": cmd_init, "load": cmd_load, "keep": cmd_keep, "forget": cmd_forget,
-            "setup": cmd_setup, "reset": cmd_reset}
+            "setup": cmd_setup, "reset": cmd_reset, "backup": cmd_backup, "restore": cmd_restore}
 
 
 def main(argv=None):

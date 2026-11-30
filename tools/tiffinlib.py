@@ -366,8 +366,10 @@ STORE_STATUS = {1: "not signed by the enrolled owner key", 2: "no owner enrolled
                 5: "an older version than the one stored", 6: "the store is full", 7: "bad input",
                 8: "out of sequence", 9: "the image written is not the one signed", 10: "RRAM write failed",
                 11: "not in the store", 12: "the device is already set up (`tiffin reset` erases it first)",
-                13: "not confirmed: the phrase was dropped; start the setup again"}
-OWNER_PERSIST, OWNER_REMOVE, OWNER_SETUP, OWNER_RESET = 1, 2, 3, 4
+                13: "not confirmed: the phrase was dropped; start the setup again",
+                14: "the device has no keys yet (tiffin setup)",
+                15: "the backup doesn't open on this device: it is from another device or another setup, or damaged"}
+OWNER_PERSIST, OWNER_REMOVE, OWNER_SETUP, OWNER_RESET, OWNER_BACKUP, OWNER_RESTORE = 1, 2, 3, 4, 5, 6
 
 
 def owner_message(op, challenge, digest):
@@ -509,3 +511,52 @@ def _setup_call(transport, payload, timeout=TIMEOUT):
     if not r or r[0] != 0:
         raise RuntimeError(f"device setup: {MGR_STATUS.get(r[0] if r else -1, 'no answer')}")
     return r[1:]
+
+
+# --- app data backup (docs/recovery.md) ---
+
+MGR_BACKUP_BEGIN, MGR_BACKUP_READ, MGR_RESTORE_BEGIN, MGR_RESTORE_WRITE, MGR_RESTORE_COMMIT = 0x20, 0x21, 0x22, 0x23, 0x24
+BACKUP_HEADER, BACKUP_CHUNK = 28, 1024 + 16
+
+
+def backup_parse(data):
+    """Chunk count of a backup file, or raises RuntimeError."""
+    if len(data) < BACKUP_HEADER or data[:4] != b"TFNB":
+        raise RuntimeError("not a Tiffin backup file")
+    version, count, chunk = struct.unpack_from("<HHH", data, 4)
+    if version != 1 or chunk + 16 != BACKUP_CHUNK or len(data) != BACKUP_HEADER + count * BACKUP_CHUNK:
+        raise RuntimeError("a Tiffin backup of another version, or cut short")
+    return count
+
+
+def backup_device(transport, sign):
+    """The device's app data, sealed for this device (and its recovery words): the file's bytes."""
+    s = SetupSession(transport)
+    sig = sign(owner_message(OWNER_BACKUP, s.challenge, hashlib.sha512(b"tiffin.backup.v1").digest()))
+    header = _setup_call(transport, bytes([MGR_BACKUP_BEGIN]) + sig)[:BACKUP_HEADER]
+    count = struct.unpack_from("<H", header, 6)[0]
+    out = [header]
+    for r in transport.request_many([(ROUTER, bytes([MGR_BACKUP_READ]) + struct.pack("<H", i)) for i in range(count)]):
+        if r[:1] != b"\x00" or len(r) != 1 + BACKUP_CHUNK:
+            raise RuntimeError(f"backup: {MGR_STATUS.get(r[0] if r else -1, 'bad answer')}")
+        out.append(r[1:])
+    data = b"".join(out)
+    backup_parse(data)
+    return data
+
+
+def restore_device(transport, data, sign):
+    """Replaces the device's app data with a backup's (the device asks for a touch)."""
+    count = backup_parse(data)
+    _setup_call(transport, bytes([MGR_RESTORE_BEGIN]) + data[:BACKUP_HEADER])
+    reqs = [(ROUTER, bytes([MGR_RESTORE_WRITE]) + struct.pack("<H", i) +
+             data[BACKUP_HEADER + i * BACKUP_CHUNK:BACKUP_HEADER + (i + 1) * BACKUP_CHUNK]) for i in range(count)]
+    for r in transport.request_many(reqs):
+        if r[:1] == b"\x07" and len(r) == 5:
+            code = struct.unpack("<I", r[1:5])[0]
+            raise RuntimeError(f"restore: {STORE_STATUS.get(code, f'error {code}')}")
+        if r[:1] != b"\x00":
+            raise RuntimeError(f"restore: {MGR_STATUS.get(r[0] if r else -1, 'no answer')}")
+    s = SetupSession(transport)
+    sig = sign(owner_message(OWNER_RESTORE, s.challenge, hashlib.sha512(data).digest()))
+    _setup_call(transport, bytes([MGR_RESTORE_COMMIT]) + sig, TOUCH_TIMEOUT)

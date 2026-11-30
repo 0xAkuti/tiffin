@@ -5,8 +5,8 @@ manager (upload, start, unload) and the owner-signed app store, with the device'
 (manifest and owner signatures, code hash, system permissions, rollback, three slots). State
 lives in $FAKE_STATE (JSON) between calls. Apps answer op 1 with b"\\0hello".
 
-Device setup (keystore `setup.rs`) too: every setup and reset is treated as touched; the
-master it would keep is in the state for tests to compare.
+Device setup and app data backup (keystore `setup.rs`, `backup.rs`) too: every setup, reset and
+restore is treated as touched; the master it would keep is in the state for tests to compare.
 """
 import hashlib
 import json
@@ -23,13 +23,19 @@ FIRMWARE = [{"pid": 8, "app_id": "io.github.0xakuti.tiffin.dabao-console", "vers
              "identity": "2b77a6c74bd780c9" + "0" * 48, "dev": "f8d612f1838b9601", "runtime": False}]
 
 
+DATA_LEN, CHUNK = 0x10000, 1024
+# app data before any test changes it: some "records" and blank slots
+INITIAL_DATA = (b"TFND" + bytes(range(256)) * 2)[:DATA_LEN // 2].ljust(DATA_LEN, b"\0")
+
+
 def load():
     try:
         with open(os.environ["FAKE_STATE"]) as fh:
             return json.load(fh)
     except FileNotFoundError:
         return {"apps": FIRMWARE, "upload": "", "owner": None, "challenge": None, "store": [None, None, None],
-                "master": None, "origin": 0, "setup": None, "pending": None, "data": "records"}
+                "master": None, "origin": 0, "setup": None, "pending": None, "data": INITIAL_DATA.hex(),
+                "export": None, "import": None}
 
 
 def save(st):
@@ -110,7 +116,7 @@ def setup_op(st, op, body):
         msg = b"tiffin.owner.v1\0\x04" + ch + hashlib.sha512(b"tiffin.reset.v1").digest()
         if len(body) != 64 or not verify(owner, body, msg):
             return store_err(1)
-        st["master"], st["origin"], st["data"] = None, 0, ""
+        st["master"], st["origin"], st["data"] = None, 0, bytes(DATA_LEN).hex()
         return b"\x00"
     if op != 0x1c or len(body) != 146:
         return b"\x01"
@@ -142,6 +148,85 @@ def setup_op(st, op, body):
     return store_err(7)
 
 
+def backup_op(st, op, body):
+    """0x20-0x24: as keystore backup.rs (touch assumed)."""
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCMSIV
+    key = hkdf(b"tiffin.backup.v1\0\x01", bytes.fromhex(st["master"])) if st["master"] else None
+
+    def challenge():
+        s, st["setup"], st["pending"] = st["setup"], None, None
+        return bytes.fromhex(s["challenge"]) if s else None
+
+    def signed(op_byte, digest, sig):
+        ch = challenge()
+        if ch is None:
+            return store_err(8)
+        if not st["owner"]:
+            return store_err(2)
+        if not verify(bytes.fromhex(st["owner"]), sig, b"tiffin.owner.v1\0" + bytes([op_byte]) + ch + digest):
+            return store_err(1)
+        return None
+
+    count = DATA_LEN // CHUNK
+    if op == 0x20:
+        st["export"] = st["import"] = None
+        err = signed(5, hashlib.sha512(b"tiffin.backup.v1").digest(), body[:64])
+        if err:
+            return err
+        if key is None:
+            return store_err(14)
+        bid = os.urandom(16)
+        header = b"TFNB" + struct.pack("<HHHH", 1, count, CHUNK, 0) + bid
+        data = bytes.fromhex(st["data"])
+        st["export"] = (header + b"".join(
+            AESGCMSIV(key).encrypt(bid[:8] + struct.pack("<I", i), data[i * CHUNK:(i + 1) * CHUNK],
+                                   header + struct.pack("<H", i)) for i in range(count))).hex()
+        return b"\x00" + header
+    if op == 0x21:
+        i = struct.unpack("<H", body[:2])[0]
+        if not st["export"] or i >= count:
+            return store_err(8)
+        e = bytes.fromhex(st["export"])
+        return b"\x00" + e[28 + i * 1040:28 + (i + 1) * 1040]
+    if op == 0x22:
+        st["export"] = None
+        h = body[:28]
+        if h[:4] != b"TFNB" or struct.unpack_from("<HHHH", h, 4) != (1, count, CHUNK, 0):
+            st["import"] = None
+            return store_err(7)
+        if key is None:
+            return store_err(14)
+        st["import"] = {"file": h.hex(), "next": 0}
+        return b"\x00"
+    if op == 0x23:
+        m, i = st["import"], struct.unpack("<H", body[:2])[0]
+        if not m or i != m["next"]:
+            st["import"] = None
+            return store_err(8)
+        h, c = bytes.fromhex(m["file"])[:28], body[2:]
+        try:
+            AESGCMSIV(key).decrypt(h[12:20] + struct.pack("<I", i), c, h + struct.pack("<H", i))
+        except Exception:
+            st["import"] = None
+            return store_err(15)
+        m["file"] += c.hex()
+        m["next"] += 1
+        return b"\x00"
+    if op == 0x24:
+        m, st["import"] = st["import"], None
+        if not m or m["next"] != count:
+            return store_err(8)
+        f = bytes.fromhex(m["file"])
+        err = signed(6, hashlib.sha512(f).digest(), body[:64])
+        if err:
+            return err
+        h = f[:28]
+        st["data"] = b"".join(AESGCMSIV(key).decrypt(h[12:20] + struct.pack("<I", i), f[28 + i * 1040:28 + (i + 1) * 1040],
+                                                    h + struct.pack("<H", i)) for i in range(count)).hex()
+        return b"\x00"
+    return b"\x01"
+
+
 def router(st, p):
     if p == b"apps":
         return "".join(f"{a['pid']} verified {a['app_id']} {a['version']} {a['perms']:x} {a['identity'][:16]} "
@@ -149,6 +234,8 @@ def router(st, p):
     op, body = p[0], p[1:]
     if 0x1a <= op <= 0x1e:
         return setup_op(st, op, body)
+    if 0x20 <= op <= 0x24:
+        return backup_op(st, op, body)
     up = bytes.fromhex(st["upload"])
     if op == 0x10:
         st["upload"] = "00" * struct.unpack("<I", body[:4])[0]
