@@ -1,71 +1,89 @@
 # App store: apps that stay across reboots
 
-Status: working on the board (2026-11-28). Security-critical: review line by line.
+Status: working on the board (pairing and host parts: 2026-11-30). Security-critical: review
+line by line.
 
-Commands now (`docs/tiffin-cli.md`): `tiffin install` keeps an app, `tiffin install --ram` loads it until
-the next reboot, `tiffin remove` forgets it; `tiffin keep` / `tiffin load` / `tiffin forget` below are the
-earlier names and still work.
-
-`tiffin load` starts an app until the next reboot (`docs/hot-install.md`). `tiffin keep` also stores
-it on the device, and the device starts it at every boot, without reflashing. Every change to
-the store is signed by the owner's key.
+`tiffin install` keeps an app on the Dabao, which starts it at every boot without reflashing;
+`tiffin install --ram` loads it until the next restart (`docs/hot-install.md`); `tiffin remove`
+removes it. Every change to the store is signed by a paired computer's key.
 
 ```sh
-tiffin owner init                 # once: an owner key on this computer ($TIFFIN_HOME/owner.key)
-tiffin owner enroll               # once: the device's store now belongs to that key
-tiffin install tiffin-evil.tfn    # store it and start it now (install sets up the owner too)
-tiffin list                       # WHERE "kept"
-tiffin remove io.github.0xakuti.tiffin.evil        # don't start it at boot any more
-tiffin owner
+tiffin pair                       # hold PB1 for 2 s: this computer may change what the Dabao keeps
+tiffin install totp               # stored and started (pairs first if needed)
+tiffin list                       # Installed / Until restart
+tiffin computers                  # the paired computers; tiffin computers unpair KEY
+tiffin remove io.github.0xakuti.tiffin.totp
 ```
 
 ## Trust
 
 | Who | Can |
 | --- | --- |
-| Owner (holds `owner.key`) | Store apps, replace them with newer versions, remove them |
-| Any program that can open the frames interface | Load apps until the next reboot (`tiffin load`); read the list of stored apps |
-| Nobody, at runtime | Store apps with system permissions (only the signed bundle grants those), store an older version over a newer one, store code whose developer manifest doesn't verify |
+| A paired computer (holds its `owner.key`; up to four) | store apps, replace them with newer versions, remove them; unpair computers; set up, erase, back up and restore (`docs/recovery.md`) |
+| Someone holding the Dabao, with any computer | pair that computer (a 2-second hold of PB1) |
+| Any program that can open the frames interface | load apps until the next restart; read the list of stored apps and their host parts |
+| Nobody, at runtime | store apps with system permissions (only the signed firmware grants those), store an older version over a newer one, store code whose developer manifest doesn't verify |
 
-The owner key is separate from the bundle signing key on purpose: on a developer board the
-bundle key is the public developer key, whose private half is in the repo. The owner key is
-made on the owner's computer and enrolled once (trust on first use: enroll it when you set the
-board up). The enrolled key can't be replaced through the store; re-provisioning means
-erasing the key slot (reflash + keystore reset on a developer board).
+**Pairing** needs the person with the Dabao: the app manager answers a pair request only after
+PB1 is held for two seconds without letting go (`presence.rs` `HOLD_MS`). A quick tap, a
+waiting FIDO or TOTP touch, or the PROG button doesn't count, so a tap meant for a passkey
+can't pair a computer. Malware on a computer can ask, but can't hold the button. Someone who
+has the Dabao in hand can pair their computer, and then install and remove apps; they still
+can't read other apps' keys or data (each app's keys are its own, `docs/app-identity.md`), and
+erasing or restoring needs a hold as well. Four computers at most; `tiffin computers unpair`
+(signed by any paired computer) frees a place.
+
+The pairing key is separate from the developer key on purpose: on a developer board the
+firmware is signed with the public developer key, whose private half is in the repo. Each
+computer makes its own key (`$TIFFIN_HOME/owner.key`).
 
 ## How it works
 
-**Storage.** Three slots of 252 KiB at `TIFFIN_STORE_START` (`0x6024_2000`), the end of the kernel
-region, below the apps image (`bao1x-api` `offsets/dabao.rs`). The loader reserves these pages
-for the keystore before any process runs; the build refuses a kernel image that would reach
-them (`Kernel image … bytes; … left below the Tiffin app store`). A slot is a 4 KiB header
-(`"TFNS"`, format, image length, SHA-512(manifest ‖ image), manifest) and the runtime image.
-The header is written last, so a slot is valid only when complete; removing clears it.
+**Storage.** Three places of 252 KiB at `TIFFIN_STORE_START` (`0x6024_2000`), the end of the
+kernel region, below the apps image (`bao1x-api` `offsets/dabao.rs`). The loader reserves these
+pages for the keystore before any process runs; the build refuses a kernel image that would
+reach them. A place is a 4 KiB header page and then the runtime image and its host part. The
+header (format 2, 320 bytes): `"TFNS"`, format, image length, host part length,
+SHA-512(manifest ‖ image ‖ host part), the manifest. It is written last, so a place is valid
+only when complete; removing clears it.
 
-**Owner key.** ed25519 public key in app-key slot 1501 (the key service's reserved range, which
-`AppKeyOp` refuses to every caller).
+**Host part.** Up to 8 KiB stored with each app: the developer's signature and the app's
+`host.json` (its name, commands, screen and adapter; `tiffin-sdk/docs/package-format.md`). The
+Dabao doesn't read it; it keeps it so that any computer can set itself up for the installed
+apps (`tiffin-cli.md`, other computers learn the apps). A computer checks the developer's
+signature over it, with the developer key from the store entry, before using it. The largest
+app so far takes 208 KiB, so it fits.
 
-**Persist** (`tiffin keep`), keystore `appstore.rs`:
+**Paired computers.** ed25519 public keys in app-key slots 1501, 1503, 1504 and 1505 (the key
+service's reserved range, which `AppKeyOp` refuses to every caller).
 
-1. The host uploads the image to the app manager (as for `tiffin load`), asks for a challenge (32
-   random bytes, single use) and signs `"tiffin.owner.v1\0" ‖ 1 ‖ challenge ‖ SHA-512(manifest ‖
-   image)` with the owner key.
-2. The keystore checks that signature *before* writing anything, refuses system permissions,
-   and refuses an older `app_version` than a stored entry of the same identity.
-3. The image is written chunk by chunk while the keystore computes SHA-512(manifest ‖ image) and
-   the code hash itself (`SHA-512("tiffin.code.v1\0" ‖ image[4..])`, exactly the code hash the boot
-   loader computes).
+**Persist** (keystore `appstore.rs`):
+
+1. The host uploads the image and host part to the app manager, asks for a challenge (32
+   random bytes, single use) and signs `"tiffin.owner.v1\0" ‖ 1 ‖ challenge ‖ SHA-512(manifest
+   ‖ image ‖ host part)` with its key.
+2. The keystore checks that signature against every paired key *before* writing anything,
+   refuses system permissions, and refuses an older `app_version` than a stored entry of the
+   same identity.
+3. The image is written chunk by chunk while the keystore computes the outer hash and the code
+   hash itself (`SHA-512("tiffin.code.v1\0" ‖ image[4..])`, exactly what the boot loader
+   computes).
 4. Commit: the hash must equal the signed one, and the developer manifest must verify against
    the code hash. Then the header is written, and an older entry of the same app is cleared.
 
-**Forget** signs `… ‖ 2 ‖ challenge ‖ SHA-512(identity)`.
+**Remove** signs `… ‖ 2 ‖ challenge ‖ SHA-512(identity)`; **unpair** `… ‖ 7 ‖ challenge ‖
+SHA-512(key)`.
 
-**Boot.** Three seconds after usb-bao1x starts, the app manager reads every valid slot from the
-keystore and starts each app through the same path as `tiffin load`: code hash, key service
+**App manager ops** (`usb-bao1x` `manager.rs`): `0x18` pair (key; touch, hold), `0x25` unpair
+(key, signature), `0x26` read a stored host part (place, offset; up to 3 KiB a call), and the
+store list (per place: app id, version, identity, developer key, image and host part sizes).
+
+**Boot.** Three seconds after usb-bao1x starts, the app manager reads every valid place from
+the keystore and starts each app through the same path as a RAM load: code hash, key service
 registration (signature, no system permissions, not already running), trampoline, "go". An
 entry that fails is skipped; the boot continues.
 
-## Board results (2026-11-28)
+## Board results (2026-11-28, single owner)
 
 | Test | Result |
 | --- | --- |
@@ -82,11 +100,11 @@ entry that fails is skipped; the boot continues.
 
 ## Limits
 
-- **Three slots of 252 KiB;** the kernel has about 365 KB of headroom below the store.
-- **The owner key can't be rotated** through the store yet (a rotate op signed by the old key
-  would do it), and losing it means re-provisioning.
+- **Three places of 252 KiB;** the kernel has about 365 KB of headroom below the store.
 - **Runtime-loaded apps are mapped read-write-execute** (`docs/hot-install.md`), stored ones too.
 - **Boot start is three seconds after usb-bao1x**, by timer; frames time out while the stored
   apps are being started (a few seconds).
-- **No confirmation on the device:** the owner signature is the approval. A touch would add
-  "the person holding the board agrees".
+- **Installs need no touch:** a paired computer's signature is the approval. Pairing, erasing
+  and restoring need a hold.
+- The board results above are from the single-owner store (format 1); the paired store
+  (format 2) is tested against the fake device and on the board in `docs/tiffin-cli.md`.

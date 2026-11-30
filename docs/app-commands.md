@@ -1,7 +1,8 @@
 # The computer side of apps
 
 Status: works on the Dabao (2026-11-30): the TOTP app's commands, the age and browser adapters,
-`tiffin sync` on a second computer.
+`tiffin sync` on a second computer. App names, screens and computer sides kept on the device:
+tested against the fake device; on the board next.
 
 Most apps have a part on the device and a part on the computer: TOTP needs a way to add accounts
 and read codes, and age needs the age plugin. A package now carries its computer side, signed
@@ -74,7 +75,7 @@ reply = { each = [{ str8 = "name" }, { u32 = "code" }, { u8 = "digits" }, { u16 
 
 Every command goes to the app pinned by identity (`APP_ID@IDENTITY`), not the bare app id. Before
 running one, the CLI checks that the device runs the version whose commands it has. If another
-computer updated the app, it says to run `tiffin sync`.
+computer updated the app, this one learns the new version from the device.
 
 `tiffin APP help` lists the commands. The reference implementation is
 `tools/tiffin_cli/appcli.py`. The SDK checks the same rules at build time
@@ -94,18 +95,49 @@ Install and `tiffin doctor` say when something an adapter needs is missing. More
 follow the same way (an ssh agent, PKCS#11). An adapter this CLI doesn't know is shown as a
 warning, not run.
 
+## A name, and a screen
+
+Each app gives a `title` for people ("Authenticator", at most 32 characters) and an optional
+`about` line (160). Lists, the TUI and install say the title; the app id stays in the details.
+Commands, arguments and buttons can have a `label` ("Show codes") and arguments a
+`placeholder`.
+
+An app with a list of things can declare a **screen** for the TUI instead of a row of command
+buttons (`[package.metadata.tiffin.screen]`, checked by the SDK and the CLI against the
+commands):
+
+```toml
+[package.metadata.tiffin.screen]
+list = "list"                                   # rows: a command with `each` records and no required args
+key = "name"                                    # the field that names a row
+columns = [
+    { field = "name", label = "Account" },
+    { field = "code", label = "Code", pad = "digits" },   # zero-padded to another field's width
+    { field = "left", label = "", countdown = true },     # seconds; the merged fields clear at 0
+]
+refresh = { command = "code", label = "Show codes" }    # the main action: its records join the rows by key
+add = "add"                                     # a form for the command's arguments
+actions = [{ command = "remove", arg = "name", label = "Remove", confirm = "Remove {name}?" }]
+empty = "No accounts yet. Add one with the secret the website shows."
+```
+
+The TUI shows the rows as a table, the main action as the first button (a touch prompt if the
+command needs one), the countdown ticking down, and Enter copies the padded column of the
+selected row. `add` opens a form; an action asks `confirm` (with the row's fields) and calls
+its command with the row's key as `arg`.
+
 ## Install, remove, other computers
 
 - `tiffin install` records the computer side with the app (`$TIFFIN_HOME/installed.json`,
   `host`) and says how to use it. `tiffin remove` removes both.
-- The device side is on the board, and each computer has its own computer side. On another
-  computer, `tiffin sync` reads the apps on the device and sets each one up from a package with
-  exactly that identity and version. It looks in files given (`tiffin sync PKG.tfn ...`), then
-  the download cache, the app's recorded source, then the indexes. The developer must match the
-  one this computer already trusts for that app id. `tiffin doctor` lists apps that aren't set
-  up here yet.
-- The TUI (`tiffin tui`, Apps, Commands) shows each command as a form: a field per argument,
-  a choice list for choices, hidden input for secrets, the output below.
+- **The Dabao keeps each kept app's computer side** (its host part: `host.json` and the
+  developer's signature over it, `docs/app-store.md`). Another computer reads it from the
+  device, checks the signature with the developer key the store holds for the app, and sets
+  itself up: `tiffin totp list` and the TUI work there right away. The developer must match
+  the one that computer already trusts for the app id.
+- Apps loaded until restart (`--ram`) aren't kept: `tiffin sync PKG.tfn` sets them up from
+  their package (it also looks in the download cache, the app's recorded source, and the
+  indexes). `tiffin doctor` lists apps that aren't set up here.
 
 ## Board results (2026-11-30)
 

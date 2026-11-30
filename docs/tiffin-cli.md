@@ -7,6 +7,7 @@ Status: working on the board (2026-11-30). The design of the whole app system is
 pipx install git+https://github.com/0xAkuti/tiffin    # tiffin (CLI and TUI), age-plugin-tiffin
 tiffin doctor                       # finds the device and checks everything this computer needs
 tiffin setup                        # the device's keys, once (docs/recovery.md)
+tiffin pair                         # let this computer install and remove apps (hold PB1 2 s)
 tiffin search [WORDS]               # apps in your indexes
 tiffin info totp                    # show and check, without installing
 tiffin install totp                 # on the device (starts at every boot), and its commands here
@@ -29,12 +30,13 @@ A source is a `.tfn` file, an https URL, `github:OWNER/REPO[@TAG][#APP]` (a GitH
 | `install SOURCE [--ram]` | on the device (kept; `--ram`: until the next reboot) and its computer side here |
 | `update [APP_ID...]` | newer releases of apps installed from a source |
 | `remove APP_ID`, `stop APP_ID\|PID` | uninstall (its keys stay); stop until the next boot (frees its RAM) |
-| `sync [PKG...]` | set up this computer for the apps already on the device |
+| `sync [PKG...]` | set up this computer for the apps already on the device (also done by itself: below) |
 | `APP COMMAND ...`, `run APP_ID COMMAND ...` | an app's declared commands (`tiffin APP help`) |
 | `setup [status] [--new [--12] \| --import \| --no-words]` | the device's keys, once |
 | `reset`, `backup FILE`, `restore FILE` | erase keys and app data; save and put back app data |
 | `doctor [--udev-rule]` | what this computer and the device need, with fixes |
-| `owner [show\|init\|enroll]`, `index [list\|add\|remove URL]` | the owner key; app indexes |
+| `pair`, `computers [unpair KEY\|this]` | pair this computer (a 2-second hold of PB1); list or unpair paired computers |
+| `index [list\|add\|remove URL]` | app indexes |
 | `tui` | the full-screen interface |
 | `dev send TARGET HEX`, `dev package NAME` | developers: one raw frame; a signed package of a demo app from the xous-core build |
 
@@ -44,19 +46,27 @@ and exit status 1 (2 for usage errors). Colours follow the terminal and `NO_COLO
 
 ## The TUI
 
-`tiffin tui` (Textual) does everything the CLI does:
+`tiffin tui` (Textual) is Tiffin as an app, on the same core as the CLI:
 
 | Tab | What |
 | --- | --- |
-| Apps | the `list` table, refreshed after every action; Commands (an app's declared commands as forms: a field per argument, a choice list for choices, hidden input for secrets, the output below), Update, Stop, Remove, Set up this computer |
-| Store | search the indexes; select an app (or give a file, URL or `github:` source) to see its facts and checks, then Install or Until reboot; add and remove indexes |
-| Device | keys, owner, store use; Set up (new words shown once in a dialog and checked back, your words, or none), Reset (type ERASE), Back up and Restore, become the owner |
-| Doctor | the checks, with fixes; Set up this computer |
+| Apps | your apps by name, with a line about each (firmware apps are not shown). Selecting one opens its screen. A banner offers Set up while the Dabao has no keys |
+| Get apps | search the indexes, Install from file… (a file browser for `.tfn`), an app's facts before Install or Until restart; App sources (indexes) folded away |
+| Your Dabao | Setup (a new phrase shown once and checked back, your phrase, or none), Computers (Pair, Unpair), Backup (Back up…, Restore…, with a file browser), Check everything (the doctor), Erase (type ERASE) |
 
-A status line shows the device, its keys, the owner and what is running. A log at the bottom
-keeps every step. Keys: `r` refresh, `c` an app's commands, `s` stop, `x` remove, `u` update,
-`q` quit. Device calls run one at a time in a worker. The core's questions (confirm, type ERASE,
-the owner key, touch the device) become dialogs.
+An app's screen comes from its `host.json`: an app that declares a `screen`
+(`docs/app-commands.md`) gets a table of its rows, its main action (for Authenticator, Show
+codes with a countdown; Enter copies a code), a form to add a row, and actions on the selected
+row with a confirmation. An app with commands only gets them as buttons with forms; one used
+through an adapter (a browser, `age`) says how. Details (version, memory, what it can do),
+Update, Stop and Remove app are folded away.
+
+The top line says whether the Dabao is connected and whether it is set up, and what is going
+on. When the Dabao waits for a touch, a dialog says so ("Hold your finger on the Dabao" for a
+hold) until the operation ends. Results and errors are short notifications. The view refreshes
+by itself every 5 s while idle (30 s through the development bridge) and finds the Dabao again
+after a replug. Device calls run one at a time in a worker; the core's questions become
+dialogs. Keys: `r` refresh, `q` quit, `Esc` back.
 
 ## How it is built
 
@@ -64,11 +74,11 @@ the owner key, touch the device) become dialogs.
 
 | Module | What |
 | --- | --- |
-| `ops.py` | every operation (`Tiffin`): snapshot, install, update, remove, stop, sync, app commands, setup, reset, backup, restore, owner, indexes, doctor. Returns values, raises `TiffinError(msg, hint)`, never prints |
+| `ops.py` | every operation (`Tiffin`): snapshot, install, update, remove, stop, sync and learning apps from the device, app commands, setup, reset, backup, restore, pairing, indexes, doctor. Returns values, raises `TiffinError(msg, hint)`, never prints |
 | `ui.py` | how the core asks: confirm, type a word, ask, choose, touch, progress, the recovery words |
 | `state.py` | `TIFFIN_HOME` (below) |
 | `cli.py` | argparse commands and the terminal UI |
-| `tui/` | the Textual app (`app.py`), its dialogs (`screens.py`), and the UI bridge from worker threads (`bridge.py`) |
+| `tui/` | the Textual app (`app.py`), an app's screen (`appview.py`), dialogs and the file picker (`screens.py`), and the UI bridge from worker threads (`bridge.py`) |
 | `appcli.py`, `package.py`, `sources.py`, `bip39.py` | declared commands, packages, sources and indexes, BIP39 |
 | `devpkg.py` | `tiffin dev package` |
 
@@ -90,8 +100,8 @@ one-line udev rule that lets the logged-in user use the device (`TAG+="uaccess"`
 2. **Check** the package (`tiffin-sdk/docs/package-format.md`): the manifest signature, that
    `app.img` is the signed code, the package signature over metadata and ELF, that the metadata
    matches the manifest, the declared commands. Any failure, or system permissions: refused.
-3. **Show** app id, version, description, developer, identity, RAM, each permission in plain
-   words, and how the app is used from the computer.
+3. **Show** the app's name and version, what it is, its developer, what it can do in plain
+   words, its memory, and how it is used from this computer.
 4. **Trust**: the first install of an app id records its developer (`$TIFFIN_HOME/trust.json`);
    a package for that id from another developer is refused (`--force` to accept). An index
    entry names the developer too, and a package signed by anyone else is refused.
@@ -99,22 +109,32 @@ one-line udev rule that lets the logged-in user use the device (`TAG+="uaccess"`
    keys, so a known bug in it would leak them); an app in the firmware is updated with the
    firmware. Another developer's app with the same id: warned (host tools see `ambiguous`).
 6. **Confirm** (`--yes` to skip).
-7. **Owner**: the first kept install asks to make this computer the device's owner, creates
-   `$TIFFIN_HOME/owner.key` and enrolls it. A device owned by another key is refused.
-8. **Install**: the old version (if running) stops, the image is uploaded, stored (signed by
-   the owner over the device's challenge) and started; the device must report the expected
+7. **Pairing**: a kept install needs this computer paired with the Dabao. If it isn't, it
+   asks, creates `$TIFFIN_HOME/owner.key` if needed, and pairs it: the Dabao waits for a
+   2-second hold of PB1 (`docs/app-store.md`). Up to four computers can be paired.
+8. **Install**: the old version (if running) stops, the image is uploaded with the app's
+   computer side (`host.json`, signed by the developer), stored (signed by this computer's
+   key over the device's challenge) and started; the device must report the expected
    identity. The computer side is recorded (`docs/app-commands.md`), and the source for
    `tiffin update`.
 
-`tiffin remove` removes a kept app from the store (owner-signed), stops it, and removes its
-computer side. Its keys stay in the key service: installing the same app again brings back
+**Other computers learn the apps from the Dabao.** The Dabao keeps each installed app's
+computer side next to it. Any command that looks at the Dabao (and the TUI's refresh) reads the
+ones this computer doesn't know, checks the developer's signature over them (with the
+developer key the store holds for the app), and records them: `tiffin totp list` works on a new
+computer without installing anything. A developer other than the one this computer knows for
+the app is left alone. Apps loaded with `--ram` aren't kept, so `tiffin sync PKG.tfn` sets
+them up from their package file.
+
+`tiffin remove` removes a kept app from the store (signed by a paired computer), stops it, and
+removes its computer side. Its keys stay in the key service: installing the same app again brings back
 access to its sealed data.
 
 ## Local state (`TIFFIN_HOME`, default `~/.local/share/tiffin`)
 
 | File | What |
 | --- | --- |
-| `owner.key` | the owner key (mode 600). Back it up: without it, the device's apps can't be changed |
+| `owner.key` | this computer's pairing key (mode 600). Losing it: pair again from this or another computer |
 | `trust.json` | app id → developer key, from the first install |
 | `installed.json` | app id → source, version, where, and the app's computer side (`host`: commands, adapter) |
 | `config.json` | `indexes`: index URLs |
@@ -122,17 +142,19 @@ access to its sealed data.
 
 ## Tests
 
-- `python3 -m unittest discover -s tests/cli` (35 tests) runs the CLI against a fake device with
+- `python3 -m unittest discover -s tests/cli` (36 tests) runs the CLI against a fake device with
   the app manager's and store's checks (`tests/cli/fake_tiffin.py`) and a local web server for
   GitHub releases and an index. Covered: install, update, downgrade, other developer, index
-  pin, tampered and malformed packages, system permissions, owner setup and refusal, store
-  full, remove, declared RAM and stopped apps, declared commands, `tiffin sync` on a second
-  computer, adapters. Also device setup (import, prefixes, bad checksum, a generated phrase
-  stored only once confirmed, reset, owner signatures, single-use sessions), app data backup
-  and restore, and BIP39 test vectors.
+  pin, tampered and malformed packages, system permissions, pairing (and a refused touch),
+  unpairing, store full, remove, declared RAM and stopped apps, declared commands, a second
+  computer learning apps from the device (and refusing a tampered computer side), `tiffin
+  sync`, adapters. Also device setup (import, prefixes, bad checksum, a generated phrase stored
+  only once confirmed, reset, signatures, single-use sessions), app data backup and restore,
+  and BIP39 test vectors.
 - `python3 -m unittest discover -s tests/tui` (needs textual) drives the TUI headless against
-  the same fake: the apps table, an install through the facts and confirm dialogs (becoming
-  the owner), an app command through its form, setup with your words, and the doctor tab.
+  the same fake: install from a file through the file picker, the preview and pairing; an
+  app's screen (add a row through its form, remove it after a confirmation); setup with your
+  phrase; Check everything; and a second computer seeing an app installed elsewhere.
 
 ## Board results (2026-11-30, through the bridge)
 
@@ -148,4 +170,4 @@ access to its sealed data.
 - hidapi (macOS, Windows) is untested on hardware.
 - Anti-rollback for `--ram` is in the CLI only; another host program can load an old version
   until the next reboot (revisit 41).
-- The TUI has no live view of an app's own output, and doesn't refresh on its own.
+- The TUI has no live view of an app's own output.

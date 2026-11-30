@@ -31,7 +31,7 @@ people use is installed: `tiffin install age`.
 | Key | Held by | Decides |
 | --- | --- | --- |
 | Developer key (ed25519) | the developer (CI secret for releases) | the app's identity = SHA-512(developer key, app id): its keys, its sealed data, who may publish updates |
-| Owner key (ed25519) | the device owner's computer (`$TIFFIN_HOME/owner.key`) | which apps a device keeps (every store change is signed over a fresh challenge) |
+| Pairing key (ed25519) | each paired computer, up to four (`$TIFFIN_HOME/owner.key`) | which apps a device keeps (every store change is signed over a fresh challenge); pairing takes a 2-second hold of PB1 |
 | Firmware key | the device vendor (public developer key on a Dabao) | what the firmware is, and which apps get system permissions |
 | Device master secret | the key service, on the device only | the apps' X25519 and sealing keys (derived per identity and purpose) |
 
@@ -45,7 +45,8 @@ people use is installed: `tiffin install age`.
 | No system permissions for installed apps | yes | yes (key service, manager, store) |
 | Same developer as before for this app id | yes (`trust.json`, index pin) | identity-based: another developer's app is another app |
 | Not older than the installed version | yes (store and running) | yes for the store; **not for RAM loads** (revisit 41) |
-| Store changes signed by the owner | yes | yes, over a single-use challenge, before writing |
+| Store changes signed by a paired computer | yes | yes, over a single-use challenge, before writing |
+| An app's computer side (host part) signed by its developer | yes, also when learned from the device | kept, not read |
 | An app id claimed by two apps | warns | the router answers `ambiguous` unless the host pins the identity |
 
 ## Developer flow
@@ -73,9 +74,10 @@ tiffin update
 tiffin remove io.github.0xakuti.tiffin.totp
 ```
 
-The first `tiffin install` makes this computer the device's owner (after asking): it creates
-the owner key and enrolls it, and from then on only this key changes what the device keeps.
-`--ram` installs until the next reboot without an owner. Installing shows what the app may do
+The first `tiffin install` pairs this computer (after asking, and a 2-second hold of PB1); up to
+four computers can be paired, and each can change what the device keeps. Another computer
+learns the installed apps from the device: `tiffin totp list` works there without installing.
+`--ram` installs until the next reboot without pairing. Installing shows what the app may do
 (its permissions in plain words), who made it (developer fingerprint), and whether this
 computer has seen that developer for that app before.
 
@@ -89,13 +91,14 @@ computer has seen that developer for that app before.
 | A malicious app | its own identity and keys only, no system permissions; `docs/malicious-app.md` (21 attacks stopped) |
 | Rollback to a vulnerable version | refused by the store and the CLI; RAM loads by other host programs are not (revisit 41) |
 | The developer key leaks | the thief can publish updates users accept; rotation isn't possible (identity = key). Keep it offline or in CI secrets only |
-| The owner key is lost | the store can't be changed; re-provisioning erases the key slot (revisit 38) |
+| A pairing key is lost | pair again (a hold on the device) and unpair the lost key from any paired computer |
+| Someone takes the device and pairs their computer | they can install and remove apps, not read other apps' keys or data; erasing and restoring need a hold too |
 | A program on the computer abuses the device | it can load apps until reboot, and talk to apps; apps must treat frames as untrusted input. A touch per load (`user-presence`) is the planned fix |
 
 ## Limits
 
 - Three apps kept per device (252 KiB each; revisit 42), any number more until reboot.
-- No device-side approval (touch) for installs; the owner signature is the approval.
+- No device-side approval (touch) for installs; a paired computer's signature is the approval.
 - Linux finds the device through hidraw (`tiffin doctor` prints the udev rule); macOS and Windows
   use hidapi (installed with the CLI; not yet tried on hardware).
 - The repositories are meant for `github.com/0xAkuti`; until they are pushed, `tiffin install` by

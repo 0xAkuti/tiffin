@@ -56,18 +56,18 @@ SHA-256 when loaded), so the device needs no word list. There is no BIP39 passph
 
 ## Who may set up, and how the words travel
 
-- **The owner, with a touch.** Setup and reset are signed with the owner key (`docs/app-store.md`)
-  over a single-use challenge, and the app manager waits for a touch of PB1 (or a PROG press)
-  before passing them on. `tiffin setup` enrolls this computer as the owner first if the device
-  has none.
-- **Only on a device with no master.** Setup refuses a device that has one. A reset (owner-signed, touch, and typing `ERASE`) erases the master and all app data:
+- **A paired computer, with a touch.** Setup and reset are signed with a paired computer's key
+  (`docs/app-store.md`) over a single-use challenge, and the app manager waits for PB1 before
+  passing them on: a touch for setup, a 2-second hold for a reset. `tiffin setup` pairs this
+  computer first if it isn't.
+- **Only on a device with no master.** Setup refuses a device that has one. A reset (signed, a hold of PB1, and typing `ERASE`) erases the master and all app data:
   passkeys and the FIDO PIN, TOTP accounts, and through the master every app key. Installed apps
-  and the owner stay.
+  and the paired computers stay.
 - **Sealed in transit.** `SETUP_START` gives a challenge and the device's one-time X25519 key; the
   CLI makes its own. Both sides derive `HKDF-SHA256(ikm = X25519, salt = "tiffin.setup.v1",
   info = device key || host key)` and seal with AES-256-GCM-SIV: the generated entropy on its way
   to the CLI, an imported phrase's entropy on its way to the device. Another program reading the
-  USB interface sees neither. The owner signs `SHA-512(mode || length || host key || device key ||
+  USB interface sees neither. The computer signs `SHA-512(mode || length || host key || device key ||
   sealed import)`, so the request can't be replayed or moved to another session.
 
 | Manager op (router target `-`) | Request | Reply |
@@ -85,7 +85,7 @@ usb-bao1x `manager.rs` (touch: `fido.rs` `presence_wait_self`), CLI `tools/tiffi
 ## Apps
 
 Before setup, key operations answer `NotReady` and app data `NOT_READY`: apps can't make keys or
-keep records until the owner runs `tiffin setup`. The device no longer makes a master on first
+keep records until someone runs `tiffin setup`. The device no longer makes a master on first
 use.
 
 Apps learn how the keys were made from `whoami` (byte 204, SDK `Identity::device_origin`,
@@ -109,8 +109,8 @@ A new device set up with the same words (same developer mode) has the same maste
 ## Backing up app data
 
 ```
-$ tiffin backup ~/dabao-app-data.tfb       # owner key; no touch
-$ tiffin restore ~/dabao-app-data.tfb      # owner key and a touch; replaces all app data
+$ tiffin backup ~/dabao-app-data.tfb       # a paired computer; no touch
+$ tiffin restore ~/dabao-app-data.tfb      # a paired computer and a hold; replaces all app data
 ```
 
 A backup is the whole 64 KiB app data region (`docs/app-data.md`), sealed in 64 chunks of 1 KiB
@@ -125,19 +125,19 @@ keep records.
   service.
 - **All or nothing.** A restore opens every chunk first (in order, each bound to the backup's id,
   its index and the count, so chunks can't be swapped, mixed or dropped) into memory of the key
-  service's own, and writes the region only at the commit: after a touch, with the owner's
-  signature over the whole file. A chunk that doesn't open ends the restore with nothing written
+  service's own, and writes the region only at the commit: after a 2-second hold of PB1, with a
+  paired computer's signature over the whole file. A chunk that doesn't open ends the restore with nothing written
   ("from another device or another setup, or damaged").
-- **Owner-signed both ways**, with the setup challenge (owner ops 5 backup, 6 restore). The file
-  is written readable by its owner only.
+- **Signed by a paired computer both ways**, with the setup challenge (ops 5 backup, 6
+  restore). The file is written readable by its owner only.
 
 | Manager op | Request | Reply |
 | --- | --- | --- |
-| `0x20` backup begin | owner signature (64) | header (28): `TFNB`, version 1, count 64, chunk 1024, 0, id (16) |
+| `0x20` backup begin | signature (64) of a paired computer | header (28): `TFNB`, version 1, count 64, chunk 1024, 0, id (16) |
 | `0x21` backup read | index u16 | sealed chunk (1040) |
 | `0x22` restore begin | header (28) | — |
 | `0x23` restore write | index u16 (in order), sealed chunk (1040) | — |
-| `0x24` restore commit (touch) | owner signature (64) over SHA-512 of the file | — |
+| `0x24` restore commit (hold) | signature (64) over SHA-512 of the file | — |
 
 Code: keystore `backup.rs`, `appdata.rs` (`restore` writes only the 1 KiB pieces that differ),
 CLI `tiffin backup`/`tiffin restore`, `tools/tiffinlib.py` (`backup_device`, `restore_device`).
@@ -145,7 +145,7 @@ CLI `tiffin backup`/`tiffin restore`, `tools/tiffinlib.py` (`backup_device`, `re
 What a backup is not:
 - **Current.** Passkeys and accounts added after it are missing; a restore drops them.
 - **Rollback-proof.** Restoring an old backup brings back its FIDO PIN retry count (and a PIN that
-  was changed since). It takes the owner key and a touch, but a one-way counter would be better
+  was changed since). It takes a paired computer and a hold, but a one-way counter would be better
   (PROGRESS.md revisit 65).
 - **Atomic against a power cut** during the commit's writes: the region can end part old, part
   restored. Each record is still one whole version; restore again.
@@ -163,6 +163,6 @@ Keys made in developer mode differ from production keys for the same words
 - **The paper is now a target too.** Without words, stealing the keys takes the device and a
   physical attack on the chip. With words, whoever finds the paper has every key.
 - **A touch confirms someone is at the device**, not what they approved: there's no screen to say
-  "setup" or "reset". The owner signature says that.
+  "setup" or "reset". The signature says that.
 - **Reset doesn't clear apps' memory.** Running apps may hold old state until they restart:
   replug the device after a reset.
