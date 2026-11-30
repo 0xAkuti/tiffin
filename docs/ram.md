@@ -126,6 +126,8 @@ KiB (each page written), op 2 frees everything, op 3 trims. For example
 | take 200 KiB (over the limit) | ramtest ended: "ran out of RAM holding 256 KiB"; fido, totp and the console kept running |
 | ramtest kept, overrun repeatedly | started again after 2 s, then 10 s and 60 s; after the third failure it stayed stopped |
 | a request to an app that ends | answered `app` after about 4 s, instead of a 10 s timeout followed by a resend |
+| fido 1.3.0 (336K), totp 1.2.0 (288K), age 1.1.0 (232K) kept, then a reboot | all three start from the store within their limits; the TOTP account is still there |
+| FIDO suite, live age tests on them | 11/11 (+1 skipped), 10/10; peaks 296, 248, 188 KiB (most of it code and stack: these apps free little) |
 
 ## Limits
 
