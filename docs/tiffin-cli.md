@@ -7,6 +7,7 @@ Status: working on the board (2026-11-28). The design of the whole app system is
 pipx install git+https://github.com/0xAkuti/tiffin    # tiffin, age-plugin-tiffin, tiffin-totp
 tiffin doctor                       # finds the device and checks everything the CLI needs
 tiffin setup                        # the device's keys, once (docs/recovery.md)
+tiffin backup ~/dabao.tfb           # app data (passkeys, PIN, TOTP), sealed to this device
 tiffin search [WORDS]               # apps in your indexes
 tiffin info totp                    # show and check, without installing
 tiffin install totp                 # stays on the device, starts at every boot
@@ -84,7 +85,8 @@ manager's and store's checks (`tests/cli/fake_tiffin.py`) and a local web server
 releases and an index: install, update, downgrade, other developer, index pin, tampered
 packages, system permissions, owner setup and refusal, store full, remove, discovery, and
 device setup (import, prefixes, bad checksum, a generated phrase stored only once confirmed,
-reset, owner signatures, single-use sessions) with BIP39 test vectors.
+reset, owner signatures, single-use sessions), app data backup and restore (round trip, damage,
+other setups, the same words after a reset), with BIP39 test vectors.
 
 ## Board results (2026-11-28, through the bridge)
 

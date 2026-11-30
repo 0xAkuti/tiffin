@@ -1,7 +1,7 @@
 # Device setup and recovery words
 
-Status: built and tested against a fake device and in host tests (2026-11-30); not yet run on
-the board.
+Status: works on the Dabao (2026-11-30): setup in all three ways, reset, and app data backup
+and restore, through the development bridge.
 
 Every key on a Tiffin device comes from one master secret: app keys, the FIDO credentials,
 and the key that seals app data (`docs/app-identity.md`, Key derivation). `tiffin setup` makes
@@ -105,8 +105,52 @@ A new device set up with the same words (same developer mode) has the same maste
 - security-key logins with non-discoverable credentials work again (the credential ID is the key
   input);
 - every app's records could be opened, but they live on the old device's chip: passkeys, the
-  FIDO PIN and TOTP accounts are not in the words. A sealed copy of app data (`tiffin backup`,
-  `tiffin restore`) is the next step.
+  FIDO PIN and TOTP accounts are not in the words. Keep a backup of them (below).
+
+## Backing up app data
+
+```
+$ tiffin backup ~/dabao-app-data.tfb       # owner key; no touch
+$ tiffin restore ~/dabao-app-data.tfb      # owner key and a touch; replaces all app data
+```
+
+A backup is the whole 64 KiB app data region (`docs/app-data.md`), sealed in 64 chunks of 1 KiB
+with AES-256-GCM-SIV under `HKDF-SHA256(ikm = master, salt = "tiffin.backup.v1\0" || dev_mode)`,
+a key apart from every app key. It opens only on a device with the same master: this one, or one
+set up with the same recovery words (and in the same developer mode). For anyone else, including a
+device with other words or `--no-words`, it is 65 KiB of noise; it says nothing about which apps
+keep records.
+
+- **One snapshot.** `BACKUP_BEGIN` seals the whole region at once in the key service, then the host
+  reads the chunks; records written meanwhile aren't half in it. Plaintext never leaves the key
+  service.
+- **All or nothing.** A restore opens every chunk first (in order, each bound to the backup's id,
+  its index and the count, so chunks can't be swapped, mixed or dropped) into memory of the key
+  service's own, and writes the region only at the commit: after a touch, with the owner's
+  signature over the whole file. A chunk that doesn't open ends the restore with nothing written
+  ("from another device or another setup, or damaged").
+- **Owner-signed both ways**, with the setup challenge (owner ops 5 backup, 6 restore). The file
+  is written readable by its owner only.
+
+| Manager op | Request | Reply |
+| --- | --- | --- |
+| `0x20` backup begin | owner signature (64) | header (28): `TFNB`, version 1, count 64, chunk 1024, 0, id (16) |
+| `0x21` backup read | index u16 | sealed chunk (1040) |
+| `0x22` restore begin | header (28) | — |
+| `0x23` restore write | index u16 (in order), sealed chunk (1040) | — |
+| `0x24` restore commit (touch) | owner signature (64) over SHA-512 of the file | — |
+
+Code: keystore `backup.rs`, `appdata.rs` (`restore` writes only the 1 KiB pieces that differ),
+CLI `tiffin backup`/`tiffin restore`, `tools/tiffinlib.py` (`backup_device`, `restore_device`).
+
+What a backup is not:
+- **Current.** Passkeys and accounts added after it are missing; a restore drops them.
+- **Rollback-proof.** Restoring an old backup brings back its FIDO PIN retry count (and a PIN that
+  was changed since). It takes the owner key and a touch, but a one-way counter would be better
+  (PROGRESS.md revisit 65).
+- **Atomic against a power cut** during the commit's writes: the region can end part old, part
+  restored. Each record is still one whole version; restore again.
+- Apps keep what they read before: replug after a restore.
 
 Keys made in developer mode differ from production keys for the same words
 (`docs/app-identity.md`): restore into a device in the same mode.
