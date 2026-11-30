@@ -400,7 +400,8 @@ class Tiffin:
                                   f"than this computer knows ({semver(host['app_version'])})", "tiffin sync")
         try:
             appcli.run(host["cli"], f"{app_id}@{host['identity'][:16]}", argv, transport=self.t if argv else None,
-                       out=out, on_touch=lambda: self.ui.touch(f"{host['cli']['name']} {argv[0]}"))
+                       out=out, on_touch=lambda: self.ui.touch(f"{host['cli']['name']} {argv[0]}"),
+                       ask=lambda prompt: self.ui.ask(prompt, secret=True))
         except appcli.CommandError as e:
             raise TiffinError(f"{host['cli']['name']}: {e}")
         except (RuntimeError, OSError) as e:

@@ -122,7 +122,8 @@ class TermUI(UI):
 
     def ask(self, prompt, secret=False):
         if not tty():
-            return sys.stdin.readline().rstrip("\n") if secret else None
+            line = sys.stdin.readline()
+            return line.rstrip("\n") if line else None
         return getpass.getpass(f"{prompt}: ") if secret else input(f"{prompt}: ")
 
     def choose(self, question, options):

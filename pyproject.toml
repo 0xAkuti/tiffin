@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "tiffin-cli"
 version = "0.1.0"
-description = "Install and use Tiffin apps on a Dabao: the tiffin command, age-plugin-tiffin and tiffin-totp"
+description = "Install and use Tiffin apps on a Dabao: the tiffin command and TUI, and age-plugin-tiffin"
 readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.9"
@@ -13,19 +13,19 @@ dependencies = [
     "cryptography>=42",  # AES-GCM-SIV (device setup)
     # Linux talks to the device through hidraw; elsewhere through hidapi
     "hidapi>=0.14; sys_platform != 'linux'",
+    "textual>=8.2,<9",  # tiffin tui
 ]
 
 [project.urls]
 Repository = "https://github.com/0xAkuti/tiffin"
 
 [project.scripts]
-tiffin = "tiffin_cli.cli:main"
+tiffin = "tiffin_cli.cli:entry"
 age-plugin-tiffin = "tiffin_cli.age_plugin:main"
-tiffin-totp = "tiffin_cli.totp:main"
 
 [tool.setuptools]
 package-dir = { "" = "tools" }
-packages = ["tiffin_cli"]
+packages = ["tiffin_cli", "tiffin_cli.tui"]
 py-modules = ["tiffinlib"]
 
 [tool.setuptools.package-data]

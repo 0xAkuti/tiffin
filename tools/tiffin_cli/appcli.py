@@ -7,7 +7,6 @@ app, and how the reply is shown. `tiffin APP COMMAND ...` runs them, so most app
 program of their own on the computer, and no developer code runs here.
 """
 import base64
-import getpass
 import os
 import re
 import struct
@@ -246,8 +245,9 @@ def help_text(cli):
     return "\n".join(lines)
 
 
-def parse_args(c, argv):
-    """{name: (frame value, shown value)} from the command line."""
+def parse_args(c, argv, ask=None):
+    """{name: (frame value, shown value)} from the command line. `ask(prompt)` gets a missing
+    secret argument (returns None if there is no one to ask)."""
     spec = c.get("args", [])
     opts = {a["name"]: a for a in spec if a.get("option")}
     pos = [a for a in spec if not a.get("option")]
@@ -269,8 +269,8 @@ def parse_args(c, argv):
             positional = []
         elif positional:
             got[a["name"]] = parse_arg(a, positional.pop(0))
-        elif a.get("secret") and sys.stdin.isatty():
-            got[a["name"]] = parse_arg(a, getpass.getpass(f"{a['name']} (not shown): "))
+        elif a.get("secret") and ask is not None and (v := ask(f"{a['name']} (not shown)")) is not None:
+            got[a["name"]] = parse_arg(a, v)
         elif "default" in a:
             got[a["name"]] = parse_arg(a, str(a["default"]))
         else:
@@ -354,9 +354,10 @@ def render(template, values):
     return TEMPLATE_RE.sub(one, template)
 
 
-def run(cli, target, argv, transport=None, out=print, now=None, on_touch=None):
+def run(cli, target, argv, transport=None, out=print, now=None, on_touch=None, ask=None):
     """Runs `tiffin NAME argv` against `target` (app id, pinned to an identity). `on_touch` is
-    called before a command that waits for a touch (default: a line on stderr)."""
+    called before a command that waits for a touch (default: a line on stderr); `ask(prompt)`
+    gets a missing secret argument."""
     if not argv or argv[0] in ("help", "-h", "--help"):
         out(help_text(cli))
         return
@@ -364,7 +365,7 @@ def run(cli, target, argv, transport=None, out=print, now=None, on_touch=None):
     if c is None:
         raise CommandError(f"no command {argv[0]!r} (tiffin {cli['name']} help)")
     try:
-        got = parse_args(c, argv[1:])
+        got = parse_args(c, argv[1:], ask)
     except CommandError as e:
         raise CommandError(f"{e}\nusage: {usage(cli, c)}")
     payload = encode(c, got, now)
