@@ -5,8 +5,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from tiffin_cli.cli import *  # noqa: E402,F401,F403
-from tiffin_cli.cli import main  # noqa: E402
+from tiffin_cli.cli import entry  # noqa: E402
 
 if __name__ == "__main__":
-    main()
+    entry()

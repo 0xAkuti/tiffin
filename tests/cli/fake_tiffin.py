@@ -56,10 +56,10 @@ def manifest(m):
     app_id, dev, code, sig = m[16:16 + n], m[80:112], m[112:176], m[176:240]
     msg = b"tiffin.app.v1\0" + struct.pack("<4I", fmt, version, word, n) + app_id + dev + code
     ident = hashlib.sha512(b"tiffin.id.v1\0" + dev + struct.pack("<I", n) + app_id).digest()[:32]
-    # format 2 (libs/tiffin-manifest): RAM in 4 KiB pages above 16 bits of permissions
-    perms, ram = (word & 0xFFFF, (word >> 16) * 4096) if fmt == 2 else (word, 0)
+    # libs/tiffin-manifest: RAM in 4 KiB pages above 16 bits of permissions
+    perms, ram = word & 0xFFFF, (word >> 16) * 4096
     return {"app_id": app_id.decode(), "version": version, "perms": perms, "dev": dev, "code": code,
-            "ok": fmt in (1, 2) and verify(dev, sig, msg), "identity": ident, "ram": ram}
+            "ok": fmt == 1 and ram > 0 and verify(dev, sig, msg), "identity": ident, "ram": ram}
 
 
 def store_err(code):

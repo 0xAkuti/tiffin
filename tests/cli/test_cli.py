@@ -55,22 +55,20 @@ NOTES_CLI = {
 
 
 def make_package(path, dev, app_id="com.example.hello", version="1.0.0", perms=3, code=b"code", tamper=None,
-                 ram=0, cli=None, adapter=None):
-    """A format 2 package like `cargo tiffin build` writes (the image is not a real program).
-    `ram` (bytes): a format 2 manifest declaring it."""
+                 ram=256 * 1024, cli=None, adapter=None):
+    """A package like `cargo tiffin build` writes (the image is not a real program)."""
     major, minor, patch = map(int, version.split("."))
     app_version = major * 1_000_000 + minor * 1000 + patch
     image = b"TFNI" + struct.pack("<II", 0x10000, 0) + code
     code_hash = hashlib.sha512(b"tiffin.code.v1\0" + image[4:]).digest()
     aid = app_id.encode()
-    head = struct.pack("<4I", 2 if ram else 1, app_version, perms | (ram // 4096) << 16, len(aid))
+    head = struct.pack("<4I", 1, app_version, perms | (ram // 4096) << 16, len(aid))
     msg = b"tiffin.app.v1\0" + head + aid + raw(dev) + code_hash
     man = head + aid.ljust(64, b"\0") + raw(dev) + code_hash + dev.sign(msg)
     meta = {"format": 2, "name": app_id.split(".")[-1], "app_id": app_id, "version": version,
             "app_version": app_version, "description": "a test app",
             "host_tool": {"name": "hello-cli", "install": "pipx install hello-cli"}}
-    if ram:
-        meta["ram"] = ram
+    meta["ram"] = ram
     if cli is not None:
         meta["cli"] = cli
     if adapter:
@@ -162,7 +160,7 @@ class CliTest(unittest.TestCase):
         self.assertIn("at most 320 KiB on the device", out)
         self.assertIn("checks       ok", out)
         self.assertNotIn("doesn't say how much RAM", out)
-        self.assertIn("doesn't say how much RAM", self.tiffin("info", str(make_package(self.tmp / "o.tfn", self.dev))))
+        self.assertIn("unsupported manifest", self.tiffin("info", str(make_package(self.tmp / "o.tfn", self.dev, ram=0)), ok=False))
         self.tiffin("install", str(p), "--ram", "--yes")
         out = self.tiffin("list")
         self.assertRegex(out, r"com\.example\.hello +1\.0\.0 .* 100 \(150\) / 320 ")
@@ -191,7 +189,7 @@ class CliTest(unittest.TestCase):
     def test_declared_commands(self):
         out = self.tiffin("install", str(self.notes_pkg()), "--ram", "--yes")
         self.assertIn("tiffin notes add|list|remove|when|key", out)
-        self.assertIn("`tiffin notes help` lists its commands", out)
+        self.assertIn("its commands: tiffin notes help", out)
         self.assertIn("tiffin notes add NAME TEXT", self.tiffin("notes", "help"))
         self.assertIn("added groceries", self.tiffin("notes", "add", "groceries", "milk"))
         self.assertEqual(bytes.fromhex(self.device()["last_payload"]), b"\x01\x09groceries" + b"milk")
@@ -230,8 +228,8 @@ class CliTest(unittest.TestCase):
     def test_commands_named_like_a_tiffin_command(self):
         cli = dict(NOTES_CLI, name="list")
         out = self.tiffin("install", str(self.notes_pkg(cli=cli)), "--ram", "--yes")
-        self.assertIn("not set up (run them with `tiffin run com.example.notes ...`)", out)
-        self.assertIn("RAM in KiB", self.tiffin("list"))  # still the built-in list
+        self.assertIn("run them with `tiffin run com.example.notes ...`", out)
+        self.assertIn("RAM KiB", self.tiffin("list"))  # still the built-in list
         self.assertIn("no notes", self.tiffin("run", "com.example.notes", "list"))
 
     def test_sync_sets_up_another_computer(self):
@@ -246,7 +244,7 @@ class CliTest(unittest.TestCase):
         (self.tmp / "home2").mkdir()
         (self.tmp / "home2" / "config.json").write_text((self.home / "config.json").read_text())
         self.assertIn("unknown command 'notes'", self.tiffin("notes", "list", ok=False))
-        self.assertIn("not set up on this computer (tiffin sync)", self.tiffin("doctor", ok=False))
+        self.assertIn("not set up on this computer\n    fix: tiffin sync", self.tiffin("doctor", ok=False))
         out = self.tiffin("sync")
         self.assertIn("com.example.notes: set up (1.0.0)", out)
         self.assertIn("a       |   1|text", self.tiffin("notes", "list"))
@@ -257,7 +255,7 @@ class CliTest(unittest.TestCase):
         inst = json.loads((self.home / "installed.json").read_text())
         inst["com.example.notes"]["host"]["app_version"] = 999
         (self.home / "installed.json").write_text(json.dumps(inst))
-        self.assertIn("run `tiffin sync`", self.tiffin("notes", "list", ok=False))
+        self.assertIn("hint: tiffin sync", self.tiffin("notes", "list", ok=False))
 
     def test_adapter(self):
         p = make_package(self.tmp / "age.tfn", self.dev, app_id="com.example.age", adapter="age-plugin")
@@ -282,7 +280,7 @@ class CliTest(unittest.TestCase):
         self.assertEqual([s["app_id"] for s in st["store"] if s], ["com.example.hello"])
         self.assertIn("com.example.hello", [a["app_id"] for a in st["apps"]])
         self.assertIn("kept", self.tiffin("list"))
-        self.assertEqual(self.tiffin("send", "com.example.hello", "01").strip(), b"\x00hello".hex())
+        self.assertEqual(self.tiffin("dev", "send", "com.example.hello", "01").strip(), b"\x00hello".hex())
 
     def test_ram_install_needs_no_owner(self):
         pkg = make_package(self.tmp / "hello-1.0.0.tfn", self.dev)
@@ -404,9 +402,9 @@ class SetupTest(unittest.TestCase):
         return HKDF(hashes.SHA256(), 32, b"tiffin.master.v1", b"").derive(entropy).hex()
 
     def owner(self):
-        from tiffin_cli import cli
+        from tiffin_cli.state import public_key
         key = Ed25519PrivateKey.from_private_bytes((self.tmp / "home" / "owner.key").read_bytes())
-        self.assertEqual(cli.owner_pub(key), bytes.fromhex(self.device()["owner"]))
+        self.assertEqual(public_key(key), bytes.fromhex(self.device()["owner"]))
         return key
 
     def test_import_words_sets_up_once(self):

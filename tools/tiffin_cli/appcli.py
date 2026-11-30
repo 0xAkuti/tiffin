@@ -23,6 +23,8 @@ ARG_TYPES = ("text", "int", "base32", "hex", "choice")
 ENCODINGS = {"u8": "<B", "u16": "<H", "u32": "<I", "u64": "<Q", "i64": "<q",
              "str8": None, "bytes8": None, "bytes": None}
 NUMBER_ENCODINGS = ("u8", "u16", "u32", "u64", "i64")
+# reply fields also take `text` (the rest, as UTF-8); `bytes` and `text` (the rest) come last
+REPLY_ENCODINGS = [e for e in ENCODINGS] + ["text"]
 NOW = "@now"
 TEMPLATE_RE = re.compile(r"\{([a-z_][a-z0-9_]*)(?::([<>]?)(0?)([0-9]{1,2}|[a-z_][a-z0-9_]*))?\}")
 MAX_COMMANDS, MAX_ARGS, MAX_ITEMS, MAX_TEXT = 32, 16, 32, 300
@@ -152,8 +154,10 @@ def validate(cli):
             items = reply.get("each", reply.get("one"))
             if not isinstance(items, list) or not 1 <= len(items) <= MAX_ITEMS:
                 raise SchemaError(f"{what}.reply: want 1-{MAX_ITEMS} fields")
-            for item in items:
-                enc, val, extras = _item(item, f"{what}.reply", [e for e in ENCODINGS if e != "bytes"])
+            for k, item in enumerate(items):
+                enc, val, extras = _item(item, f"{what}.reply", REPLY_ENCODINGS)
+                if enc in ("bytes", "text") and (k != len(items) - 1 or "each" in reply):
+                    raise SchemaError(f"{what}.reply: bytes and text (the rest) come last, in one = [...]")
                 if not isinstance(val, str) or not FIELD_RE.match(val) or val in fields:
                     raise SchemaError(f"{what}.reply: each field needs its own name")
                 if set(extras) - {"names"}:
@@ -314,8 +318,11 @@ def decode(items, data):
     """(record, rest) for one record of `items`."""
     rec = {}
     for item in items:
-        enc, name, extras = _item(item, "reply", ENCODINGS)
-        if enc in NUMBER_ENCODINGS:
+        enc, name, extras = _item(item, "reply", REPLY_ENCODINGS)
+        if enc in ("bytes", "text"):
+            rec[name] = data.decode("utf-8", "replace") if enc == "text" else data.hex()
+            data = b""
+        elif enc in NUMBER_ENCODINGS:
             n = struct.calcsize(ENCODINGS[enc])
             if len(data) < n:
                 raise CommandError("the app's reply is shorter than its commands say")
@@ -347,8 +354,9 @@ def render(template, values):
     return TEMPLATE_RE.sub(one, template)
 
 
-def run(cli, target, argv, transport=None, out=print, now=None):
-    """Runs `tiffin NAME argv` against `target` (app id, pinned to an identity)."""
+def run(cli, target, argv, transport=None, out=print, now=None, on_touch=None):
+    """Runs `tiffin NAME argv` against `target` (app id, pinned to an identity). `on_touch` is
+    called before a command that waits for a touch (default: a line on stderr)."""
     if not argv or argv[0] in ("help", "-h", "--help"):
         out(help_text(cli))
         return
@@ -361,7 +369,7 @@ def run(cli, target, argv, transport=None, out=print, now=None):
         raise CommandError(f"{e}\nusage: {usage(cli, c)}")
     payload = encode(c, got, now)
     t = transport or tiffinlib.Transport()
-    r = call(t, target, payload, c.get("touch", False))
+    r = call(t, target, payload, c.get("touch", False), on_touch)
     if not r:
         raise CommandError("empty reply from the app")
     if r[0] != 0:
@@ -394,9 +402,12 @@ def run(cli, target, argv, transport=None, out=print, now=None):
         out(render(reply.get("show", ""), rec) if reply.get("show") else " ".join(f"{k}={v}" for k, v in rec.items()))
 
 
-def call(t, target, payload, touch):
+def call(t, target, payload, touch, on_touch=None):
     if touch:
-        print("touch PB1 on the Dabao (or press PROG) ...", file=sys.stderr, flush=True)
+        if on_touch:
+            on_touch()
+        else:
+            print("touch PB1 on the Dabao (or press PROG) ...", file=sys.stderr, flush=True)
     try:
         return t.request(target, payload, TOUCH_TIMEOUT if touch else tiffinlib.TIMEOUT)
     except (RuntimeError, OSError) as e:

@@ -316,11 +316,9 @@ def parse_manifest(m):
     if len(m) != MANIFEST_LEN:
         raise ValueError(f"manifest is {len(m)} bytes, not {MANIFEST_LEN}")
     fmt, version, word, id_len = struct.unpack_from("<4I", m, 0)
-    if fmt not in (1, 2) or not 1 <= id_len <= 64:
-        raise ValueError("unsupported manifest")
-    # format 2: permissions in the low 16 bits, the app's RAM in 4 KiB pages above (docs/ram.md)
-    perms, ram = (word & 0xFFFF, (word >> 16) * 4096) if fmt == 2 else (word, 0)
-    if fmt == 2 and not ram:
+    # permissions in the low 16 bits, the app's RAM in 4 KiB pages above (docs/ram.md)
+    perms, ram = word & 0xFFFF, (word >> 16) * 4096
+    if fmt != 1 or not 1 <= id_len <= 64 or not ram:
         raise ValueError("unsupported manifest")
     app_id = m[16:16 + id_len].decode("ascii")
     d = {"format": fmt, "version": version, "permissions": perms, "ram": ram, "app_id": app_id,
@@ -351,7 +349,7 @@ def verify_manifest(d):
 MGR_BEGIN, MGR_CHUNK, MGR_COMMIT, MGR_UNLOAD = 0x10, 0x11, 0x12, 0x13
 MGR_STATUS = {1: "bad request", 2: "image too large", 3: "bad image (or the manifest is for other code)",
               4: "refused by the key service (signature, system permissions, or already running)",
-              5: "not enough memory on the device (stop an app with `tiffin unload`, then try again)", 6: "not an app loaded at runtime",
+              5: "not enough memory on the device (stop an app with `tiffin stop`, then try again)", 6: "not an app loaded at runtime",
               8: "nobody touched the device", 9: "something else is waiting for a touch on the device"}
 CHUNK = 2043  # frame payload 2048 minus op and offset
 
@@ -460,8 +458,7 @@ def stored_apps(transport):
 
 MGR_SETUP_STATUS, MGR_SETUP_START, MGR_SETUP, MGR_SETUP_CONFIRM, MGR_RESET = 0x1a, 0x1b, 0x1c, 0x1d, 0x1e
 SETUP_GENERATE, SETUP_IMPORT, SETUP_NO_WORDS = 1, 2, 3
-ORIGINS = {0: "not set up", 1: "set up before recovery words existed (no words)",
-           2: "recovery words made by the device (shown once)", 3: "recovery words you brought",
+ORIGINS = {0: "not set up", 2: "recovery words made by the device (shown once)", 3: "recovery words you brought",
            4: "no recovery words (random, never shown)"}
 TOUCH_TIMEOUT = 40.0  # the device waits 30 s for a touch
 
