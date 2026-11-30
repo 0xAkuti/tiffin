@@ -121,7 +121,7 @@ class Config:
         self.device = s(g, "device", "/dev/dabao")
         # Tiffin USB router: the Dabao's vendor HID interface (99-dabao.rules, hidraw, interface 0)
         self.frames_device = s(g, "frames_device", "/dev/dabao-frames")
-        self.frame_timeout = f(g, "frame_timeout", 30.0)
+        self.frame_timeout = f(g, "frame_timeout", 10.0)
         # FIDO HID interface (99-dabao.rules, hidraw, interface 1), for the Tiffin FIDO app
         self.fido_device = s(g, "fido_device", "/dev/dabao-fido")
         # a CTAP request may wait for a press for 30 s
