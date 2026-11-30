@@ -3,7 +3,6 @@
 
     python3 -m unittest discover -s tests/tui     (needs textual and cryptography)
 """
-import asyncio
 import os
 import sys
 import tempfile
@@ -15,13 +14,20 @@ sys.path.insert(0, str(HERE.parent.parent / "tools"))
 sys.path.insert(0, str(HERE.parent / "cli"))
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey  # noqa: E402
-from textual.widgets import Button, DataTable, Input, RichLog, Static  # noqa: E402
+from textual.widgets import Button, DataTable, Input, ListView, Static  # noqa: E402
 
 from test_cli import FAKE, NOTES_CLI, make_package  # noqa: E402
+from tiffin_cli.ops import Tiffin  # noqa: E402
 from tiffin_cli.tui import screens  # noqa: E402
 from tiffin_cli.tui.app import TiffinApp  # noqa: E402
+from tiffin_cli.tui.appview import AppScreen  # noqa: E402
+from tiffin_cli.ui import Quiet  # noqa: E402
 
-PHRASE = ("legal winner thank year wave sausage worth useful legal winner thank yellow")
+PHRASE = "legal winner thank year wave sausage worth useful legal winner thank yellow"
+SCREEN = {"list": "list", "key": "name",
+          "columns": [{"field": "name", "label": "Name"}, {"field": "size", "label": "Size"}],
+          "add": "add", "actions": [{"command": "remove", "arg": "name", "label": "Remove",
+                                     "confirm": "Remove {name}?"}]}
 
 
 class TuiTest(unittest.IsolatedAsyncioTestCase):
@@ -31,8 +37,12 @@ class TuiTest(unittest.IsolatedAsyncioTestCase):
         self.dev = Ed25519PrivateKey.from_private_bytes(b"\x01" * 32)
         self.app = TiffinApp(str(self.tmp / "home"), f"board:{FAKE}")
 
+    def notes(self):
+        return make_package(self.tmp / "notes-1.0.0.tfn", self.dev, app_id="com.example.notes", cli=NOTES_CLI,
+                            title="Notes", screen=SCREEN)
+
     async def settle(self, pilot):
-        for _ in range(50):
+        for _ in range(100):
             await pilot.pause(0.05)
             if not self.app.device_lock.locked() and not [w for w in self.app.workers if w.is_running]:
                 await pilot.pause(0.05)
@@ -43,7 +53,7 @@ class TuiTest(unittest.IsolatedAsyncioTestCase):
             if isinstance(self.app.screen, kind):
                 return self.app.screen
             await pilot.pause(0.05)
-        self.fail(f"no {kind.__name__} dialog (screen: {self.app.screen})")
+        self.fail(f"no {kind.__name__} (screen: {self.app.screen})")
 
     async def click(self, pilot, selector):
         for _ in range(100):
@@ -55,75 +65,92 @@ class TuiTest(unittest.IsolatedAsyncioTestCase):
             await pilot.pause(0.05)
         self.fail(f"no {selector} on {self.app.screen}")
 
-    def rows(self, table_id):
-        t = self.app.query_one(table_id, DataTable)
-        return [[str(c) for c in t.get_row_at(i)] for i in range(t.row_count)]
+    def cards(self):
+        return [str(c.title_text).split("  ")[0] for c in self.app.main.query_one("#app-list", ListView).children]
 
-    def log_text(self):
-        return "\n".join(str(line) for line in self.app.query_one("#log", RichLog).lines)
+    def text(self, screen, selector):
+        return str(screen.query_one(selector, Static).render())
 
-    async def test_apps_install_and_commands(self):
-        pkg = make_package(self.tmp / "notes-1.0.0.tfn", self.dev, app_id="com.example.notes", cli=NOTES_CLI)
-        async with self.app.run_test(size=(140, 45)) as pilot:
+    async def open_card(self, pilot, title):
+        lv = self.app.main.query_one("#app-list", ListView)
+        lv.index = self.cards().index(title)
+        lv.action_select_cursor()
+        return await self.wait_for(pilot, AppScreen)
+
+    async def test_install_from_file_and_use_its_screen(self):
+        pkg = self.notes()
+        async with self.app.run_test(size=(120, 45)) as pilot:
             await self.settle(pilot)
-            self.assertIn("io.github.0xakuti.tiffin.dabao-console", [r[1] for r in self.rows("#apps-table")])
-            self.assertIn("keys: not set up", str(self.app.query_one("#status", Static).render()))
-            # install from a file: facts, install, confirm, become the owner
-            self.app.query_one("#store-source", Input).value = str(pkg)
-            await self.click(pilot, "#store-show")
-            facts = await self.wait_for(pilot, screens.Facts)
-            self.assertIn(("ram", "at most 256 KiB on the device"), facts.facts)
+            self.assertEqual(self.cards(), [])  # the firmware's own apps are not shown
+            self.assertIn("Connected", self.text(self.app.main, "#top"))
+            await self.click(pilot, "#from-file")
+            pick = await self.wait_for(pilot, screens.PickFile)
+            pick.query_one("#path", Input).value = str(pkg)
+            await self.click(pilot, "#ok")
+            preview = await self.wait_for(pilot, screens.Preview)
+            self.assertIn(("Memory", "up to 256 KiB"), preview.facts)
             await self.click(pilot, "#keep")
-            await self.wait_for(pilot, screens.Confirm)
-            await self.click(pilot, "#yes")          # install it?
-            await self.wait_for(pilot, screens.Confirm)
-            await self.click(pilot, "#yes")          # make this computer the owner?
+            await self.wait_for(pilot, screens.Confirm)  # pair this computer first
+            await self.click(pilot, "#yes")
             await self.settle(pilot)
-            apps = {r[1]: r for r in self.rows("#apps-table")}
-            self.assertIn("com.example.notes", apps)
-            self.assertEqual(apps["com.example.notes"][3], "kept")
-            self.assertIn("tiffin notes", apps["com.example.notes"][5])
-            self.assertIn("is running", self.log_text())
-            # its commands, as a form
-            t = self.app.query_one("#apps-table", DataTable)
-            t.move_cursor(row=[r[1] for r in self.rows("#apps-table")].index("com.example.notes"))
-            await pilot.press("c")
-            cmds = await self.wait_for(pilot, screens.Commands)
-            cmds.query_one("#arg-name", Input).value = "groceries"
-            cmds.query_one("#arg-text", Input).value = "milk"
-            await self.click(pilot, "#run")
+            self.assertEqual(self.cards(), ["Notes"])
+            # its screen: add a row, then remove it
+            view = await self.open_card(pilot, "Notes")
             await self.settle(pilot)
-            out = "\n".join(str(x) for x in cmds.query_one("#output", RichLog).lines)
-            self.assertIn("added groceries", out)
-            # a missing argument is caught before anything is sent
-            cmds.query_one("#arg-text", Input).value = ""
-            await self.click(pilot, "#run")
+            self.assertTrue(view.query_one("#empty").display)
+            await self.click(pilot, "#add")
+            form = await self.wait_for(pilot, screens.Form)
+            form.query_one("#arg-name", Input).value = "groceries"
+            form.query_one("#arg-text", Input).value = "milk"
+            await self.click(pilot, "#ok")
             await self.settle(pilot)
-            self.assertNotIn("added groceries\nadded", out)
+            t = view.query_one("#rows", DataTable)
+            self.assertEqual([str(c) for c in t.get_row_at(0)], ["groceries", "4"])
+            await self.click(pilot, "#act-0")
+            confirm = await self.wait_for(pilot, screens.Confirm)
+            self.assertEqual(confirm.question, "Remove groceries?")
+            await self.click(pilot, "#yes")
+            await self.settle(pilot)
+            self.assertEqual(view.rows, [])
 
-    async def test_setup_with_your_words(self):
-        async with self.app.run_test(size=(140, 45)) as pilot:
+    async def test_set_up_with_your_phrase(self):
+        async with self.app.run_test(size=(120, 45)) as pilot:
             await self.settle(pilot)
-            await self.click(pilot, "#dev-setup")
+            self.assertTrue(self.app.main.query_one("#banner").display)
+            await self.click(pilot, "#banner-go")
             await self.wait_for(pilot, screens.Choose)
             await self.click(pilot, "#opt-import")
             ask = await self.wait_for(pilot, screens.Ask)
             ask.query_one(Input).value = PHRASE
             await self.click(pilot, "#ok")
-            await self.wait_for(pilot, screens.Confirm)  # owner first
+            await self.wait_for(pilot, screens.Confirm)  # pair first
             await self.click(pilot, "#yes")
             await self.settle(pilot)
-            self.assertIn("recovery words you brought", str(self.app.query_one("#device-info", Static).render()))
-            self.assertNotIn("legal winner", self.log_text())
+            self.assertIn("with a recovery phrase", self.text(self.app.main, "#keys"))
+            self.assertFalse(self.app.main.query_one("#banner").display)
+            self.assertIn("This computer", [str(c) for c in self.app.main.query_one("#computers", DataTable)
+                                            .get_row_at(0)])
 
-    async def test_doctor(self):
-        async with self.app.run_test(size=(140, 45)) as pilot:
+    async def test_check_everything(self):
+        async with self.app.run_test(size=(120, 45)) as pilot:
             await self.settle(pilot)
-            self.app.query_one("TabbedContent").active = "doctor"
+            self.app.main.query_one("TabbedContent").active = "device"
+            await self.click(pilot, "#doctor")
             await self.settle(pilot)
-            checks = {r[1]: r for r in self.rows("#doctor-table")}
-            self.assertIn("device", checks)
-            self.assertIn("run `tiffin setup`", checks["keys"][3])
+            checks = self.text(self.app.main, "#checks")
+            self.assertIn("Dabao: connected", checks)
+            self.assertIn("Keys: Not set up", checks)
+
+    async def test_another_computer_learns_the_apps(self):
+        other = Tiffin(str(self.tmp / "other"), Quiet(yes=True), f"board:{FAKE}")
+        other.install(str(self.notes()))
+        async with self.app.run_test(size=(120, 45)) as pilot:
+            await self.settle(pilot)
+            self.assertEqual(self.cards(), ["Notes"])
+            view = await self.open_card(pilot, "Notes")
+            await self.settle(pilot)
+            self.assertEqual(view.rows, [])
+            self.assertTrue(self.app.main.query_one("#pair").display)  # not paired here
 
 
 if __name__ == "__main__":

@@ -1,0 +1,277 @@
+# SPDX-License-Identifier: Apache-2.0
+"""One app's screen in the TUI.
+
+An app that declares a screen (`host.json` `screen`, docs/app-commands.md) gets one: rows from
+its list command, a main action whose results join the rows (with a countdown, such as TOTP
+codes), a form to add a row, and actions on a row. An app with commands only gets them as
+buttons with forms; one with an adapter, a line on how it is used. Details (version, memory,
+what it may do) are folded away.
+"""
+from rich.text import Text
+from textual import on
+from textual.app import ComposeResult
+from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.screen import Screen
+from textual.widgets import Button, Collapsible, DataTable, Footer, RichLog, Static
+
+import tiffinlib
+
+from ..appcli import render
+from . import screens
+
+
+class AppScreen(Screen):
+    BINDINGS = [("escape", "back", "Back"), ("r", "reload", "Reload")]
+
+    def __init__(self, app_info):
+        super().__init__()
+        self.info = app_info              # a running app from the snapshot
+        self.rows = []                    # the screen's rows (dicts)
+        self.merged = set()               # fields filled by the main action
+        self.left = {}                    # row key -> seconds left (countdown)
+
+    @property
+    def tf(self):
+        return self.app.tf
+
+    @property
+    def host(self):
+        return self.tf.host_of(self.info["app_id"])
+
+    def command(self, name):
+        return next((c for c in self.host.get("cli", {}).get("commands", []) if c["name"] == name), None)
+
+    # --- layout ---
+
+    def compose(self) -> ComposeResult:
+        host, a = self.host, self.info
+        with Vertical(id="app-page"):
+            with Horizontal(id="app-top"):
+                yield Button(compact=True, label="← Back", id="back")
+                yield Static(f"[b]{a['title']}[/b]  [dim]{a['shown_version']}[/dim]", markup=True, id="app-title")
+            if host.get("about"):
+                yield Static(host["about"], id="app-about")
+            screen = host.get("screen")
+            if screen:
+                yield DataTable(id="rows", cursor_type="row", zebra_stripes=True)
+                yield Static(screen.get("empty", "Nothing here yet."), id="empty")
+                with Horizontal(classes="bar"):
+                    if "refresh" in screen:
+                        r = screen["refresh"]
+                        yield Button(compact=True, label=r.get("label") or self.label_of(r["command"]), id="primary", variant="primary")
+                    if "add" in screen:
+                        yield Button(compact=True, label=self.label_of(screen["add"]), id="add")
+                    for i, act in enumerate(screen.get("actions", [])):
+                        yield Button(compact=True, label=act.get("label") or self.label_of(act["command"]), id=f"act-{i}",
+                                     variant="error" if act["command"] in ("remove", "delete") else "default")
+                if any(c.get("pad") for c in screen["columns"]):
+                    yield Static("Select a row and press Enter to copy its code.", classes="hint")
+            elif host.get("cli"):
+                with Horizontal(classes="bar wrap"):
+                    for c in host["cli"]["commands"]:
+                        yield Button(compact=True, label=c.get("label") or c["name"].capitalize(), id=f"cmd-{c['name']}")
+                yield RichLog(id="output", wrap=True, markup=False, highlight=False)
+            else:
+                yield Static(a.get("use") or "This app has nothing to show on this computer.", id="use", classes="card")
+            with Collapsible(title="Details", collapsed=True):
+                perms = "; ".join(tiffinlib.PERM_HELP.get(n, n) for n in tiffinlib.perm_names(a["permissions"]))
+                mem = f"{a['ram'] // 1024} KiB" + (f" of {a['ram_limit'] // 1024} KiB" if a.get("ram_limit") else "") \
+                    if a.get("ram") is not None else "-"
+                yield Static(f"[b]Version[/b]   {a['shown_version']}\n[b]Status[/b]    {a['status']}\n"
+                             f"[b]Memory[/b]    {mem} (most so far: {(a.get('ram_peak') or 0) // 1024} KiB)\n"
+                             f"[b]It can[/b]    {perms or 'nothing special'}\n[b]Developer[/b] {a['dev_key']}\n"
+                             f"[b]Id[/b]        {a['app_id']}", markup=True)
+                with Horizontal(classes="bar"):
+                    yield Button(compact=True, label="Update", id="update")
+                    yield Button(compact=True, label="Stop", id="stop")
+                    yield Button(compact=True, label="Remove app", id="remove", variant="error")
+        yield Footer()
+
+    def label_of(self, name):
+        c = self.command(name) or {}
+        return c.get("label") or name.capitalize()
+
+    def on_mount(self):
+        screen = self.host.get("screen")
+        if screen:
+            t = self.query_one("#rows", DataTable)
+            for c in screen["columns"]:
+                t.add_column(c.get("label", ""), key=c["field"])
+            self.set_interval(1, self.tick)
+            self.reload()
+
+    # --- the screen's data ---
+
+    def run(self, label, name, values, then):
+        self.app.op(label, self.tf.run_command, self.info["app_id"], name, values, then=then, refresh=False)
+
+    def action_reload(self):
+        self.reload()
+
+    def reload(self):
+        screen = self.host.get("screen")
+        if screen:
+            self.run("loading", screen["list"], {}, self.got_rows)
+
+    def got_rows(self, recs):
+        if recs is None:
+            return
+        key = self.host["screen"]["key"]
+        old = {r[key]: r for r in self.rows}
+        self.rows = []
+        for r in recs:
+            keep = {f: old[r[key]][f] for f in self.merged if r[key] in old and f in old[r[key]]}
+            self.rows.append({**r, **keep})
+        self.draw()
+
+    def merge(self, recs):
+        if recs is None:
+            return
+        screen = self.host["screen"]
+        key = screen["key"]
+        by_key = {r[key]: r for r in recs}
+        count = next((c["field"] for c in screen["columns"] if c.get("countdown")), None)
+        for row in self.rows:
+            got = by_key.get(row[key])
+            if got:
+                for f, v in got.items():
+                    if f != key:
+                        row[f] = v
+                        self.merged.add(f)
+                if count and isinstance(got.get(count), int):
+                    self.left[row[key]] = got[count]
+        self.draw()
+        if recs:
+            self.notify("Select a code and press Enter to copy it", timeout=4)
+
+    def cell(self, row, col):
+        v = row.get(col["field"])
+        if v is None:
+            return ""
+        if col.get("countdown"):
+            left = self.left.get(row[self.host["screen"]["key"]], 0)
+            return Text(f"{left:>2}s", style="dim") if left > 0 else ""
+        if col.get("pad") and isinstance(v, int):
+            return Text(str(v).zfill(row.get(col["pad"], 0) if isinstance(row.get(col["pad"]), int) else 0),
+                        style="bold green")
+        return str(v)
+
+    def draw(self):
+        screen = self.host["screen"]
+        t = self.query_one("#rows", DataTable)
+        cur = t.cursor_row
+        t.clear()
+        for row in self.rows:
+            t.add_row(*[self.cell(row, c) for c in screen["columns"]], key=str(row[screen["key"]]))
+        if self.rows:
+            t.move_cursor(row=min(cur, len(self.rows) - 1))
+        self.query_one("#empty").display = not self.rows
+        t.display = bool(self.rows)
+
+    def tick(self):
+        if not self.left:
+            return
+        key = self.host["screen"]["key"]
+        for k in list(self.left):
+            self.left[k] -= 1
+            if self.left[k] <= 0:
+                del self.left[k]
+                for row in self.rows:
+                    if row[key] == k:
+                        for f in self.merged:
+                            row.pop(f, None)
+        self.draw()
+
+    def selected_row(self):
+        t = self.query_one("#rows", DataTable)
+        if not self.rows or t.cursor_row is None or t.cursor_row >= len(self.rows):
+            return None
+        return self.rows[t.cursor_row]
+
+    @on(DataTable.RowSelected, "#rows")
+    def copy(self, e):
+        row = self.selected_row()
+        screen = self.host["screen"]
+        pad_col = next((c for c in screen["columns"] if c.get("pad")), None)
+        if row is None or pad_col is None or pad_col["field"] not in row:
+            self.notify("Nothing to copy yet" + (f": {screen['refresh'].get('label', 'show the codes')} first"
+                                                 if "refresh" in screen else ""), severity="warning")
+            return
+        code = str(self.cell(row, pad_col))
+        self.app.copy_to_clipboard(code)
+        self.notify(f"Copied {code}")
+
+    # --- buttons ---
+
+    @on(Button.Pressed)
+    def pressed(self, e):
+        b = e.button.id
+        screen = self.host.get("screen") or {}
+        if b == "back":
+            self.action_back()
+        elif b == "primary":
+            r = screen["refresh"]
+            self.run(r.get("label") or "refresh", r["command"], {}, self.merge)
+        elif b == "add":
+            c = self.command(screen["add"])
+            self.app.push_screen(screens.Form(c.get("label") or c["name"].capitalize(), c.get("args", []),
+                                              submit=c.get("label") or "OK"),
+                                 lambda v: v is not None and self.run(c.get("label", c["name"]), c["name"], v, self.done))
+        elif b and b.startswith("act-"):
+            act = screen["actions"][int(b[4:])]
+            row = self.selected_row()
+            if row is None:
+                self.notify("Select a row first", severity="warning")
+                return
+            question = render(act.get("confirm") or f"{act.get('label', act['command'])} {{{screen['key']}}}?", row)
+            self.app.push_screen(screens.Confirm(question, danger=True, yes=act.get("label") or "OK"),
+                                 lambda yes: yes and self.run(act.get("label", act["command"]), act["command"],
+                                                              {act["arg"]: str(row[screen["key"]])}, self.done))
+        elif b and b.startswith("cmd-"):
+            self.open_command(b[4:])
+        elif b == "update":
+            self.app.op(f"update {self.info['title']}", self.tf.update, self.info["app_id"], then=self.app.installed)
+        elif b == "stop":
+            self.app.op(f"stop {self.info['title']}", self.tf.stop, self.info["app_id"],
+                        then=lambda r: (self.notify(f"{self.info['title']} stopped until the Dabao restarts"),
+                                        self.action_back()))
+        elif b == "remove":
+            self.app.op(f"remove {self.info['title']}", self.tf.remove, self.info["app_id"],
+                        then=lambda r: (self.notify(f"{self.info['title']} removed"), self.action_back()))
+
+    def done(self, result):
+        if result is None:
+            return
+        if isinstance(result, str) and result:
+            self.notify(result)
+        self.reload()
+
+    def open_command(self, name):
+        c = self.command(name)
+        out = self.query_one("#output", RichLog)
+
+        def show(result):
+            if result is None:
+                return
+            if isinstance(result, str):
+                out.write(result or "Done")
+            else:
+                reply = c.get("reply") or {}
+                for rec in result:
+                    out.write(render(reply["show"], rec) if reply.get("show") else
+                              "  ".join(f"{k}: {v}" for k, v in rec.items()))
+                if not result:
+                    out.write(reply.get("empty") or "Nothing")
+
+        def go(values):
+            if values is not None:
+                self.run(c.get("label") or name, name, values, show)
+        if c.get("args"):
+            self.app.push_screen(screens.Form(c.get("label") or name.capitalize(), c["args"],
+                                              submit=c.get("label") or "Run"), go)
+        else:
+            go({})
+
+    def action_back(self):
+        self.app.pop_screen()
+        self.app.action_refresh()

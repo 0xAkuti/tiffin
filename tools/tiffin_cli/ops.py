@@ -335,9 +335,10 @@ class Tiffin:
 
     # --- apps ---
 
-    def install(self, spec, keep=True, force=False, expect_newer_than=None):
+    def install(self, spec, keep=True, force=False, expect_newer_than=None, ask=True):
         """Installs an app on the Dabao and sets this computer up for it. Returns a dict (app_id,
-        title, version, pid, seconds, place, notes), or None if it was not newer."""
+        title, version, pid, seconds, place, notes), or None if it was not newer. `ask`: False when
+        the user already said yes (the TUI's preview)."""
         r = self.home.resolve(os.path.expanduser(spec))
         p, _ = self.checked(r.path)
         if expect_newer_than is not None and p.app_version <= expect_newer_than:
@@ -361,7 +362,7 @@ class Tiffin:
         p.describe(out=self.ui.info)
         if r.source:
             self.ui.info(f"  {'From':10} {r.label}")
-        if not self.ui.confirm(f"{what} {p.title}?"):
+        if ask and not self.ui.confirm(f"{what} {p.title}?"):
             raise Cancelled()
         key = self.paired_key(pair_if_needed=True) if keep else None
         t0 = time.monotonic()

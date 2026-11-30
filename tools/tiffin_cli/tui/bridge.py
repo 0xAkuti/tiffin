@@ -21,21 +21,17 @@ class TuiUI(UI):
         self.app.later(self.app.push_screen, screen, answer)
         while not done.wait(0.2):
             if self.app.closing:
-                raise Cancelled("the TUI closed")
+                raise Cancelled("the app closed")
         return box.get("r")
 
-    def _log(self, text, style=""):
-        self.app.later(self.app.log_line, text, style)
-
     def info(self, msg):
-        self._log(msg)
+        pass  # the TUI shows results, not the CLI's running commentary
 
     def warn(self, msg):
-        self._log(f"warning: {msg}", "yellow")
-        self.app.later(self.app.notify, msg, severity="warning", timeout=8)
+        self.app.later(self.app.notify, msg, severity="warning", timeout=10)
 
     def ok(self, msg):
-        self._log(f"✓ {msg}", "green")
+        self.app.later(self.app.notify, msg)
 
     def confirm(self, question, danger=False):
         return bool(self._modal(screens.Confirm(question, danger)))
@@ -49,16 +45,11 @@ class TuiUI(UI):
     def choose(self, question, options):
         return self._modal(screens.Choose(question, options))
 
-    def touch(self, what):
-        self._log(f"Touch PB1 on the Dabao (or press PROG) to {what} …", "cyan")
-        self.app.later(self.app.notify, f"Touch PB1 on the Dabao (or press PROG) to {what}",
-                                  title="The device waits", severity="warning", timeout=30)
-
-    def progress(self, done, total, what):
-        if done == 0:
-            self._log(f"uploading {what} ({total // 1024} KiB) …", "dim")
+    def touch(self, what, hold=False):
+        self.app.later(self.app.show_touch, what, hold)
 
     def recovery_words(self, words):
+        self.app.later(self.app.hide_touch)
         self._modal(screens.Words(words))
 
     def check_words(self, positions):
