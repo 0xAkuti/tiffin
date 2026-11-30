@@ -31,19 +31,24 @@ def raw(k):
     return k.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
 
 
-def make_package(path, dev, app_id="com.example.hello", version="1.0.0", perms=3, code=b"code", tamper=None):
-    """A format 2 package like `cargo tiffin build` writes (the image is not a real program)."""
+def make_package(path, dev, app_id="com.example.hello", version="1.0.0", perms=3, code=b"code", tamper=None,
+                 ram=0):
+    """A format 2 package like `cargo tiffin build` writes (the image is not a real program).
+    `ram` (bytes): a format 2 manifest declaring it."""
     major, minor, patch = map(int, version.split("."))
     app_version = major * 1_000_000 + minor * 1000 + patch
     image = b"TFNI" + struct.pack("<II", 0x10000, 0) + code
     code_hash = hashlib.sha512(b"tiffin.code.v1\0" + image[4:]).digest()
     aid = app_id.encode()
-    head = struct.pack("<4I", 1, app_version, perms, len(aid))
+    head = struct.pack("<4I", 2 if ram else 1, app_version, perms | (ram // 4096) << 16, len(aid))
     msg = b"tiffin.app.v1\0" + head + aid + raw(dev) + code_hash
     man = head + aid.ljust(64, b"\0") + raw(dev) + code_hash + dev.sign(msg)
-    meta = json.dumps({"format": 2, "name": app_id.split(".")[-1], "app_id": app_id, "version": version,
-                       "app_version": app_version, "description": "a test app",
-                       "host_tool": {"name": "hello-cli", "install": "pipx install hello-cli"}}).encode()
+    meta = {"format": 2, "name": app_id.split(".")[-1], "app_id": app_id, "version": version,
+            "app_version": app_version, "description": "a test app",
+            "host_tool": {"name": "hello-cli", "install": "pipx install hello-cli"}}
+    if ram:
+        meta["ram"] = ram
+    meta = json.dumps(meta).encode()
     elf = b"\x7fELF fake"
     sig = dev.sign(b"tiffin.package.v2\0" + b"".join(hashlib.sha512(x).digest() for x in (meta, man, image, elf)))
     if tamper == "meta":
@@ -123,6 +128,32 @@ class CliTest(unittest.TestCase):
         for t in ("meta", "image"):
             bad = make_package(self.tmp / f"bad-{t}.tfn", self.dev, tamper=t)
             self.assertIn("do not install", self.tiffin("info", str(bad), ok=False))
+
+    def test_ram_declared_in_the_manifest(self):
+        p = make_package(self.tmp / "hello-1.0.0.tfn", self.dev, ram=320 * 1024)
+        out = self.tiffin("info", str(p))
+        self.assertIn("at most 320 KiB on the device", out)
+        self.assertIn("checks       ok", out)
+        self.assertNotIn("doesn't say how much RAM", out)
+        self.assertIn("doesn't say how much RAM", self.tiffin("info", str(make_package(self.tmp / "o.tfn", self.dev))))
+        self.tiffin("install", str(p), "--ram", "--yes")
+        out = self.tiffin("list")
+        self.assertRegex(out, r"com\.example\.hello +1\.0\.0 .* 100 / 320 ")
+
+    def test_list_shows_apps_that_ended(self):
+        p = make_package(self.tmp / "hello-1.0.0.tfn", self.dev, ram=320 * 1024)
+        self.tiffin("install", str(p), "--ram", "--yes")
+        st = self.device()
+        hello = [a for a in st["apps"] if a["app_id"] == "com.example.hello"][0]
+        st["apps"].remove(hello)
+        st["stopped"] = [{"app_id": "com.example.hello", "version": 1000000, "why": "out-of-ram", "ram": 327680,
+                          "code": 0, "identity": hello["identity"][:16], "restart": "restart:2"},
+                         {"app_id": "com.example.other", "version": 1000, "why": "exited", "ram": 4096,
+                          "code": 3, "identity": "00" * 8, "restart": "-"}]
+        (self.tmp / "device.json").write_text(json.dumps(st))
+        out = self.tiffin("list")
+        self.assertIn("ran out of RAM holding 320 KiB; starts again in 2 s", out)
+        self.assertIn("exited holding 4 KiB (exit code 3); stopped", out)
 
     def test_tampered_package_is_not_installed(self):
         bad = make_package(self.tmp / "bad.tfn", self.dev, tamper="meta")

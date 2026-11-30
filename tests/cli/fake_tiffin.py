@@ -52,12 +52,14 @@ def verify(pk, sig, msg):
 
 
 def manifest(m):
-    fmt, version, perms, n = struct.unpack_from("<4I", m, 0)
+    fmt, version, word, n = struct.unpack_from("<4I", m, 0)
     app_id, dev, code, sig = m[16:16 + n], m[80:112], m[112:176], m[176:240]
-    msg = b"tiffin.app.v1\0" + struct.pack("<4I", fmt, version, perms, n) + app_id + dev + code
+    msg = b"tiffin.app.v1\0" + struct.pack("<4I", fmt, version, word, n) + app_id + dev + code
     ident = hashlib.sha512(b"tiffin.id.v1\0" + dev + struct.pack("<I", n) + app_id).digest()[:32]
+    # format 2 (libs/tiffin-manifest): RAM in 4 KiB pages above 16 bits of permissions
+    perms, ram = (word & 0xFFFF, (word >> 16) * 4096) if fmt == 2 else (word, 0)
     return {"app_id": app_id.decode(), "version": version, "perms": perms, "dev": dev, "code": code,
-            "ok": verify(dev, sig, msg), "identity": ident}
+            "ok": fmt in (1, 2) and verify(dev, sig, msg), "identity": ident, "ram": ram}
 
 
 def store_err(code):
@@ -72,7 +74,9 @@ def start(st, image, man):
         return b"\x04"
     pid = next(p for p in range(9, 32) if all(a["pid"] != p for a in st["apps"]))
     st["apps"].append({"pid": pid, "app_id": m["app_id"], "version": m["version"], "perms": m["perms"],
-                       "identity": m["identity"].hex(), "dev": m["dev"][:8].hex(), "runtime": True})
+                       "identity": m["identity"].hex(), "dev": m["dev"][:8].hex(), "runtime": True,
+                       "ram_limit": m["ram"]})
+    st.setdefault("stopped", [])[:] = [s for s in st.get("stopped", []) if s["identity"] != m["identity"].hex()[:16]]
     return bytes([0, pid]) + m["identity"]
 
 
@@ -229,8 +233,13 @@ def backup_op(st, op, body):
 
 def router(st, p):
     if p == b"apps":
-        return "".join(f"{a['pid']} verified {a['app_id']} {a['version']} {a['perms']:x} {a['identity'][:16]} "
-                       f"{a['dev']}{' runtime' if a['runtime'] else ''}\n" for a in st["apps"]).encode()
+        # as usb-bao1x router.rs: RAM held (here: 100 KiB) and the limit, then apps that ended
+        lines = [f"{a['pid']} verified {a['app_id']} {a['version']} {a['perms']:x} {a['identity'][:16]} "
+                 f"{a['dev']}{' runtime' if a['runtime'] else ' boot'} ram:{100 * 1024}:{a.get('ram_limit') or '-'}\n"
+                 for a in st["apps"]]
+        lines += [f"- stopped {s['app_id']} {s['version']} {s['why']} {s['ram']} {s['code']} {s['identity']} "
+                  f"{s['restart']}\n" for s in st.get("stopped", [])]
+        return "".join(lines).encode()
     op, body = p[0], p[1:]
     if 0x1a <= op <= 0x1e:
         return setup_op(st, op, body)

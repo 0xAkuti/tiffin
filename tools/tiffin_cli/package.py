@@ -69,6 +69,7 @@ class Package:
         self.developer = self.m["dev_pubkey"]
         self.identity = self.m["identity"]
         self.permissions = self.m["permissions"]
+        self.ram = self.m["ram"]
         self.description = self.meta.get("description", "") if self.format == 2 else ""
         ht = self.meta.get("host_tool") if self.format == 2 else None
         self.host_tool = ht if isinstance(ht, dict) and isinstance(ht.get("name"), str) else None
@@ -90,12 +91,16 @@ class Package:
                                             for x in (self.meta_json, self.manifest_bytes, self.image, self.elf))
             if not _ed25519_verify(self.developer, self.signature, msg):
                 raise PackageError("the package signature is invalid (its contents changed after signing)")
-            if self.meta.get("app_id") != self.app_id or self.meta.get("app_version") != self.app_version:
+            if (self.meta.get("app_id") != self.app_id or self.meta.get("app_version") != self.app_version
+                    or self.meta.get("ram", 0) != self.ram):
                 raise PackageError("tiffin-package.json does not match the signed manifest")
         else:
             warn.append("an older package format: only the app itself is signed, not its description")
         if self.permissions & tiffinlib.SYSTEM_PERMS:
             warn.append("asks for SYSTEM permissions, which only the firmware bundle can grant")
+        if not self.ram:
+            warn.append("doesn't say how much RAM it needs: the device can't keep room for it, or keep it "
+                        "from crowding out other apps")
         return warn
 
     def describe(self, out=print):
@@ -106,6 +111,7 @@ class Package:
         out(f"  developer    {self.developer[:8].hex()}  (key {self.developer.hex()})")
         out(f"  identity     {self.identity[:8].hex()}")
         names = tiffinlib.perm_names(self.permissions)
+        out(f"  ram          " + (f"at most {self.ram // 1024} KiB on the device" if self.ram else "not declared"))
         out(f"  permissions  {', '.join(names) or 'none'}")
         for n in names:
             out(f"    {n}: {tiffinlib.PERM_HELP.get(n, 'unknown permission')}")

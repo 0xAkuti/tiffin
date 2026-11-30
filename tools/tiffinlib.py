@@ -254,19 +254,35 @@ class Transport:
         return out
 
 
-def device_apps(transport):
+def device_apps(transport, stopped=None):
     """The router's app table: list of dicts (pid, status, app_id, version, permissions,
-    identity and dev key hex prefixes, runtime: loaded by the app manager)."""
+    identity and dev key hex prefixes, runtime: loaded by the app manager, ram: bytes held,
+    ram_limit: bytes or None). Apps that ended by themselves go into `stopped` if given (dicts:
+    app_id, version, why, ram, code, identity, restart_in: seconds or None)."""
     text = transport.request(ROUTER, b"apps").decode("ascii", "replace")
     apps = []
     for line in text.splitlines():
         f = line.split(" ")
+        if f[:2] == ["-", "stopped"] and len(f) == 9:
+            if stopped is not None:
+                stopped.append({"app_id": f[2], "version": int(f[3]), "why": f[4], "ram": int(f[5]),
+                                "code": int(f[6]), "identity": f[7],
+                                "restart_in": int(f[8][8:]) if f[8].startswith("restart:") else None})
+            continue
+        ram = f.pop() if len(f) == 9 and f[8].startswith("ram:") else None
         if len(f) in (7, 8):
-            apps.append({"pid": int(f[0]), "status": f[1], "app_id": None if f[2] == "-" else f[2],
-                         "version": int(f[3]), "permissions": int(f[4], 16),
-                         "identity": f[5], "dev_key": f[6],
-                         "runtime": len(f) == 8 and f[7] == "runtime"})
+            a = {"pid": int(f[0]), "status": f[1], "app_id": None if f[2] == "-" else f[2],
+                 "version": int(f[3]), "permissions": int(f[4], 16),
+                 "identity": f[5], "dev_key": f[6],
+                 "runtime": len(f) == 8 and f[7] == "runtime", "ram": None, "ram_limit": None}
+            if ram:
+                _, used, limit = ram.split(":")
+                a["ram"], a["ram_limit"] = int(used), None if limit == "-" else int(limit)
+            apps.append(a)
     return apps
+
+
+WHY = {"exited": "exited", "crashed": "crashed", "out-of-ram": "ran out of RAM", "ended": "ended"}
 
 
 # --- manifests (libs/tiffin-manifest) ---
@@ -297,13 +313,17 @@ def perm_names(bits):
 def parse_manifest(m):
     if len(m) != MANIFEST_LEN:
         raise ValueError(f"manifest is {len(m)} bytes, not {MANIFEST_LEN}")
-    fmt, version, perms, id_len = struct.unpack_from("<4I", m, 0)
-    if fmt != 1 or not 1 <= id_len <= 64:
+    fmt, version, word, id_len = struct.unpack_from("<4I", m, 0)
+    if fmt not in (1, 2) or not 1 <= id_len <= 64:
+        raise ValueError("unsupported manifest")
+    # format 2: permissions in the low 16 bits, the app's RAM in 4 KiB pages above (docs/ram.md)
+    perms, ram = (word & 0xFFFF, (word >> 16) * 4096) if fmt == 2 else (word, 0)
+    if fmt == 2 and not ram:
         raise ValueError("unsupported manifest")
     app_id = m[16:16 + id_len].decode("ascii")
-    d = {"format": fmt, "version": version, "permissions": perms, "app_id": app_id,
+    d = {"format": fmt, "version": version, "permissions": perms, "ram": ram, "app_id": app_id,
          "dev_pubkey": m[80:112], "code_hash": m[112:176], "signature": m[176:240]}
-    d["message"] = (b"tiffin.app.v1\0" + struct.pack("<4I", fmt, version, perms, id_len) + m[16:16 + id_len]
+    d["message"] = (b"tiffin.app.v1\0" + struct.pack("<4I", fmt, version, word, id_len) + m[16:16 + id_len]
                     + d["dev_pubkey"] + d["code_hash"])
     d["identity"] = hashlib.sha512(b"tiffin.id.v1\0" + d["dev_pubkey"] + struct.pack("<I", id_len)
                                    + m[16:16 + id_len]).digest()[:32]
