@@ -14,6 +14,10 @@ SOURCE is a .tfn file, an https URL, github:OWNER/REPO[@TAG][#APP], or an app na
 an index (`tiffin search`).
 
 Device and setup
+    tiffin setup                         make the device's keys, once: it shows recovery words
+                                      once (--new), takes yours (--import), or keeps none
+                                      (--no-words). `tiffin setup status` says which
+    tiffin reset                         erase the device's keys and all app data (for a new setup)
     tiffin doctor                        find the device and check everything this CLI needs
     tiffin owner [show|init|enroll]      the owner key that signs app store changes (install
                                       sets it up the first time)
@@ -279,6 +283,157 @@ def cmd_owner(args):
         die("usage: tiffin owner init|enroll|show")
 
 
+# --- commands: device setup (docs/recovery.md) ---
+
+def show_words(words):
+    rows = (len(words) + 2) // 3
+    for r in range(rows):
+        print("   " + "".join(f"{i + 1:>3}. {words[i]:<12}" for i in (r, r + rows, r + 2 * rows) if i < len(words)))
+
+
+def clear_screen():
+    # screen and, where the terminal supports it, scrollback
+    print("\033[2J\033[3J\033[H", end="", flush=True)
+
+
+def check_written(words):
+    """Asks for three of the words back; True if they match."""
+    import secrets
+    picks = sorted(secrets.SystemRandom().sample(range(len(words)), 3))
+    from .bip39 import normalize
+    for attempt in range(3):
+        wrong = [i for i in picks if normalize(input(f"  word {i + 1}: ") or "-")[:1] != [words[i]]]
+        if not wrong:
+            return True
+        print(f"  word{'s' if len(wrong) > 1 else ''} {', '.join(str(i + 1) for i in wrong)} "
+              f"{'do' if len(wrong) > 1 else 'does'} not match; check your paper"
+              + (" and try again" if attempt < 2 else ""))
+    return False
+
+
+def touch_prompt():
+    print("Touch PB1 on the Dabao (or press PROG) to approve ...", flush=True)
+
+
+def cmd_setup(args):
+    rest, opts = split_opts(args, ("--new", "--import", "--no-words", "--12", "--yes"))
+    t = transport()
+    origin = device_call(tiffinlib.setup_status, t)
+    if rest == ["status"]:
+        print(f"device keys: {tiffinlib.ORIGINS.get(origin, origin)}")
+        return
+    if rest:
+        die("usage: tiffin setup [--new [--12] | --import | --no-words] [--yes]   or   tiffin setup status")
+    modes = [o for o in opts if o in ("--new", "--import", "--no-words")]
+    if len(modes) > 1:
+        die("choose one of --new, --import, --no-words")
+    if origin != 0:
+        die(f"the device is already set up ({tiffinlib.ORIGINS.get(origin, origin)}). Its recovery words, if it has "
+            "any, can't be shown again. `tiffin reset` erases its keys and data for a new setup")
+    if not modes:
+        if not sys.stdin.isatty():
+            die("not a terminal: pass --new, --import or --no-words")
+        print("The device has no keys yet. Choose how it gets them:")
+        print("  1  new recovery words, made by the device and shown here once (recommended)")
+        print("  2  recovery words you already have (a BIP39 phrase)")
+        print("  3  no recovery words: keys that never leave the device, and no backup")
+        choice = input("1, 2 or 3? ").strip()
+        modes = [{"1": "--new", "2": "--import", "3": "--no-words"}.get(choice) or die("cancelled")]
+    mode, yes = modes[0], "--yes" in opts
+    key = ensure_owner(t, yes)
+    if mode == "--new":
+        setup_new(t, key, 16 if "--12" in opts else 32)
+    elif mode == "--import":
+        setup_import(t, key)
+    else:
+        print("The device makes random keys and never shows them. If you lose the device, every key and")
+        print("every app's data is gone for good: passkeys, age identities, TOTP accounts.")
+        if not confirm("Set up without recovery words?", yes):
+            die("cancelled")
+        s = device_call(tiffinlib.SetupSession, t)
+        touch_prompt()
+        device_call(s.setup, tiffinlib.SETUP_NO_WORDS, key.sign)
+        print("tiffin: the device has its keys (no recovery words)")
+
+
+def setup_new(t, key, length):
+    from .bip39 import to_words
+    n = length * 3 // 4
+    print(f"The device makes {n} recovery words and shows them here once. Write them on paper, in order,")
+    print("and keep it safe and offline: anyone with the words has every key this device makes. After")
+    print("this, neither the device nor this computer can show them again.")
+    print("Do this on a computer you trust, with nobody watching the screen.")
+    if not sys.stdin.isatty():
+        die("not a terminal: the words can only be shown on one")
+    s = device_call(tiffinlib.SetupSession, t)
+    touch_prompt()
+    entropy = device_call(s.setup, tiffinlib.SETUP_GENERATE, key.sign, None, length)
+    words = to_words(entropy)
+    print()
+    show_words(words)
+    print()
+    input("Write them down, then press Enter (the words are cleared from the screen) ")
+    clear_screen()
+    print("Check your paper: type these words from it.")
+    if not check_written(words):
+        die("not confirmed: nothing was stored on the device. Run `tiffin setup` again (new words)")
+    device_call(s.confirm, entropy)
+    del entropy, words
+    print("tiffin: the device has its keys. Your paper is now the only copy of the recovery words.")
+
+
+def setup_import(t, key):
+    import getpass
+    from .bip39 import Bip39Error, normalize, to_entropy
+    print("Type your recovery words (12 to 24 BIP39 words, or their first four letters), separated by")
+    print("spaces. They are not shown while you type. The device keeps only a key derived from them.")
+    for attempt in range(3):
+        phrase = getpass.getpass("words: ") if sys.stdin.isatty() else sys.stdin.readline()
+        try:
+            entropy = to_entropy(normalize(phrase))
+            break
+        except Bip39Error as e:
+            print(f"  {e}")
+            if not sys.stdin.isatty() or attempt == 2:
+                die("no valid phrase; nothing was changed")
+    del phrase
+    s = device_call(tiffinlib.SetupSession, t)
+    touch_prompt()
+    device_call(s.setup, tiffinlib.SETUP_IMPORT, key.sign, entropy)
+    n = len(entropy) * 3 // 4
+    del entropy
+    print(f"tiffin: the device has its keys from your {n} words")
+
+
+def cmd_reset(args):
+    rest, opts = split_opts(args, ("--yes",))
+    if rest:
+        die("usage: tiffin reset [--yes]")
+    t = transport()
+    origin = device_call(tiffinlib.setup_status, t)
+    key = owner_key()
+    enrolled, cur = device_call(tiffinlib.owner_info, t)
+    if not enrolled or cur != owner_pub(key):
+        die("only the device's owner can reset it (tiffin owner show)")
+    print(f"The device's keys: {tiffinlib.ORIGINS.get(origin, origin)}.")
+    print("A reset erases them and all app data: passkeys and the FIDO PIN, TOTP accounts, and every")
+    print("app's keys (age identities, security-key logins). Installed apps and the owner stay.")
+    if origin in (2, 3):
+        print("Your recovery words bring the keys back with `tiffin setup --import`, but not the app data.")
+    else:
+        print("This device has no recovery words: what it erases is gone for good.")
+    if "--yes" not in opts:
+        if not sys.stdin.isatty():
+            die("not a terminal: pass --yes to confirm")
+        if input("Type ERASE to go on: ").strip() != "ERASE":
+            die("cancelled")
+    s = device_call(tiffinlib.SetupSession, t)
+    touch_prompt()
+    device_call(s.reset, key.sign)
+    print("tiffin: keys and app data erased. Unplug the device and plug it back in so the apps start")
+    print("fresh, then run `tiffin setup`.")
+
+
 # --- commands: apps ---
 
 def place_of(a, kept):
@@ -515,8 +670,13 @@ def cmd_doctor(args):
             apps = tiffinlib.device_apps(t)
             stored = tiffinlib.stored_apps(t)
             enrolled, cur = tiffinlib.owner_info(t)
+            origin = tiffinlib.setup_status(t)
             print(f"  answers: {len(apps)} apps running, {len(stored)} of 3 install places used, "
                   f"owner {cur[:8].hex() if enrolled else 'none yet'}")
+            print(f"  keys: {tiffinlib.ORIGINS.get(origin, origin)}")
+            if origin == 0:
+                ok = False
+                print("  apps can't use keys or keep data until you run `tiffin setup`")
         except (RuntimeError, OSError) as e:
             ok = False
             print(f"  does not answer: {e}")
@@ -792,7 +952,8 @@ def cmd_forget(args):
 COMMANDS = {"list": cmd_list, "search": cmd_search, "info": cmd_info, "install": cmd_install,
             "update": cmd_update, "remove": cmd_remove, "owner": cmd_owner, "index": cmd_index,
             "doctor": cmd_doctor, "send": cmd_send, "unload": cmd_unload, "package": cmd_package,
-            "init": cmd_init, "load": cmd_load, "keep": cmd_keep, "forget": cmd_forget}
+            "init": cmd_init, "load": cmd_load, "keep": cmd_keep, "forget": cmd_forget,
+            "setup": cmd_setup, "reset": cmd_reset}
 
 
 def main(argv=None):

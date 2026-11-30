@@ -329,7 +329,8 @@ def verify_manifest(d):
 MGR_BEGIN, MGR_CHUNK, MGR_COMMIT, MGR_UNLOAD = 0x10, 0x11, 0x12, 0x13
 MGR_STATUS = {1: "bad request", 2: "image too large", 3: "bad image (or the manifest is for other code)",
               4: "refused by the key service (signature, system permissions, or already running)",
-              5: "not enough memory on the device (stop an app with `tiffin unload`, then try again)", 6: "not an app loaded at runtime"}
+              5: "not enough memory on the device (stop an app with `tiffin unload`, then try again)", 6: "not an app loaded at runtime",
+              8: "nobody touched the device", 9: "something else is waiting for a touch on the device"}
 CHUNK = 2043  # frame payload 2048 minus op and offset
 
 
@@ -364,8 +365,9 @@ STORE_STATUS = {1: "not signed by the enrolled owner key", 2: "no owner enrolled
                 3: "an owner is already enrolled", 4: "refused (system permissions, or the developer manifest doesn't verify)",
                 5: "an older version than the one stored", 6: "the store is full", 7: "bad input",
                 8: "out of sequence", 9: "the image written is not the one signed", 10: "RRAM write failed",
-                11: "not in the store"}
-OWNER_PERSIST, OWNER_REMOVE = 1, 2
+                11: "not in the store", 12: "the device is already set up (`tiffin reset` erases it first)",
+                13: "not confirmed: the phrase was dropped; start the setup again"}
+OWNER_PERSIST, OWNER_REMOVE, OWNER_SETUP, OWNER_RESET = 1, 2, 3, 4
 
 
 def owner_message(op, challenge, digest):
@@ -428,3 +430,82 @@ def stored_apps(transport):
             out.append({"slot": int(f[0]), "app_id": f[1], "version": int(f[2]), "identity": bytes.fromhex(f[3]),
                         "dev_key": f[4], "bytes": int(f[5])})
     return out
+
+
+# --- device setup: the master secret and recovery words (docs/recovery.md) ---
+
+MGR_SETUP_STATUS, MGR_SETUP_START, MGR_SETUP, MGR_SETUP_CONFIRM, MGR_RESET = 0x1a, 0x1b, 0x1c, 0x1d, 0x1e
+SETUP_GENERATE, SETUP_IMPORT, SETUP_NO_WORDS = 1, 2, 3
+ORIGINS = {0: "not set up", 1: "set up before recovery words existed (no words)",
+           2: "recovery words made by the device (shown once)", 3: "recovery words you brought",
+           4: "no recovery words (random, never shown)"}
+TOUCH_TIMEOUT = 40.0  # the device waits 30 s for a touch
+
+
+def setup_status(transport):
+    """How the device's master was made: a key of ORIGINS."""
+    return _store(transport, bytes([MGR_SETUP_STATUS]))[0]
+
+
+class SetupSession:
+    """One setup or reset: the device's challenge and one-time key, and ours. Single use."""
+
+    def __init__(self, transport):
+        from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+        from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+        r = _store(transport, bytes([MGR_SETUP_START]))
+        self.t = transport
+        self.challenge, self.device_key = r[:32], r[32:64]
+        self._sk = X25519PrivateKey.generate()
+        self.host_key = self._sk.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+        self._key = None
+
+    def _session_key(self):
+        if self._key is None:
+            from cryptography.hazmat.primitives import hashes
+            from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PublicKey
+            from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+            shared = self._sk.exchange(X25519PublicKey.from_public_bytes(self.device_key))
+            self._key = HKDF(hashes.SHA256(), 32, b"tiffin.setup.v1", self.device_key + self.host_key).derive(shared)
+        return self._key
+
+    def setup(self, mode, sign, entropy=None, length=32):
+        """Signs and sends the setup (the device asks for a touch). Generate returns the
+        device's entropy (not stored until `confirm`); the other modes return None."""
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCMSIV
+        sealed = b""
+        if mode == SETUP_IMPORT:
+            length = len(entropy)
+            sealed = AESGCMSIV(self._session_key()).encrypt(bytes(12), entropy, None)
+        signed = bytes([mode, length]) + self.host_key + self.device_key + sealed
+        sig = sign(owner_message(OWNER_SETUP, self.challenge, hashlib.sha512(signed).digest()))
+        req = bytes([MGR_SETUP, mode, length]) + self.host_key + sealed.ljust(48, b"\0") + sig
+        r = _store_touch(self.t, req)
+        if mode != SETUP_GENERATE:
+            return None
+        n = r[0]
+        if n != length or len(r) < 1 + n + 16:
+            raise RuntimeError("setup: the device's answer is malformed")
+        return AESGCMSIV(self._session_key()).decrypt(bytes([1]) + bytes(11), bytes(r[1:1 + n + 16]), None)
+
+    def confirm(self, entropy):
+        """Stores the generated master on the device: proves we opened its phrase."""
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+        proof = HKDF(hashes.SHA256(), 32, self._session_key(), b"tiffin.setup.confirm").derive(entropy)
+        _store(self.t, bytes([MGR_SETUP_CONFIRM]) + proof)
+
+    def reset(self, sign):
+        """Erases the master and all app data (the device asks for a touch)."""
+        sig = sign(owner_message(OWNER_RESET, self.challenge, hashlib.sha512(b"tiffin.reset.v1").digest()))
+        _store_touch(self.t, bytes([MGR_RESET]) + sig)
+
+
+def _store_touch(transport, payload):
+    r = transport.request(ROUTER, payload, TOUCH_TIMEOUT)
+    if r[:1] == b"\x07" and len(r) == 5:
+        code = struct.unpack("<I", r[1:5])[0]
+        raise RuntimeError(f"device setup: {STORE_STATUS.get(code, f'error {code}')}")
+    if not r or r[0] != 0:
+        raise RuntimeError(f"device setup: {MGR_STATUS.get(r[0] if r else -1, 'no answer')}")
+    return r[1:]

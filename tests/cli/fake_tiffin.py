@@ -4,6 +4,9 @@
 manager (upload, start, unload) and the owner-signed app store, with the device's checks
 (manifest and owner signatures, code hash, system permissions, rollback, three slots). State
 lives in $FAKE_STATE (JSON) between calls. Apps answer op 1 with b"\\0hello".
+
+Device setup (keystore `setup.rs`) too: every setup and reset is treated as touched; the
+master it would keep is in the state for tests to compare.
 """
 import hashlib
 import json
@@ -25,7 +28,8 @@ def load():
         with open(os.environ["FAKE_STATE"]) as fh:
             return json.load(fh)
     except FileNotFoundError:
-        return {"apps": FIRMWARE, "upload": "", "owner": None, "challenge": None, "store": [None, None, None]}
+        return {"apps": FIRMWARE, "upload": "", "owner": None, "challenge": None, "store": [None, None, None],
+                "master": None, "origin": 0, "setup": None, "pending": None, "data": "records"}
 
 
 def save(st):
@@ -66,11 +70,85 @@ def start(st, image, man):
     return bytes([0, pid]) + m["identity"]
 
 
+def hkdf(salt, ikm, info=b""):
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+    return HKDF(hashes.SHA256(), 32, salt, info).derive(ikm)
+
+
+def setup_op(st, op, body):
+    """0x1a-0x1e: as keystore setup.rs and the manager (touch assumed)."""
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCMSIV
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    if op == 0x1a:
+        return bytes([0, st["origin"]])
+    if op == 0x1b:
+        sk = X25519PrivateKey.generate()
+        pub = sk.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+        st["setup"] = {"challenge": os.urandom(32).hex(), "secret": sk.private_bytes_raw().hex(), "public": pub.hex()}
+        st["pending"] = None
+        return b"\x00" + bytes.fromhex(st["setup"]["challenge"]) + pub
+    if op == 0x1d:
+        p, st["pending"] = st["pending"], None
+        if p is None:
+            return store_err(13)
+        if st["origin"]:
+            return store_err(12)
+        entropy, key = bytes.fromhex(p["entropy"]), bytes.fromhex(p["key"])
+        if body[:32] != hkdf(key, entropy, b"tiffin.setup.confirm"):
+            return store_err(13)
+        st["master"], st["origin"] = hkdf(b"tiffin.master.v1", entropy).hex(), 2
+        return b"\x00"
+    s, st["setup"], st["pending"] = st["setup"], None, None  # single use
+    if s is None:
+        return store_err(8)
+    if not st["owner"]:
+        return store_err(2)
+    owner, ch, dev = bytes.fromhex(st["owner"]), bytes.fromhex(s["challenge"]), bytes.fromhex(s["public"])
+    if op == 0x1e:
+        msg = b"tiffin.owner.v1\0\x04" + ch + hashlib.sha512(b"tiffin.reset.v1").digest()
+        if len(body) != 64 or not verify(owner, body, msg):
+            return store_err(1)
+        st["master"], st["origin"], st["data"] = None, 0, ""
+        return b"\x00"
+    if op != 0x1c or len(body) != 146:
+        return b"\x01"
+    mode, n, host, sealed, sig = body[0], body[1], body[2:34], body[34:82], body[82:146]
+    ok_len = 16 <= n <= 32 and n % 4 == 0
+    signed = bytes([mode, n]) + host + dev + (sealed[:n + 16] if mode == 2 and ok_len else b"")
+    if not verify(owner, sig, b"tiffin.owner.v1\0\x03" + ch + hashlib.sha512(signed).digest()):
+        return store_err(1)
+    if st["origin"]:
+        return store_err(12)
+    if not ok_len:
+        return store_err(7)
+    shared = X25519PrivateKey.from_private_bytes(bytes.fromhex(s["secret"])).exchange(X25519PublicKey.from_public_bytes(host))
+    key = hkdf(b"tiffin.setup.v1", shared, dev + host)
+    if mode == 1:
+        entropy = os.urandom(n)
+        st["pending"] = {"entropy": entropy.hex(), "key": key.hex()}
+        return bytes([0, n]) + AESGCMSIV(key).encrypt(bytes([1]) + bytes(11), entropy, None)
+    if mode == 2:
+        try:
+            entropy = AESGCMSIV(key).decrypt(bytes(12), sealed[:n + 16], None)
+        except Exception:
+            return store_err(7)
+        st["master"], st["origin"] = hkdf(b"tiffin.master.v1", entropy).hex(), 3
+        return b"\x00"
+    if mode == 3:
+        st["master"], st["origin"] = os.urandom(32).hex(), 4
+        return b"\x00"
+    return store_err(7)
+
+
 def router(st, p):
     if p == b"apps":
         return "".join(f"{a['pid']} verified {a['app_id']} {a['version']} {a['perms']:x} {a['identity'][:16]} "
                        f"{a['dev']}{' runtime' if a['runtime'] else ''}\n" for a in st["apps"]).encode()
     op, body = p[0], p[1:]
+    if 0x1a <= op <= 0x1e:
+        return setup_op(st, op, body)
     up = bytes.fromhex(st["upload"])
     if op == 0x10:
         st["upload"] = "00" * struct.unpack("<I", body[:4])[0]

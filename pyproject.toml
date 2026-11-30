@@ -10,7 +10,7 @@ readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.9"
 dependencies = [
-    "cryptography>=41",
+    "cryptography>=42",  # AES-GCM-SIV (device setup)
     # Linux talks to the device through hidraw; elsewhere through hidapi
     "hidapi>=0.14; sys_platform != 'linux'",
 ]
@@ -27,3 +27,6 @@ tiffin-totp = "tiffin_cli.totp:main"
 package-dir = { "" = "tools" }
 packages = ["tiffin_cli"]
 py-modules = ["tiffinlib"]
+
+[tool.setuptools.package-data]
+tiffin_cli = ["bip39-english.txt"]

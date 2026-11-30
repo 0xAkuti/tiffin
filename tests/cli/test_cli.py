@@ -83,8 +83,9 @@ class CliTest(unittest.TestCase):
     def tearDown(self):
         self.server.httpd.shutdown()
 
-    def tiffin(self, *args, ok=True):
-        p = subprocess.run([sys.executable, str(TIFFIN), *args], capture_output=True, text=True, env=self.env)
+    def tiffin(self, *args, ok=True, stdin=""):
+        p = subprocess.run([sys.executable, str(TIFFIN), *args], capture_output=True, text=True, env=self.env,
+                           input=stdin)
         if ok and p.returncode != 0:
             self.fail(f"tiffin {' '.join(args)} failed:\n{p.stdout}{p.stderr}")
         if not ok and p.returncode == 0:
@@ -230,6 +231,126 @@ class CliTest(unittest.TestCase):
 
     def test_plain_http_is_refused(self):
         self.assertIn("only https", self.tiffin("info", "http://example.com/x.tfn", ok=False))
+
+
+class SetupTest(unittest.TestCase):
+    """Device setup and reset (docs/recovery.md) against the fake device's copy of setup.rs."""
+
+    PHRASE = ("hamster diagram private dutch cause delay private meat slide toddler razor book happy fancy gospel "
+              "tennis maple dilemma loan word shrug inflict delay length")
+    ENTROPY = bytes.fromhex("68a79eaca2324873eacc50cb9c6eca8cc68ea5d936f98787c60c7ebc74e6ce7c")
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.env = dict(os.environ, TIFFIN_HOME=str(self.tmp / "home"), TIFFIN_TRANSPORT=f"board:{FAKE}",
+                        FAKE_STATE=str(self.tmp / "device.json"))
+        self.old_env = {k: os.environ.get(k) for k in ("TIFFIN_TRANSPORT", "FAKE_STATE")}
+        os.environ.update({k: self.env[k] for k in self.old_env})
+
+    def tearDown(self):
+        for k, v in self.old_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+    tiffin = CliTest.tiffin
+    device = CliTest.device
+
+    def master_of(self, entropy):
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+        return HKDF(hashes.SHA256(), 32, b"tiffin.master.v1", b"").derive(entropy).hex()
+
+    def owner(self):
+        from tiffin_cli import cli
+        key = Ed25519PrivateKey.from_private_bytes((self.tmp / "home" / "owner.key").read_bytes())
+        self.assertEqual(cli.owner_pub(key), bytes.fromhex(self.device()["owner"]))
+        return key
+
+    def test_import_words_sets_up_once(self):
+        self.assertIn("not set up", self.tiffin("setup", "status"))
+        out = self.tiffin("setup", "--import", "--yes", stdin=self.PHRASE + "\n")
+        self.assertIn("from your 24 words", out)
+        self.assertEqual(self.device()["master"], self.master_of(self.ENTROPY))
+        self.assertIn("words you brought", self.tiffin("setup", "status"))
+        self.assertIn("already set up", self.tiffin("setup", "--import", "--yes", stdin=self.PHRASE + "\n", ok=False))
+        self.assertIn("already set up", self.tiffin("setup", "--no-words", "--yes", ok=False))
+
+    def test_import_takes_short_phrases_and_prefixes(self):
+        words = "legal winner thank year wave sausage worth useful legal winner thank yellow".split()
+        self.tiffin("setup", "--import", "--yes", stdin=" ".join(w[:4] for w in words).upper() + "\n")
+        self.assertEqual(self.device()["master"], self.master_of(bytes.fromhex("7f" * 16)))
+
+    def test_import_refuses_a_bad_phrase(self):
+        bad = self.PHRASE.replace("hamster", "diagram", 1)
+        self.assertIn("checksum", self.tiffin("setup", "--import", "--yes", stdin=bad + "\n", ok=False))
+        self.assertEqual(self.device()["origin"], 0)
+
+    def test_reset_then_setup_without_words(self):
+        self.tiffin("setup", "--import", "--yes", stdin=self.PHRASE + "\n")
+        self.assertIn("erased", self.tiffin("reset", "--yes"))
+        d = self.device()
+        self.assertEqual((d["origin"], d["master"], d["data"]), (0, None, ""))
+        self.tiffin("setup", "--no-words", "--yes")
+        self.assertIn("no recovery words", self.tiffin("setup", "status"))
+
+    def test_reset_needs_the_owner(self):
+        self.tiffin("setup", "--no-words", "--yes")
+        (self.tmp / "home" / "owner.key").write_bytes(b"\x02" * 32)
+        self.assertIn("only the device's owner", self.tiffin("reset", "--yes", ok=False))
+        self.assertEqual(self.device()["origin"], 4)
+
+    def test_generated_phrase_is_stored_only_when_confirmed(self):
+        from tiffin_cli import bip39
+        self.tiffin("setup", "--no-words", "--yes")  # makes the owner
+        key = self.owner()
+        t = tiffinlib.Transport()
+        tiffinlib.SetupSession(t).reset(key.sign)
+        s = tiffinlib.SetupSession(t)
+        entropy = s.setup(tiffinlib.SETUP_GENERATE, key.sign)
+        self.assertEqual(len(bip39.to_words(entropy)), 24)
+        self.assertEqual(self.device()["origin"], 0)  # nothing stored yet
+        with self.assertRaisesRegex(RuntimeError, "not confirmed"):
+            s.confirm(b"\0" * 32)
+        with self.assertRaisesRegex(RuntimeError, "not confirmed"):
+            s.confirm(entropy)  # one attempt only
+        self.assertEqual(self.device()["origin"], 0)
+        s = tiffinlib.SetupSession(t)
+        entropy = s.setup(tiffinlib.SETUP_GENERATE, key.sign, None, 16)
+        self.assertEqual(len(bip39.to_words(entropy)), 12)
+        s.confirm(entropy)
+        d = self.device()
+        self.assertEqual((d["origin"], d["master"]), (2, self.master_of(entropy)))
+
+    def test_setup_needs_the_owner_signature_and_a_fresh_challenge(self):
+        self.tiffin("setup", "--no-words", "--yes")
+        key = self.owner()
+        t = tiffinlib.Transport()
+        tiffinlib.SetupSession(t).reset(key.sign)
+        other = Ed25519PrivateKey.from_private_bytes(b"\x03" * 32)
+        with self.assertRaisesRegex(RuntimeError, "not signed by the enrolled owner"):
+            tiffinlib.SetupSession(t).setup(tiffinlib.SETUP_NO_WORDS, other.sign)
+        s = tiffinlib.SetupSession(t)
+        s.setup(tiffinlib.SETUP_NO_WORDS, key.sign)
+        tiffinlib.SetupSession(t).reset(key.sign)
+        with self.assertRaisesRegex(RuntimeError, "out of sequence"):
+            s.setup(tiffinlib.SETUP_NO_WORDS, key.sign)  # the session was used
+
+
+class Bip39Test(unittest.TestCase):
+    def test_vectors(self):
+        from tiffin_cli import bip39
+        for e, m in (("00" * 16, "abandon " * 11 + "about"), ("80" * 16, "letter advice cage absurd amount doctor "
+                     "acoustic avoid letter advice cage above"), ("ff" * 32, "zoo " * 23 + "vote"),
+                     ("9e885d952ad362caeb4efe34a8e91bd2", "ozone drill grab fiber curtain grace pudding thank cruise "
+                      "elder eight picnic")):
+            self.assertEqual(" ".join(bip39.to_words(bytes.fromhex(e))), m)
+            self.assertEqual(bip39.to_entropy(m.split()), bytes.fromhex(e))
+        with self.assertRaises(bip39.Bip39Error):
+            bip39.to_entropy(["abandon"] * 12)
+        with self.assertRaises(bip39.Bip39Error):
+            bip39.to_entropy(["abandon"] * 13)
 
 
 class Discovery(unittest.TestCase):
