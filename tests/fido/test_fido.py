@@ -13,7 +13,8 @@ console's `press`; one CTAPHID message per `tools/board fido` call):
     TIFFIN_FIDO_BOARD=tools/board uv run --no-project --with pytest --with fido2 \\
         python -m pytest -v tests/fido
 
-On the board nothing is reset: the tests delete the passkeys they make, and if the device has
+TIFFIN_FIDO_BACKED_UP=1: the board has recovery words, so credentials must carry the flags BE
+and BS (otherwise neither). On the board nothing is reset: the tests delete the passkeys they make, and if the device has
 no PIN yet they set TIFFIN_FIDO_PIN (default 4321). A device with another PIN skips the PIN
 tests after one wrong try (8 allowed; the next right PIN restores them).
 """
@@ -30,6 +31,8 @@ import pytest
 BOARD = os.environ.get("TIFFIN_FIDO_BOARD")
 SIM = os.environ.get("TIFFIN_FIDO_SIM")
 PIN = os.environ.get("TIFFIN_FIDO_PIN", "4321")
+# the device has recovery words (docs/recovery.md): credentials carry BE and BS
+BACKED_UP = os.environ.get("TIFFIN_FIDO_BACKED_UP") == "1"
 pytestmark = pytest.mark.skipif(
     not (BOARD or SIM), reason="set TIFFIN_FIDO_SIM=path/to/sim or TIFFIN_FIDO_BOARD=tools/board"
 )
@@ -250,14 +253,18 @@ def test_security_key_ceremony(dev):
                                    resident_key_requirement=ResidentKeyRequirement.DISCOURAGED)
     dev.touch()
     reg = c.make_credential(opts.public_key)
-    cred = s.register_complete(state, reg).credential_data
+    auth = s.register_complete(state, reg)
+    cred = auth.credential_data
     assert cred.aaguid.hex() == "abab1c57c060444c9356e6d16be6966c"
     assert len(cred.credential_id) == 49 and cred.credential_id[0] == 2
+    backup = 0x18 if BACKED_UP else 0  # BE | BS
+    assert auth.flags & 0x18 == backup
 
     opts, state = s.authenticate_begin([cred], user_verification=UserVerificationRequirement.DISCOURAGED)
     dev.touch()
     result = c.get_assertion(opts.public_key)
     s.authenticate_complete(state, [cred], result.get_response(0))
+    assert result.get_response(0).response.authenticator_data.flags & 0x18 == backup
 
 
 def test_silent_probe_and_other_sites(ctap, dev):
