@@ -2,15 +2,11 @@
 
 Status: working on the board (2026-11-28). Security-critical: review line by line.
 
-Commands now (`docs/tiffin-cli.md`): `tiffin install` keeps an app, `tiffin install --ram` loads it until
-the next reboot, `tiffin remove` forgets it; `tiffin keep` / `tiffin load` / `tiffin forget` below are the
-earlier names and still work.
-
 ```sh
-tiffin load tiffin-evil.tfn        # start an app now; gone after a reboot
-tiffin list                        # FROM column: bundle or load
-tiffin unload io.github.0xakuti.tiffin.evil
-tiffin install tiffin-evil.tfn     # keep it: into the signed bundle, reflash
+tiffin install tiffin-evil.tfn --ram   # start an app now; gone after a reboot
+tiffin list                            # WHERE: firmware, kept, ram
+tiffin stop io.github.0xakuti.tiffin.evil
+tiffin install tiffin-evil.tfn         # keep it: it starts at every boot (docs/app-store.md)
 ```
 
 The feasibility experiment is on xous-core branch `hot-install-exp` (never merge).

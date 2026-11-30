@@ -65,7 +65,7 @@ can check a release against the source with `cargo tiffin verify`. Details:
 ## User flow
 
 ```sh
-pipx install git+https://github.com/0xAkuti/tiffin     # tiffin, age-plugin-tiffin, tiffin-totp
+pipx install git+https://github.com/0xAkuti/tiffin     # tiffin (CLI and TUI), age-plugin-tiffin
 tiffin doctor                                        # finds the device; explains a udev rule if needed
 tiffin search
 tiffin install totp            # or a file, an https URL, github:OWNER/REPO[@TAG][#APP]

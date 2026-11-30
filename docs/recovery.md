@@ -29,9 +29,9 @@ Check your paper: type these words from it.
 tiffin: the device has its keys. Your paper is now the only copy of the recovery words.
 ```
 
-`tiffin setup status` (and `tiffin doctor`) says which of these the device has. A device set up
-before this existed has a random master with no words ("set up before recovery words existed").
-It keeps working as it is; to get words it has to be reset, which ends its keys.
+`tiffin setup status` (and `tiffin doctor`, and the TUI's Device tab) says which of these the
+device has. The device keeps the origin in a record next to the master, written first; a master
+without it doesn't count, so setup can run again.
 
 ## Shown once
 
@@ -60,8 +60,7 @@ SHA-256 when loaded), so the device needs no word list. There is no BIP39 passph
   over a single-use challenge, and the app manager waits for a touch of PB1 (or a PROG press)
   before passing them on. `tiffin setup` enrolls this computer as the owner first if the device
   has none.
-- **Only on a device with no master.** Setup refuses a device that has one, including a legacy
-  one. A reset (owner-signed, touch, and typing `ERASE`) erases the master and all app data:
+- **Only on a device with no master.** Setup refuses a device that has one. A reset (owner-signed, touch, and typing `ERASE`) erases the master and all app data:
   passkeys and the FIDO PIN, TOTP accounts, and through the master every app key. Installed apps
   and the owner stay.
 - **Sealed in transit.** `SETUP_START` gives a challenge and the device's one-time X25519 key; the
@@ -73,7 +72,7 @@ SHA-256 when loaded), so the device needs no word list. There is no BIP39 passph
 
 | Manager op (router target `-`) | Request | Reply |
 | --- | --- | --- |
-| `0x1a` status | — | origin: 0 none, 1 legacy, 2 generated, 3 imported, 4 no words |
+| `0x1a` status | — | origin: 0 none, 2 generated, 3 imported, 4 no words |
 | `0x1b` start | — | challenge (32), device one-time key (32) |
 | `0x1c` setup (touch) | mode (1 generate, 2 import, 3 no words), length, host key (32), sealed (48), signature (64) | generate: length, sealed entropy |
 | `0x1d` confirm | proof (32) | — |

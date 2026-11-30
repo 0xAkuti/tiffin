@@ -12,12 +12,13 @@ Built for the Dabao Open Hardware Hackathon (deadline 2026-12-15).
 ## Use
 
 ```sh
-pipx install git+https://github.com/0xAkuti/tiffin     # the tiffin CLI, age-plugin-tiffin, tiffin-totp
+pipx install git+https://github.com/0xAkuti/tiffin     # tiffin (CLI and TUI), age-plugin-tiffin
 tiffin doctor                                        # finds the Dabao plugged into this computer
 tiffin search
 tiffin install totp                                  # Tiffin's apps: github.com/0xAkuti/tiffin-apps
-tiffin-totp add github JBSWY3DPEHPK3PXP && tiffin-totp code
+tiffin totp add github JBSWY3DPEHPK3PXP && tiffin totp code
 tiffin install age && age-plugin-tiffin --identity > tiffin.txt
+tiffin tui                                           # all of it, full screen
 ```
 
 Make an app: `cargo install --git https://github.com/0xAkuti/tiffin-sdk cargo-tiffin`, then
@@ -44,12 +45,12 @@ Make an app: `cargo install --git https://github.com/0xAkuti/tiffin-sdk cargo-ti
 
 | Path | What |
 | --- | --- |
-| `tools/tiffin_cli/`, `tools/tiffinlib.py` | the CLI, host tools and the host library (`pyproject.toml`) |
-| `tools/tiffin`, `tools/age-plugin-tiffin`, `tools/tiffin-totp` | the same, run from this checkout |
+| `tools/tiffin_cli/`, `tools/tiffinlib.py` | the CLI and TUI (one core), the age plugin, and the host library (`pyproject.toml`) |
+| `tools/tiffin`, `tools/age-plugin-tiffin` | the same, run from this checkout |
 | `tools/tiffin-evil-demo` | the malicious-app demo |
 | `bridge/`, `tools/board` | a least-privilege SSH bridge for flashing and testing a Dabao on a remote host |
 | `tools/xous-build`, `docker/` | reproducible firmware builds in a pinned container |
-| `tests/` | CLI (fake device), age plugin, bridge |
+| `tests/` | CLI and TUI (fake device), age plugin, bridge, FIDO |
 
 ## Tests
 

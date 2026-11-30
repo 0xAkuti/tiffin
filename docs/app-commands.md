@@ -60,7 +60,8 @@ reply = { each = [{ str8 = "name" }, { u32 = "code" }, { u8 = "digits" }, { u16 
   `bytes` (the rest, last). A value is a constant, an argument's name, or `"@now"` (Unix time,
   `u64`/`i64`). Up to 2048 bytes.
 - **Reply**: the app answers a status byte (0: ok; otherwise the `errors` message), then data.
-  `each = [...]` repeats a record until the data ends; `one = [...]` is one record. A number field
+  `each = [...]` repeats a record until the data ends; `one = [...]` is one record, which may end
+  with `text` or `bytes` (the rest of the reply, as UTF-8 or hex). A number field
   can map values to words (`names = { 1 = "sha1" }`). Without `reply`, `done` is shown, with
   the arguments.
 - **Templates** (`show`, `done`): `{field}`, `{field:24}` (width; text left-aligned, numbers
@@ -103,8 +104,8 @@ warning, not run.
   the download cache, the app's recorded source, then the indexes. The developer must match the
   one this computer already trusts for that app id. `tiffin doctor` lists apps that aren't set
   up here yet.
-- `tiffin-totp` still works: it forwards to `tiffin totp`, and adds `--uri` (an otpauth link)
-  and `import` (accounts from tiffin-totp 1.0).
+- The TUI (`tiffin tui`, Apps, Commands) shows each command as a form: a field per argument,
+  a choice list for choices, hidden input for secrets, the output below.
 
 ## Board results (2026-11-30)
 
@@ -120,5 +121,5 @@ warning, not run.
 - **Programs of the developer's own on the computer**: still just a hint (`host-tool`). The next
   steps are a package-manager install pinned by hash, behind an explicit warning, and later
   sandboxed WASM host plugins.
-- **TUI/GUI**: the declarations are enough to draw forms for each command; there's no UI yet.
-- `otpauth://` links are a `tiffin-totp` extra, not a type commands can declare.
+- `otpauth://` links (what a QR code holds) are not an argument type yet: give the secret,
+  digits, period and algorithm.

@@ -26,28 +26,16 @@ permissions = ["keys", "usb-frames"]
 ram = "256K"        # code, data, stack and heap: the most the app may hold
 ```
 
-`cargo tiffin build` puts it in the manifest (format 2, below) and refuses a size smaller than
+`ram` is required. `cargo tiffin build` puts it in the manifest (below) and refuses a size smaller than
 the app's code and data plus two pages. To choose a size, run the app through its heaviest work
 and read `tiffin list`: the number in brackets is the most the app has held since it started.
 Add some margin, because going over the limit ends the app.
 
-An app without `ram` (manifest format 1) still runs. The manager then keeps its code plus
-128 KiB free when it starts, as before, but nothing limits it afterwards, and `tiffin info`
-warns about it.
+### In the manifest
 
-### Manifest format 2
-
-The same 240 bytes as format 1 (`docs/app-identity.md`). Only the word at offset 8 changes:
-
-| Offset | Size | Format 1 | Format 2 |
-| --- | --- | --- | --- |
-| 0 | 4 | `format` = 1 | `format` = 2 |
-| 8 | 2 | `permissions` (low half) | `permissions` |
-| 10 | 2 | `permissions` (high half, 0) | the app's RAM in 4 KiB pages (1-65535) |
-
-The signed message holds this word as it is stored, so the RAM size and the format are
-signed by the developer. `libs/tiffin-manifest` (`with_ram`, `ram_bytes`) and the SDK's copy
-implement it. The CLI's `parse_manifest` reads both formats.
+The manifest (`docs/app-identity.md`) holds the app's permissions in the 16 bits at offset 8
+and its RAM in 4 KiB pages (1-65535) in the 16 bits at offset 10, signed by the developer with
+the rest. Firmware apps declare theirs in `apps-dabao/NAME/tiffin.app` (`ram = 192K`).
 
 ## In the kernel (`kernel/src/tiffin_ram.rs`)
 
@@ -75,10 +63,10 @@ Platform calls, for services only:
 
 ## In the app manager (usb-bao1x `manager.rs`)
 
-- **Starting an app.** It needs its declared RAM (or its code plus 128 KiB), plus what the running
+- **Starting an app.** It needs its declared RAM, plus what the running
   apps may still take up to their limits, plus the kernel's reserve. Otherwise the manager
   refuses with `not enough memory`, and `tiffin install` says to stop an app with
-  `tiffin unload`. With declared limits, a running app can't push the others out. The limit is
+  `tiffin stop`. With declared limits, a running app can't push the others out. The limit is
   set before the app's first instruction runs.
 - **Every second** it takes the kernel's exit records. For each app that ended by itself, it
   hands back the app's frame listen, gives up its FIDO interface and touch wait, answers the
@@ -113,13 +101,13 @@ can right away. Free space below a block still in use can't go back (the heap is
 
 `tiffin-apps/apps/ramtest` (`io.github.0xakuti.tiffin.ramtest`, `ram = "256K"`): op 1 takes N
 KiB (each page written), op 2 frees everything, op 3 trims. For example
-`tiffin send io.github.0xakuti.tiffin.ramtest 0128000000` takes 40 KiB.
+`tiffin dev send io.github.0xakuti.tiffin.ramtest 0128000000` takes 40 KiB.
 
 ## Board results (2026-11-30)
 
 | Check | Result |
 | --- | --- |
-| `tiffin list` after the flash | RAM per app: console 124 KiB, fido 288, totp 248 (no limits: format 1) |
+| `tiffin list` after the flash | RAM per app: console 124 KiB, fido 288, totp 248 (apps from before limits) |
 | ramtest (256 KiB) with about 220 KiB free | refused, `not enough memory`; the board kept running |
 | after `tiffin unload` age | ramtest runs, 180 / 256 |
 | take 40 KiB, free it, trim | 220, still 220 (under the 64 KiB threshold), then 180 |

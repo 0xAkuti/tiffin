@@ -13,10 +13,10 @@ the store is signed by the owner's key.
 ```sh
 tiffin owner init                 # once: an owner key on this computer ($TIFFIN_HOME/owner.key)
 tiffin owner enroll               # once: the device's store now belongs to that key
-tiffin keep tiffin-evil.tfn       # store it and start it now
-tiffin list                       # FROM "store"; the stored apps are listed below the table
-tiffin forget io.github.0xakuti.tiffin.evil        # don't start it at boot any more
-tiffin owner show
+tiffin install tiffin-evil.tfn    # store it and start it now (install sets up the owner too)
+tiffin list                       # WHERE "kept"
+tiffin remove io.github.0xakuti.tiffin.evil        # don't start it at boot any more
+tiffin owner
 ```
 
 ## Trust
