@@ -155,7 +155,8 @@ Implemented in `services/keystore/src/platform/baosec/{store,tiffin}.rs`.
 - **Sealed storage** (`TiffinSeal` 8197 / `TiffinUnseal` 8198, `keystore_api::tiffin::SealOp`): up to 256
   bytes of an app's data encrypted under `derive(identity, "seal", purpose)` with
   AES-256-GCM-SIV; only the same identity and purpose can unseal. The app keeps the blob
-  wherever it likes (TOTP: on the host). See `docs/totp.md`.
+  wherever it likes (TOTP 1.0 left it with the host, `docs/totp.md`). For data the device
+  keeps, see `docs/app-data.md`.
 
 Board results (`probe keys`): public key for `probe` is stable across a SoC reset and an
 apps reflash; purpose `other` gives a different key; agreement with a test peer matches the

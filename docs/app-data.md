@@ -1,7 +1,7 @@
 # App data
 
-Status: works on the Dabao (2026-11-29): the FIDO app keeps its passkeys and PIN here; they
-survive reboots.
+Status: works on the Dabao (2026-11-29): the FIDO app keeps its passkeys and PIN here, the
+TOTP app its accounts (2026-11-30); they survive reboots.
 
 Apps with the `storage` permission keep small records on the device: up to 432 bytes each,
 under a 16-bit id of the app's choosing. No other app can read or change them, and neither can
