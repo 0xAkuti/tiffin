@@ -55,6 +55,11 @@ or `board:/path/to/tools/board` (the development bridge).
 `tiffin remove` removes a kept app from the store (owner-signed) and stops it. Its keys stay in
 the key service: installing the same app again brings back access to its sealed data.
 
+**The computer side** (`docs/app-commands.md`): an app's package can declare its commands
+(`tiffin totp add ...`) or name a built-in adapter (age, browser). Install sets them up and says
+how to use the app, and remove takes them away. On another computer, `tiffin sync` sets up the
+apps already on the device, and `tiffin doctor` lists the ones it hasn't set up yet.
+
 `tiffin list` shows each app's RAM: held now, the most held so far (in brackets), and the
 limit its manifest declares. Then come the apps that ended by themselves, with the reason
 (exited, crashed, ran out of RAM), and whether they start again (`docs/ram.md`).
@@ -91,7 +96,9 @@ packages, system permissions, owner setup and refusal, store full, remove, disco
 device setup (import, prefixes, bad checksum, a generated phrase stored only once confirmed,
 reset, owner signatures, single-use sessions), app data backup and restore (round trip, damage,
 other setups, the same words after a reset), with BIP39 test vectors, and declared RAM and
-stopped apps in `tiffin list`.
+stopped apps in `tiffin list`, and declared commands (encoding, replies, filters, typed
+arguments, malformed declarations refused, a name clash, another version, `tiffin sync` on a
+second computer, adapters).
 
 ## Board results (2026-11-28, through the bridge)
 

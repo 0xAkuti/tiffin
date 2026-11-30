@@ -2,25 +2,28 @@
 
 Status: 1.1 working on the board (2026-11-30). Security-critical: review line by line.
 
-`tiffin-totp` makes RFC 6238 one-time codes (the six digits a login asks for). The secret a
+`tiffin totp` makes RFC 6238 one-time codes (the six digits a login asks for). The secret a
 service gives you at setup lives on the device, in the TOTP app's own storage, sealed so that
 only that app on this Dabao can open it. Codes come only after a touch of the PB1 pin, and the
 device refuses a time far from the one it was given first, so a program on the computer can't
 quietly collect tomorrow's codes.
 
 ```sh
-tiffin install totp                                   # the app, from tiffin-apps (docs/apps.md)
-tiffin-totp add github JBSWY3DPEHPK3PXP              # base32 secret from the service's setup page
+tiffin install totp                                   # the app on the device, its commands here
+tiffin totp add github JBSWY3DPEHPK3PXP              # base32 secret from the service's setup page
+tiffin totp add github                                # the same; asks for the secret, not shown
+tiffin totp code                                      # touch PB1: every account, with seconds left
+tiffin totp code github                               # the same request, one account shown
+tiffin totp list                                      # no touch
+tiffin totp remove github                             # touch PB1
 tiffin-totp add work --uri 'otpauth://totp/ACME:alice?secret=...&algorithm=SHA256&digits=8'
-tiffin-totp code                                      # touch PB1: every account, with seconds left
-tiffin-totp code github                               # the same request, one account shown
-tiffin-totp list                                      # no touch
-tiffin-totp remove github                             # touch PB1
 tiffin-totp import                                    # once, after updating from 1.0 (below)
 ```
 
-Any computer with the tiffin CLI gets the codes: nothing but the app's pinned identity is kept
-there (`$TIFFIN_HOME/totp.json`).
+The commands come with the app (`docs/app-commands.md`): `tiffin install` sets them up, and on
+another computer `tiffin sync` does. Any computer with the tiffin CLI gets the codes, and
+nothing secret is kept there. `tiffin-totp` forwards to `tiffin totp`, and adds `--uri` and
+`import`.
 
 ## Parts
 
@@ -30,7 +33,8 @@ there (`$TIFFIN_HOME/totp.json`).
 | User presence | USB service, `wait_for_press` | Waits for a touch of PB1 (or PROG). Needs `user-presence` |
 | `tiffin-totp` | tiffin-apps `apps/totp` (`io.github.0xakuti.tiffin.totp` 1.1, `keys,usb-frames,user-presence,storage`) | The device side of `tiffin-otp` `vault` |
 | `tiffin-otp` | tiffin-apps `libs/tiffin-otp` | HOTP/TOTP (SHA-1, SHA-256, SHA-512; 6-8 digits), the account record, and `vault`: the protocol, the touch and the clock check. RFC 4226 and RFC 6238 test vectors and the vault's rules: `cargo test -p tiffin-otp` |
-| `tiffin-totp` (host) | `tools/tiffin_cli/totp.py`, installed with the tiffin CLI | Adds accounts, asks for codes with this computer's time |
+| `tiffin totp` (host) | declared in the app's package (`[package.metadata.tiffin.cli]` in `apps/totp/Cargo.toml`), run by `tools/tiffin_cli/appcli.py` | Adds accounts, asks for codes with this computer's time (`@now`) |
+| `tiffin-totp` (host) | `tools/tiffin_cli/totp.py` | Forwards to `tiffin totp`; `--uri` and the 1.0 import |
 
 ## Protocol
 
