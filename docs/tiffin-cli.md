@@ -6,6 +6,7 @@ Status: working on the board (2026-11-28). The design of the whole app system is
 ```sh
 pipx install git+https://github.com/0xAkuti/tiffin    # tiffin, age-plugin-tiffin, tiffin-totp
 tiffin doctor                       # finds the device and checks everything the CLI needs
+tiffin setup                        # the device's keys, once (docs/recovery.md)
 tiffin search [WORDS]               # apps in your indexes
 tiffin info totp                    # show and check, without installing
 tiffin install totp                 # stays on the device, starts at every boot
@@ -81,7 +82,9 @@ still work (`install --ram`, `install`).
 `python3 -m unittest discover -s tests/cli` runs the CLI against a fake device with the app
 manager's and store's checks (`tests/cli/fake_tiffin.py`) and a local web server for GitHub
 releases and an index: install, update, downgrade, other developer, index pin, tampered
-packages, system permissions, owner setup and refusal, store full, remove, discovery.
+packages, system permissions, owner setup and refusal, store full, remove, discovery, and
+device setup (import, prefixes, bad checksum, a generated phrase stored only once confirmed,
+reset, owner signatures, single-use sessions) with BIP39 test vectors.
 
 ## Board results (2026-11-28, through the bridge)
 

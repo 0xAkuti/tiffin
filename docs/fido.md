@@ -56,7 +56,9 @@ several, the browser shows them all (`getNextAssertion`). Names go only to a ver
 
 Attestation is `packed` self attestation, signed by the credential's own key. No device-wide
 attestation key links a user's accounts. The signature counter is always 0, which WebAuthn
-treats as "no counter".
+treats as "no counter", so a second device set up with the same recovery words isn't flagged as
+a clone. When the device has recovery words (`docs/recovery.md`), credentials carry the flags
+BE and BS (backup eligible, backed up); with `--no-words` they are device-bound.
 
 ## PIN
 

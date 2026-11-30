@@ -129,8 +129,10 @@ page, a different app count), no app gets an identity.
 
 Implemented in `services/keystore/src/platform/baosec/{store,tiffin}.rs`.
 
-- **Device master secret:** 32 bytes from the TRNG, generated on first use into app-key
-  slot 1500 and kept from then on. App-key indices 1472-1535 are reserved for the key service:
+- **Device master secret:** made once by `tiffin setup` (`docs/recovery.md`): from recovery
+  words the device shows once, from words the owner brings, or random with no words. Kept in
+  app-key slot 1500, how it was made in slot 1502. (Boards set up before 2026-11-30 have a
+  master generated on first use, with no words.) App-key indices 1472-1535 are reserved for the key service:
   `AppKeyOp` refuses them to every caller, dabao-console included. Not derived from
   `ROOT_SEED`, which is a known constant on developer boards. Survives reboots and app
   reflashes (checked on the board).
