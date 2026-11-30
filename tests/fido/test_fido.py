@@ -126,8 +126,13 @@ class BridgeDevice(Device):
     def touch(self, yes=True):
         """The next request within 30 s gets a touch (dev console `press`); `False`: none."""
         if yes:
-            rc, out = board("console", "press")
-            assert rc == 0 and "simulated" in out, out
+            # the console sometimes drops the line (PROGRESS.md revisit 51): retry until it says so
+            for _ in range(4):
+                rc, out = board("console", "press")
+                if rc == 0 and "simulated" in out:
+                    return
+                time.sleep(1)
+            pytest.fail(f"press not taken: {out}")
 
 
 class SimDevice(Device):
