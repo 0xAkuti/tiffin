@@ -158,6 +158,40 @@ in FIDO's metadata service, so they show no provider name for Tiffin (it isn't l
 revisit 64). Their description comes from the credential type: a passkey is a device-bound
 passkey; a security-key credential is "device-bound non-discoverable".
 
+## Secrets for disk and database unlock: hmac-secret (app 2.4.0)
+
+The `hmac-secret` extension (CTAP 2.1 section 12.5) lets a program get a fixed 32-byte secret
+for a credential and a salt it picks, after a touch. That secret can unlock things:
+
+```sh
+# a LUKS disk, unlocked at boot with the Dabao: its PIN and a touch
+sudo systemd-cryptenroll --fido2-device=auto /dev/nvme0n1p3
+```
+
+Checked with python-fido2's client (below); `systemd-cryptenroll`, browsers' `prf` and the
+KeePassXC forks are not tried yet.
+
+Browsers offer it to sites as WebAuthn's `prf` extension: a site can encrypt your data with a
+key that only appears when you sign in with the Dabao (Bitwarden's passkey login can unlock the
+vault that way). `systemd-homed` and KeePassXC forks such as keepass-fido2-unlock use it too;
+stock KeePassXC doesn't (it only knows YubiKey's HMAC-SHA1 challenge-response).
+
+- **Per credential, never stored.** CredRandom is HMAC-SHA256 of the app's hmac seed over a tag,
+  whether the PIN was used, and the credential's key input. The seed comes from the key service
+  (purpose `fido-hmac`, an agreement with a fixed point, then HKDF) once per run. So a
+  credential's secrets are the same for its life, also after an app update, and the recovery
+  words bring them back; a reset ends them with the credentials.
+- **With and without the PIN differ**, as CTAP asks: a secret got with only a touch says
+  nothing about the one with the PIN.
+- **Only after a touch.** With `up: false` the extension is left out of the answer, so a
+  program on the computer can't get the secret quietly. The salts come encrypted and
+  authenticated with the PIN protocol's key agreement (protocol 1 or 2); a wrong MAC is refused
+  before the touch.
+- **Every credential answers it**, including ones made without asking for hmac-secret (nothing
+  is stored per credential to say otherwise); makeCredential says `hmac-secret: true` when asked.
+- Tests: 4 in `tiffin-ctap` (outputs, with and without the PIN, two salts, refusals, several
+  passkeys) and `test_prf_hmac_secret` through python-fido2's client (`prf`).
+
 ## RAM
 
 The app uses about 290 KiB of RAM. With three other apps running, the device has no room for
@@ -167,8 +201,9 @@ it and `tiffin install fido` says `not enough memory`: stop one with `tiffin unl
 ## Not supported (yet)
 
 - **U2F (CTAP1).** INIT reports `NMSG`; browsers use CTAP2.
-- **Extensions** (credProtect, hmac-secret/PRF, largeBlob, minPinLength) and
-  authenticatorConfig. Sites that need one of them fail.
+- **Extensions** other than hmac-secret (credProtect, largeBlob, minPinLength, hmac-secret-mc)
+  and authenticatorConfig. Sites that need one of them fail. Tools that ask for credProtect
+  (some FIDO2 unlockers) may refuse the device.
 - **Room:** about 90 passkeys (the device's 128 app records, at most 96 for one app).
 - Uninstalling the app doesn't delete anything: reinstalling brings its credentials and PIN
   back, because the keys and records are the app's. Reset deletes them.

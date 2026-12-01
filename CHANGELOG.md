@@ -24,7 +24,9 @@ xous-core branch `tiffin` (firmware). Dates are when the work landed; versions a
   overwrote the bytes around an unaligned write (upstream bug); the stored-app list overflowed a
   USB frame from 13 apps.
 - Dev console `mem` (RAM per process), `press no`; docs `security.md`, `demo.md`.
-- App releases: fido 2.3.0, totp 2.2.0, age 2.3.0 then 2.4.0, ssh 1.1.0 then 1.2.0.
+- **hmac-secret** (fido 2.4.0): secrets for disk unlock (`systemd-cryptenroll`), password
+  databases and WebAuthn `prf`, after a touch (`docs/fido.md`).
+- App releases: fido 2.3.0 then 2.4.0, totp 2.2.0, age 2.3.0 then 2.4.0, ssh 1.1.0 then 1.2.0.
 
 ## 2026-11-30 – 2026-12-01
 
