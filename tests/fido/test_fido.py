@@ -120,6 +120,11 @@ class BridgeDevice(Device):
         assert rc == 0 and line, out
         return parse(bytes.fromhex(line[0][5:]), cmd)
 
+    def refuse(self):
+        """The next request within 30 s is refused, as by a double tap (dev console `press no`)."""
+        rc, out = board("console", "press", "no")
+        assert rc == 0 and "double tap" in out, out
+
     def touch(self, yes=True):
         """The next request within 30 s gets a touch (dev console `press`); `False`: none."""
         if yes:
@@ -325,6 +330,18 @@ def test_openssh_ecdsa_sk_key_and_git_signature(dev, ctap, tmp_path):
     assert ok.returncode == 0, ok.stderr.decode() + ok.stdout.decode()
     assert b"Good" in ok.stdout + ok.stderr
     assert verify(message + b"x").returncode != 0, "OpenSSH must refuse another message"
+
+
+@pytest.mark.skipif(not BOARD, reason="the simulator has no double tap")
+def test_double_tap_refuses(ctap, dev):
+    """A double tap of the touch pad says no: CTAP's OPERATION_DENIED, at once."""
+    import hashlib
+    dev.refuse()
+    start = time.time()
+    with pytest.raises(CtapError) as e:
+        ctap.make_credential(hashlib.sha256(b"refused").digest(), RP, USER, ES256)
+    assert e.value.code == CtapError.ERR.OPERATION_DENIED
+    assert time.time() - start < 20, "refused at once, not after the touch timeout"
 
 
 def test_silent_probe_and_other_sites(ctap, dev):

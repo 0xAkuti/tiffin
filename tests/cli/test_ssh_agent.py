@@ -102,6 +102,13 @@ class SshAgent(unittest.TestCase):
         self.assertEqual(ssh_agent.answer(self.dev, bytes([13]) + ssh_agent.ssh_string(self.dev.key_blob())
                                           + ssh_agent.ssh_string(b"no touch") + bytes(4)), bytes([ssh_agent.FAILURE]))
 
+    @unittest.skipUnless(LIVE, "the board's double tap")
+    def test_double_tap_refuses(self):
+        subprocess.run([str(REPO / "tools" / "board"), "console", "press", "no"], capture_output=True, timeout=60)
+        with self.assertRaises(RuntimeError) as e:
+            self.dev.sign(b"refused")
+        self.assertIn("refused", str(e.exception))
+
     def test_other_requests_refused(self):
         # adding a key (17), removing all (19), a sign request for another key
         for msg in (bytes([17]) + ssh_agent.ssh_string(b"ssh-ed25519"), bytes([19]),

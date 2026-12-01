@@ -60,9 +60,46 @@ def transport():
     return f"board:{FAKE}"
 
 
-def run_plugin(identity, files):
+class Touches:
+    """On the board, the dev console answers the device's waits for a touch while this is
+    active: `press` approves, `press no` (a double tap) refuses. Nothing on the fake device."""
+
+    def __init__(self, how="press", first=1):
+        self.args = ["console", "press"] + (["no"] if how == "no" else [])
+        self.first, self.stop = first, None
+
+    def __enter__(self):
+        if LIVE:
+            import threading
+            self.stop = threading.Event()
+
+            def touch():
+                subprocess.run([str(REPO / "tools" / "board"), *self.args], capture_output=True, timeout=60)
+
+            def run():
+                while not self.stop.wait(1.5):
+                    touch()
+            # before the requests (the bridge can't send one while a request waits); the dev
+            # console's presses add up, one per request
+            for _ in range(self.first):
+                touch()
+            threading.Thread(target=run, daemon=True).start()
+        return self
+
+    def __exit__(self, *exc):
+        if self.stop:
+            self.stop.set()
+
+
+def run_plugin(identity, files, touch="press"):
     """Runs identity-v1 like an age client. files: list of stanza lists. Returns the plugin's
-    phase-2 commands as (args, body)."""
+    phase-2 commands as (args, body). On the board, touches answer the device (`Touches`), one
+    per file."""
+    with Touches(touch, first=len(files)):
+        return _run_plugin(identity, files)
+
+
+def _run_plugin(identity, files):
     env = dict(os.environ, TIFFIN_TRANSPORT=transport())
     p = subprocess.Popen([sys.executable, str(PLUGIN), "--age-plugin=identity-v1"], stdin=subprocess.PIPE,
                          stdout=subprocess.PIPE, text=True, env=env)
@@ -77,7 +114,8 @@ def run_plugin(identity, files):
         args, body = plugin.read_stanza(p.stdout)
         if args[0] == "done":
             break
-        cmds.append((args, body))
+        if args[0] != "msg":  # messages for the person (touch the Dabao): age shows them
+            cmds.append((args, body))
         plugin.write_stanza(p.stdin, ["ok"])
     p.stdin.close()
     p.stdout.close()
@@ -110,7 +148,8 @@ class PostQuantum(unittest.TestCase):
         cls.env = dict(env, PATH=f"{REPO / 'tools'}:{os.environ['PATH']}")
 
     def age(self, *args, data=b""):
-        return subprocess.run([age_tool("age"), *args], input=data, env=self.env, capture_output=True, timeout=180)
+        with Touches():
+            return subprocess.run([age_tool("age"), *args], input=data, env=self.env, capture_output=True, timeout=180)
 
     def test_recipient(self):
         self.assertTrue(self.pq.startswith("age1pq1"))
@@ -143,6 +182,13 @@ class AgePlugin(unittest.TestCase):
         cls.dev = plugin.Device(transport())
         cls.pk, cls.app_identity = cls.dev.recipient()
         cls.identity = plugin.identity_string(cls.pk, cls.app_identity)
+
+    @unittest.skipUnless(LIVE, "the fake device doesn't wait for a touch")
+    def test_double_tap_refuses(self):
+        fk = os.urandom(16)
+        cmds = run_plugin(self.identity, [[x25519_stanza(self.pk, fk)]], touch="no")
+        self.assertEqual(cmds[0][0][:2], ["error", "stanza"], cmds)
+        self.assertIn(b"refused on the Dabao", cmds[0][1])
 
     def test_bech32_roundtrip(self):
         r = plugin.bech32_encode("age", self.pk)
