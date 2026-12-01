@@ -334,7 +334,7 @@ class CliTest(unittest.TestCase):
 
     def test_remove(self):
         self.tiffin("install", str(make_package(self.tmp / "a.tfn", self.dev)), "--yes")
-        self.assertIn("removed", self.tiffin("remove", "com.example.hello", "--yes"))
+        self.assertIn("removed", self.tiffin("-y", "remove", "com.example.hello"))  # flags before the command too
         st = self.device()
         self.assertEqual(st["store"], [None, None, None])
         self.assertNotIn("com.example.hello", [a["app_id"] for a in st["apps"]])

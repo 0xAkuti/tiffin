@@ -416,10 +416,14 @@ def parser():
     p = argparse.ArgumentParser(prog="tiffin", add_help=False, usage="tiffin [-y] [--json] COMMAND ...")
     p.add_argument("-h", "--help", action="store_true")
     p.add_argument("-V", "--version", action="store_true")
+    p.add_argument("-y", "--yes", action="store_true")
+    p.add_argument("--json", action="store_true")
     sub = p.add_subparsers(dest="cmd", metavar="COMMAND")
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("-y", "--yes", action="store_true", help="answer yes to every question")
-    common.add_argument("--json", action="store_true", help="print data for scripts")
+    # also after the command; SUPPRESS keeps a flag given before it
+    common.add_argument("-y", "--yes", action="store_true", default=argparse.SUPPRESS,
+                        help="answer yes to every question")
+    common.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="print data for scripts")
 
     def cmd(name, fn, help, **kw):
         s = sub.add_parser(name, parents=[common], help=help, description=help, **kw)
