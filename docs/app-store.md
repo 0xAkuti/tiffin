@@ -39,13 +39,36 @@ computer makes its own key (`$TIFFIN_HOME/owner.key`).
 
 ## How it works
 
-**Storage.** Three places of 252 KiB at `TIFFIN_STORE_START` (`0x6024_2000`), the end of the
-kernel region, below the apps image (`bao1x-api` `offsets/dabao.rs`). The loader reserves these
-pages for the keystore before any process runs; the build refuses a kernel image that would
-reach them. A place is a 4 KiB header page and then the runtime image and its host part. The
-header (format 2, 320 bytes): `"TFNS"`, format, image length, host part length,
-SHA-512(manifest ‖ image ‖ host part), the manifest. It is written last, so a place is valid
-only when complete; removing clears it.
+**Storage** (format 3). 756 KiB at `TIFFIN_STORE_START` (`0x6024_2000`), the end of the kernel
+region, below the apps image (`bao1x-api` `offsets/dabao.rs`, `TIFFIN_STORE_RANGES`). The
+loader reserves these pages for the keystore before any process runs; the build refuses a
+kernel image that would reach them. The first page is a directory of up to 16 entries ("TFSE",
+first page, pages); each entry is whole pages: a header page, then the runtime image, then its
+host part. The header (324 bytes): `"TFNS"`, format, image length, host part length,
+SHA-512(manifest ‖ image ‖ host part), the manifest, and `pad`, where the image starts in its
+first page. An app takes only the pages it needs (fido about 220 KiB, age about 115), so the
+store holds as many apps as fit, not a fixed three. The header and then the directory entry are
+written last, so an entry is valid only when complete; removing clears its directory entry. A
+store without a directory (new, or format 2) gets an empty one at boot: apps kept before have
+to be installed again (their keys and data stay).
+
+**Running in place.** A stored image is placed `pad` bytes into its page
+(`tiffin_manifest::store_pad`), so that each of its read-only sections (code, constants) sits a
+whole number of pages from its address: the ELF puts them that way, and the image keeps their
+bytes back to back. When the app manager starts a stored app, it creates the process with only
+the pages that need RAM (from the first page holding data or bss on), and the key service maps
+the pages below that straight from the store into the app, read-only, executable where they
+hold code (kernel `MapCode`, `tiffin_code.rs`). The pages stay the key service's: the app can't
+write them, lend them or send them on, and when it ends nothing but its page tables is freed.
+So an app's code takes no RAM, and is write-protected, which RAM loads aren't. Which pages are
+mapped is computed the same way on both sides (`tiffin_manifest::stored_pages`,
+`page_source`); the key service refuses a start if the manager's split differs, and never maps
+a page outside the entry or its header page.
+
+**An entry in use isn't written.** While an app runs from an entry, the key service keeps the
+entry's pages pinned to its PID, until the manager unregisters it (unload, or the app ended).
+Removing or replacing the app clears its directory entry at once, but nothing is written into
+pinned pages, so the code an identity was registered for never changes under the running app.
 
 **Host part.** Up to 8 KiB stored with each app: the developer's signature and the app's
 `host.json` (its name, commands, screen and adapter; `tiffin-sdk/docs/package-format.md`). The
@@ -75,13 +98,22 @@ service's reserved range, which `AppKeyOp` refuses to every caller).
 SHA-512(key)`.
 
 **App manager ops** (`usb-bao1x` `manager.rs`): `0x18` pair (key; touch, hold), `0x25` unpair
-(key, signature), `0x26` read a stored host part (place, offset; up to 1 KiB a call), and the
-store list (per place: app id, version, identity, developer key, image and host part sizes).
+(key, signature), `0x26` read a stored host part (slot, offset; up to 1 KiB a call), and the
+store list (from a slot on, per entry: app id, version, identity, developer key, image and host
+part sizes; a last line `+` when more didn't fit in the frame).
 
-**Boot.** Three seconds after usb-bao1x starts, the app manager reads every valid place from
-the keystore and starts each app through the same path as a RAM load: code hash, key service
-registration (signature, no system permissions, not already running), trampoline, "go". An
-entry that fails is skipped; the boot continues.
+**Boot.** Three seconds after usb-bao1x starts, the app manager lists the store and starts each
+app: it reads the image's section table and the data it copies into RAM (op `READ`), creates
+the process waiting in its trampoline with its RAM limit set, and asks the key service to start
+it (op `START`: slot, PID, first RAM page). The key service hashes the stored image itself,
+registers the identity exactly as for a RAM load (signature, no system permissions, not already
+running), maps the read-only pages, pins the entry and answers the identity; then "go". An entry
+that fails is skipped; the boot continues. `tiffin install` (which keeps the app) starts the
+new entry the same way; `tiffin install --ram` loads it into RAM.
+
+**RAM.** The manifest's `ram` covers the app as if it were loaded into RAM; an app running from
+the store gets that less the pages it maps from there (`docs/ram.md`). fido 2.2.0 declares
+336 KiB and maps 208 KiB, so it is held to 128 KiB.
 
 ## Board results (2026-11-28, single owner)
 
@@ -100,8 +132,16 @@ entry that fails is skipped; the boot continues.
 
 ## Limits
 
-- **Three places of 252 KiB;** the kernel has about 365 KB of headroom below the store.
-- **Runtime-loaded apps are mapped read-write-execute** (`docs/hot-install.md`), stored ones too.
+- **756 KiB, 16 entries.** The kernel has about 170 KB of headroom below the store; more room
+  can come from the top of the apps region, which the firmware bundle doesn't use.
+- **Apps loaded into RAM are mapped read-write-execute** (`docs/hot-install.md`). Stored apps
+  map their read-only pages from the store, but the page where code ends and data begins (and
+  everything after it) is in RAM, read-write-execute.
+- **Running in place needs ELF-like layout:** an image whose sections aren't a whole number of
+  pages from their stored place (a hand-made image, another linker) just runs from RAM, from
+  the first such page on.
+- The bytes around the image in its mapped pages (padding, the start of the host part) are
+  visible to the app; they are public parts of the store entry. The padding is zeroed.
 - **Boot start is three seconds after usb-bao1x**, by timer; frames time out while the stored
   apps are being started (a few seconds).
 - **Installs need no touch:** a paired computer's signature is the approval. Pairing, erasing

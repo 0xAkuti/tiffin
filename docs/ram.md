@@ -60,6 +60,7 @@ Platform calls, for services only:
 | `0x102` SetRamLimit | PID, bytes (0: none) | — (apps only) |
 | `0x103` TakeExit | — | the oldest record, removed: PID (0: none), why, bytes held, exit code |
 | `0x104` RamUsedBy | PID | bytes held, the most it held |
+| `0x105` MapCode | PID, length, source, destination, executable | — (the key service: its own pages outside RAM into an app, read-only; `tiffin_code.rs`) |
 
 ## In the app manager (usb-bao1x `manager.rs`)
 
@@ -68,6 +69,10 @@ Platform calls, for services only:
   refuses with `not enough memory`, and `tiffin install` says to stop an app with
   `tiffin stop`. With declared limits, a running app can't push the others out. The limit is
   set before the app's first instruction runs.
+- **Apps kept on the device run their code from the store** (`docs/app-store.md`, running in
+  place): their read-only pages are mapped from RRAM and take no RAM, so their limit is the
+  declared RAM less those pages (fido 2.2.0: 336 − 208 = 128 KiB). The manifest's `ram` still
+  covers the whole app, so the same package also runs when loaded into RAM.
 - **Every second** it takes the kernel's exit records. For each app that ended by itself, it
   hands back the app's frame listen, gives up its FIDO interface and touch wait, answers the
   host's pending requests to it with an error (`app`) instead of leaving them to time out,
