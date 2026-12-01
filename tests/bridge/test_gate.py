@@ -705,3 +705,94 @@ def test_fido_refuses_another_interface(env):
         fh.write(bytes([0x06, 0x42, 0xFF, 0x09, 0x01]))
     rc, last, _ = gate(e, "fido", ctaphid(b"\x00\x00\x00\x07", 0x90, b"\x04"))
     assert rc == 1 and "NO_DEVICE" in last and fp.received == []
+
+
+# -- ledger (APDUs to the Ledger-compatible interface, docs/eth.md) --------------
+
+
+def ledger_reports(data):
+    """An APDU (or a reply) in Ledger's HID framing."""
+    body, out, seq = struct.pack(">H", len(data)) + data, b"", 0
+    while body or not out:
+        r = b"\x01\x01\x05" + struct.pack(">H", seq) + body[:59]
+        out += r + bytes(64 - len(r))
+        body, seq = body[59:], seq + 1
+    return out
+
+
+class FakeLedgerPort(FakeFidoPort):
+    """A pty standing in for /dev/dabao-ledger: answers each APDU with a report on another
+    channel, then the APDU reversed followed by 0x9000."""
+
+    DESCRIPTOR = bytes([0x06, 0xA0, 0xFF, 0x09, 0x01, 0xA1, 0x01])
+
+    def __init__(self, board):
+        super().__init__(board, iface="1-1:1.0")
+
+    def run(self):
+        raw, apdu, need = b"", b"", None
+        while True:
+            try:
+                raw += os.read(self.master, 4096)
+            except OSError:
+                return
+            while len(raw) >= 65:
+                rep, raw = raw[1:65], raw[65:]
+                if struct.unpack(">H", rep[3:5])[0] == 0:
+                    need, apdu = struct.unpack(">H", rep[5:7])[0], rep[7:]
+                else:
+                    apdu += rep[5:]
+                if need is not None and len(apdu) >= need:
+                    apdu = apdu[:need]
+                    self.received.append(apdu)
+                    os.write(self.master, b"\x02\x02\x05" + bytes(61))
+                    os.write(self.master, ledger_reports(apdu[::-1] + b"\x90\x00"))
+                    need = None
+
+
+def ledger_env(env, mode):
+    e = env(mode=mode)
+    lp = FakeLedgerPort(e.board)
+    text = e.cfg.read_text().replace("[gate]\n", f"[gate]\nledger_device = {lp.link}\nfido_timeout = 3\n")
+    e.cfg.write_text(text)
+    return e, lp
+
+
+def test_ledger_round_trip(env):
+    e, lp = ledger_env(env, "xous")
+    apdu = bytes([0xE0, 0x04, 0x00, 0x00, 150]) + bytes(range(150))
+    rc, last, text = gate(e, "ledger", ledger_reports(apdu))
+    assert rc == 0 and "reports=3" in last, text
+    reply = bytes.fromhex([l for l in text.split("\n") if l.startswith("LEDGER ")][0][7:])
+    assert reply == ledger_reports(apdu[::-1] + b"\x90\x00")
+    assert lp.received == [apdu]
+
+
+def test_ledger_rejects_bad_input(env):
+    e, lp = ledger_env(env, "xous")
+    good = ledger_reports(bytes(100))
+    wrong_seq = good[:64] + good[64:67] + b"\x00\x05" + good[69:]
+    wrong_tag = b"\x01\x01\x06" + good[3:]
+    for bad in (good[:-1], good[:64], good + good[64:], wrong_seq, wrong_tag, b"", ledger_reports(b"")):
+        rc, last, _ = gate(e, "ledger", bad)
+        assert rc == 1 and ("BAD_LEDGER" in last or "EMPTY" in last), (bad[:8], last)
+    rc, last, _ = gate(e, "ledger", ledger_reports(bytes(600)))
+    assert rc == 1 and "TOO_LARGE" in last
+    assert lp.received == []
+
+
+def test_ledger_needs_xous(env):
+    e, lp = ledger_env(env, "bootloader")
+    rc, last, _ = gate(e, "ledger", ledger_reports(b"\xe0\x06\x00\x00\x00"))
+    assert rc == 1 and "DENIED" in last and lp.received == []
+
+
+def test_ledger_refuses_another_interface(env):
+    # pointed at the FIDO interface: refused
+    e, lp = ledger_env(env, "xous")
+    name = os.path.basename(os.ttyname(lp.slave))
+    desc = os.path.join(os.path.realpath(os.path.join(e.board.sysfs, "class", "tty", name, "device")), "report_descriptor")
+    with open(desc, "wb") as fh:
+        fh.write(bytes([0x06, 0xD0, 0xF1, 0x09, 0x01]))
+    rc, last, _ = gate(e, "ledger", ledger_reports(b"\xe0\x06\x00\x00\x00"))
+    assert rc == 1 and "NO_DEVICE" in last and lp.received == []

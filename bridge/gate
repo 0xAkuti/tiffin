@@ -36,8 +36,9 @@ DEFAULT_CONFIG = "/etc/dabao-bridge/gate.conf"
 
 # USB identity. boot1: bao1x-boot/boot1/src/platform/bao1x/usb/mod.rs
 # Xous (board-dabao): services/usb-bao1x/src/hw.rs
-USB_VID = "1d50"
-PID_MODES = {"6196": "bootloader", "6197": "xous"}
+# (vendor, product) -> mode. 2c97:5011 is Xous built with usb-bao1x `ledger-compat` (Ledger's
+# ids, Tiffin docs/eth.md); the udev rules match it by its product string too.
+USB_MODES = {("1d50", "6196"): "bootloader", ("1d50", "6197"): "xous", ("2c97", "5011"): "xous"}
 
 # UF2 format, as accepted by boot1 (bao1x-boot/boot1/src/repl.rs, "uf2").
 UF2_BLOCK = 512
@@ -126,6 +127,8 @@ class Config:
         self.fido_device = s(g, "fido_device", "/dev/dabao-fido")
         # a CTAP request may wait for a press for 30 s
         self.fido_timeout = f(g, "fido_timeout", 40.0)
+        # Ledger-compatible HID interface (`ledger-compat` firmware, 99-dabao.rules, interface 0)
+        self.ledger_device = s(g, "ledger_device", "/dev/dabao-ledger")
         self.state_dir = s(g, "state_dir", "/var/lib/dabao-bridge")
         self.spool_dir = s(g, "spool_dir", "/var/lib/dabao-bridge/spool")
         self.log_file = s(g, "log_file", "/var/log/dabao-bridge/gate.log")
@@ -322,8 +325,7 @@ def device_info(cfg):
             vid = fh.read().strip().lower()
         with open(os.path.join(usbdev, "idProduct")) as fh:
             pid = fh.read().strip().lower()
-        if vid == USB_VID:
-            mode = PID_MODES.get(pid, "unknown")
+        mode = USB_MODES.get((vid, pid), "unknown")
     except OSError:
         pass
     return {"path": real, "mode": mode, "pid": pid}
@@ -672,6 +674,9 @@ TIFFIN_HID_DESCRIPTOR_PREFIX = bytes([0x06, 0x42, 0xFF, 0x09, 0x01])
 # The FIDO interface's starts with Usage Page (FIDO Alliance 0xF1D0), Usage (U2F Authenticator).
 FIDO_HID_DESCRIPTOR_PREFIX = bytes([0x06, 0xD0, 0xF1, 0x09, 0x01])
 
+# The Ledger-compatible interface's starts with Usage Page (Vendor 0xFFA0), Usage (1).
+LEDGER_HID_DESCRIPTOR_PREFIX = bytes([0x06, 0xA0, 0xFF, 0x09, 0x01])
+
 
 def hid_descriptor_starts(cfg, path, prefix):
     """True if the node's HID report descriptor starts with `prefix`, so the gate writes only to
@@ -925,6 +930,83 @@ def verb_fido(cfg, args, ctx):
     return f"reports={len(reply)} keepalives={keepalives}"
 
 
+# -- Ledger APDUs (Ledger's HID framing, Tiffin docs/eth.md) --
+
+LEDGER_CHANNEL = b"\x01\x01"
+LEDGER_TAG = 0x05
+# an APDU is at most 5 + 255 bytes: 5 reports; replies are shorter
+LEDGER_MAX_REPORTS = 8
+
+
+def ledger_reports_for(length):
+    # the first report carries 64 - 7 bytes (channel, tag, seq, length), the others 64 - 5
+    return 1 + max(0, -(-(length - (REPORT_LEN - 7)) // (REPORT_LEN - 5)))
+
+
+def split_ledger(data):
+    """One APDU in Ledger's HID framing: reports on channel 0x0101 with tag 5 and sequence
+    numbers 0, 1, ...; the first one starts with the APDU's length."""
+    if not data or len(data) % REPORT_LEN:
+        raise GateError("BAD_LEDGER", f"an APDU is whole {REPORT_LEN}-byte reports")
+    reports = [bytes(data[i:i + REPORT_LEN]) for i in range(0, len(data), REPORT_LEN)]
+    if len(reports) > LEDGER_MAX_REPORTS:
+        raise GateError("TOO_LARGE", f"more than {LEDGER_MAX_REPORTS} reports")
+    for seq, r in enumerate(reports):
+        if r[:2] != LEDGER_CHANNEL or r[2] != LEDGER_TAG or struct.unpack(">H", r[3:5])[0] != seq:
+            raise GateError("BAD_LEDGER", "reports out of order, or not on channel 0x0101 with tag 5")
+    (n,) = struct.unpack(">H", reports[0][5:7])
+    if n == 0 or len(reports) != ledger_reports_for(n):
+        raise GateError("BAD_LEDGER", "the report count does not match the APDU length")
+    return reports
+
+
+def ledger_exchange(cfg, fd, reports):
+    """Sends one APDU; returns the reply's reports (None: no whole reply in time)."""
+    for r in reports:
+        os.write(fd, b"\0" + r)
+    raw, reply, need = b"", [], 0
+    deadline = time.monotonic() + cfg.fido_timeout
+    while time.monotonic() < deadline:
+        if not select.select([fd], [], [], 0.1)[0]:
+            continue
+        try:
+            raw += os.read(fd, 4096)
+        except BlockingIOError:
+            continue
+        while len(raw) >= REPORT_LEN:
+            r, raw = raw[:REPORT_LEN], raw[REPORT_LEN:]
+            if r[:2] != LEDGER_CHANNEL or r[2] != LEDGER_TAG:
+                continue
+            seq = struct.unpack(">H", r[3:5])[0]
+            if seq == 0:
+                reply, need = [r], ledger_reports_for(struct.unpack(">H", r[5:7])[0])
+            elif reply and seq == len(reply):
+                reply.append(r)
+            if reply and len(reply) == need:
+                return reply
+    return None
+
+
+def verb_ledger(cfg, args, ctx):
+    if args:
+        raise GateError("USAGE", "ledger  (one APDU on stdin, as 64-byte reports in Ledger's HID framing)")
+    data = read_stdin(LEDGER_MAX_REPORTS * REPORT_LEN)
+    ctx["bytes"] = len(data)
+    reports = split_ledger(data)
+    with BoardLock(cfg):
+        fd = open_hid(cfg, cfg.ledger_device, LEDGER_HID_DESCRIPTOR_PREFIX, "Ledger interface")
+        try:
+            reply = ledger_exchange(cfg, fd, reports)
+        except Exception as e:
+            raise GateError("SERIAL", f"Ledger device error: {e.__class__.__name__}")
+        finally:
+            os.close(fd)
+    if reply is None:
+        raise GateError("TIMEOUT", "no reply from the Ledger interface")
+    out("LEDGER " + b"".join(reply).hex())
+    return f"reports={len(reply)}"
+
+
 WATCH_MAX_SECONDS = 300
 WATCH_MAX_OUTPUT = 1 << 20
 
@@ -1023,6 +1105,7 @@ VERBS = {
     "frame": (verb_frame, None),
     "frames": (verb_frames, None),
     "fido": (verb_fido, None),
+    "ledger": (verb_ledger, None),
     "log": (verb_log, 30),
     "reset": (verb_reset, None),
     "watch": (verb_watch, None),
@@ -1041,6 +1124,7 @@ def time_budget(cfg, verb):
         # an upload: up to FRAMES_MAX_COUNT round trips of milliseconds each
         "frames": base + 120 + cfg.frame_timeout,
         "fido": base + cfg.fido_timeout,
+        "ledger": base + cfg.fido_timeout,
         "reset": base + cfg.off_seconds + cfg.boot_timeout,
         "watch": WATCH_MAX_SECONDS + 15,
     }[verb]

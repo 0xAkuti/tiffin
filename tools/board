@@ -10,6 +10,7 @@
 #   tools/board frame < request.bin             # one USB router frame (docs/usb-router.md)
 #   tools/board frames < requests.bin           # several frames, one call (uploads)
 #   tools/board fido < message.bin              # one CTAPHID message (docs/fido.md)
+#   tools/board ledger < apdu.bin               # one APDU, Ledger HID framing (docs/eth.md)
 #   tools/board bio-load FILE.bin [--quantum 350MHz] [--pads PC0,PC2]
 #   tools/board bio-load --clear
 #   tools/board log [N]
@@ -56,7 +57,7 @@ case $verb in
     console)
         [[ $# -ge 1 ]] || usage
         gate console "$*" </dev/null ;;
-    frame|frames|fido)
+    frame|frames|fido|ledger)
         [[ $# -eq 0 ]] || usage
         gate "$verb" ;;
     flash)
