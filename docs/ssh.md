@@ -26,6 +26,34 @@ git commit -m "signed by a Dabao"                 # touch to sign
 To check signatures, list who may sign (`git config gpg.ssh.allowedSignersFile`), e.g.
 `you@example.com sk-ecdsa-sha2-nistp256@openssh.com AAAA…`.
 
+## Or: the SSH key app and `tiffin ssh-agent`
+
+For servers or tools that don't take security-key (`-sk`) keys, the SSH key app
+(`io.github.0xakuti.tiffin.ssh`, tiffin-apps `apps/ssh`) holds a plain `ssh-ed25519` key, and
+`tiffin ssh-agent` is an ssh-agent that asks it. Every signature still needs a touch.
+
+```sh
+tiffin install ssh
+tiffin ssh-agent --key >> ~/.ssh/authorized_keys        # on the server: the public key line
+eval "$(tiffin ssh-agent &)"                            # sets SSH_AUTH_SOCK in this shell
+ssh you@server                                          # touch to log in
+git config --global gpg.format ssh
+git config --global user.signingkey "key::$(tiffin ssh-agent --key)"   # git signs through the agent
+```
+
+The key's seed comes from the key service's X25519 key for purpose `ssh` (an agreement with a
+fixed point, then HKDF), so it is the app's own on this Dabao, the same at every start, and the
+recovery words bring it back. The seed stays in the app's memory (the key service has no
+Ed25519); the MMU keeps it from every other process.
+
+Frames (app id `io.github.0xakuti.tiffin.ssh`): op 1 → the public key (32) and the app's
+identity (32); op 2 + data (up to 1900 bytes) → the Ed25519 signature (64), after a touch
+(30 s). Status 2 means no touch, 4 that another app is waiting for one.
+
+The agent lists only that key, signs only for it, and refuses everything else (adding keys,
+locking, extensions). It pins the app's identity at start, so another app claiming the same id
+can't sign in its place. Its socket is only the user's (`$XDG_RUNTIME_DIR`, mode 0600).
+
 ## What the files hold
 
 `~/.ssh/id_dabao` is not a private key: it is the key handle the Dabao gave out at enrollment
@@ -44,5 +72,8 @@ another app can't use it, and restoring the same recovery words on another Dabao
   another machine). The CTAP requests are the ones OpenSSH's `sk-usbhid` makes.
 - `-O resident` and `ssh-keygen -K` use passkeys and credential management, tested for websites
   but not yet with OpenSSH.
-- `ed25519-sk` isn't supported: the security key app signs with P-256 only.
+- `ed25519-sk` isn't supported: the security key app signs with P-256 only (the SSH key app's
+  `ssh-ed25519` key is the alternative).
+- `tiffin ssh-agent` serves one Dabao and one key; it doesn't forward other keys (run it beside
+  the usual agent, or point `IdentityAgent` at it per host).
 - The signature counter is always 0 (`docs/fido.md`); OpenSSH doesn't require it to grow.
