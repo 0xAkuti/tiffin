@@ -16,7 +16,7 @@ APP_ID = "io.github.0xakuti.tiffin.ssh"
 OP_KEY, OP_SIGN = 1, 2
 STATUS = {1: "the app didn't understand the request", 2: "nobody touched the Dabao",
           3: "the key service refused (is the Dabao set up? tiffin setup)",
-          4: "the Dabao is waiting for a touch for something else"}
+          4: "the Dabao is waiting for a touch for something else", 5: "refused on the Dabao"}
 # agent protocol messages
 FAILURE, IDENTITIES, IDENTITIES_ANSWER, SIGN_REQUEST, SIGN_RESPONSE = 5, 11, 12, 13, 14
 MAX_MESSAGE = 256 * 1024

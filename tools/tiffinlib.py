@@ -355,7 +355,8 @@ MGR_BEGIN, MGR_CHUNK, MGR_COMMIT, MGR_UNLOAD = 0x10, 0x11, 0x12, 0x13
 MGR_STATUS = {1: "bad request", 2: "the app is too large for the Dabao", 3: "the app is damaged (its code doesn't match)",
               4: "the Dabao refused the app (signature, or it is already running)",
               5: "not enough memory on the Dabao: stop an app first", 6: "that app can't be stopped",
-              8: "nobody touched the Dabao", 9: "the Dabao is already waiting for a touch"}
+              8: "nobody touched the Dabao", 9: "the Dabao is already waiting for a touch",
+              10: "refused on the Dabao"}
 CHUNK = 2043  # frame payload 2048 minus op and offset
 
 

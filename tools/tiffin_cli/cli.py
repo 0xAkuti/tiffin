@@ -125,7 +125,7 @@ class TermUI(UI):
 
     def touch(self, what, hold=False):
         how = "Hold your finger on the Dabao's touch pad for 2 seconds" if hold else "Touch the Dabao's touch pad"
-        print(OUT.cyan(f"{how} to {what} …"), flush=True)
+        print(OUT.cyan(f"{how} to {what} (double tap to refuse) …"), flush=True)
 
     def progress(self, done, total, what):
         if done == 0 and not self.quiet:

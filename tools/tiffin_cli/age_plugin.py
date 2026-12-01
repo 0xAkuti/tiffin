@@ -6,7 +6,8 @@ Senders need no plugin: the device's recipients are a normal `age1...` X25519 re
 for files that must stay secret against future quantum computers, an `age1pq1...` post-quantum
 recipient (ML-KEM-768 + X25519, age v1.3). To decrypt, age runs this plugin, which hands each
 X25519 or mlkem768x25519 stanza to the device. The device opens the stanza and returns only the
-16-byte file key; the private keys never leave it. One identity file serves both.
+16-byte file key; the private keys never leave it. One identity file serves both. Since app
+2.3 the device gives a file key only after a touch (a double tap refuses).
 
     age-plugin-tiffin --identity > tiffin.txt     # ask the device; prints identity and recipients
     age -r age1... -o file.age file          # anyone encrypts, plain age
@@ -109,7 +110,7 @@ APP_ID = "io.github.0xakuti.tiffin.age"
 OP_RECIPIENT, OP_UNWRAP, OP_PQ_RECIPIENT, OP_PQ_UNWRAP = 1, 2, 3, 4
 PQ_PK_LEN, PQ_ENC_LEN = 1216, 1120
 ST_OK, ST_NOT_MINE = 0, 1
-ST_NAMES = {3: "NoKey", 4: "BadInput"}
+ST_NAMES = {3: "NoKey", 4: "BadInput", 5: "nobody touched the Dabao", 6: "refused on the Dabao"}
 
 
 class Device:
@@ -251,6 +252,7 @@ def identity_v1(inp, out):
         write_stanza(out, ["done"])
         return
 
+    asked = False
     for index in sorted(stanzas):
         for pos, (args, body) in enumerate(stanzas[index]):
             # X25519: `-> X25519 <share>`; mlkem768x25519: `-> mlkem768x25519 <enc>`; both with
@@ -261,6 +263,10 @@ def identity_v1(inp, out):
             arg = b64d_canonical(args[1], PQ_ENC_LEN if pq else 32)
             if arg is None:
                 continue
+            if not asked:
+                # age shows this while the device waits (it asks only if the stanza is its own)
+                send(inp, out, ["msg"], b"Touch the Dabao to decrypt (double tap to refuse)")
+                asked = True
             try:
                 key = dev.pq_unwrap(arg, body) if pq else dev.unwrap(arg, body)
             except Exception as e:
