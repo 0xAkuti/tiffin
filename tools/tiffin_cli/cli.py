@@ -373,6 +373,23 @@ def cmd_passkeys(tf, a):
     print(OUT.dim(f"{stored} stored, room for {room} more"))
 
 
+def cmd_ssh_agent(tf, a):
+    from . import ssh_agent
+    dev = tf.call(ssh_agent.Device)
+    if a.key:
+        print(dev.authorized_key())
+        return
+    path = a.socket or ssh_agent.default_socket()
+    # as ssh-agent prints it, for `eval $(tiffin ssh-agent &)` style use
+    print(f"SSH_AUTH_SOCK={path}; export SSH_AUTH_SOCK;", flush=True)
+    print(OUT.dim(f"Key: {dev.authorized_key()}"), file=sys.stderr)
+    print(OUT.dim("Each signature needs a touch of the Dabao. Ctrl-C stops the agent."), file=sys.stderr)
+    try:
+        ssh_agent.serve(dev, path)
+    except KeyboardInterrupt:
+        pass
+
+
 def cmd_reset(tf, a):
     tf.reset()
     tf.ui.ok("Erased. Unplug the Dabao and plug it back in, then: tiffin setup")
@@ -495,6 +512,9 @@ def parser():
     s.add_argument("action", nargs="?", choices=["list", "remove", "pin"], default="list")
     s.add_argument("site", nargs="?", help="remove: the website, as listed")
     s.add_argument("user", nargs="?", help="remove: the user, if the site has several")
+    s = cmd("ssh-agent", cmd_ssh_agent, "an ssh-agent with the Dabao's SSH key (each signature needs a touch)")
+    s.add_argument("--key", action="store_true", help="print the public key for authorized_keys, and stop")
+    s.add_argument("--socket", help="where to listen (default: $XDG_RUNTIME_DIR/tiffin-ssh-agent.sock)")
     cmd("reset", cmd_reset, "erase the Dabao's keys and all app data")
     s = cmd("backup", cmd_backup, "save all app data, encrypted for this Dabao")
     s.add_argument("file")

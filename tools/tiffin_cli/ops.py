@@ -26,7 +26,8 @@ UDEV_RULE = ('# Dabao boards running Tiffin: the logged-in user may use them (ti
              'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="6197", TAG+="uaccess"\n')
 # names an app's commands can't take: tiffin's own commands (cli.py keeps this in step)
 RESERVED = {"list", "search", "info", "install", "update", "remove", "stop", "sync", "setup", "reset", "backup",
-            "restore", "doctor", "pair", "computers", "index", "run", "tui", "dev", "help", "version", "passkeys"}
+            "restore", "doctor", "pair", "computers", "index", "run", "tui", "dev", "help", "version", "passkeys",
+            "ssh-agent"}
 # how the device's keys were made (`tiffinlib.ORIGINS`), for people
 KEYS_TEXT = {0: "Not set up", 2: "Recovery phrase", 3: "Recovery phrase", 4: "No recovery phrase"}
 PLACE_TEXT = {"kept": "Installed", "ram": "Until restart", "firmware": "Built in"}
