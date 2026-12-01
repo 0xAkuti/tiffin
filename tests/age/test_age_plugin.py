@@ -9,6 +9,9 @@ board through tools/board, so the board's unwrap is checked against this indepen
     python3 -m unittest discover -s tests/age -v
     TIFFIN_LIVE=1 python3 -m unittest discover -s tests/age -v
 
+Post-quantum (mlkem768x25519) stanzas need the board and age v1.3 or later (TIFFIN_AGE_BIN, the
+directory with `age` and `age-keygen`, or age on PATH): real age encrypts, the board decrypts.
+
 Needs the `cryptography` package (Debian: python3-cryptography).
 """
 import base64
@@ -80,6 +83,58 @@ def run_plugin(identity, files):
     p.stdout.close()
     assert p.wait(timeout=120) == 0
     return cmds
+
+
+AGE_DIR = os.environ.get("TIFFIN_AGE_BIN")
+
+
+def age_tool(name):
+    import shutil
+    return str(Path(AGE_DIR) / name) if AGE_DIR else shutil.which(name)
+
+
+@unittest.skipUnless(LIVE and age_tool("age"), "needs TIFFIN_LIVE=1 and age v1.3 (TIFFIN_AGE_BIN)")
+class PostQuantum(unittest.TestCase):
+    """Real age encrypts to the board's age1pq1 recipient; age runs the plugin to decrypt."""
+
+    @classmethod
+    def setUpClass(cls):
+        import tempfile
+        cls.tmp = Path(tempfile.mkdtemp(prefix="tiffin-age-pq-"))
+        env = dict(os.environ, TIFFIN_TRANSPORT=transport(), PYTHONPATH=str(REPO / "tools"))
+        out = subprocess.run([sys.executable, str(PLUGIN), "--identity"], env=env, capture_output=True, text=True,
+                             timeout=120, check=True).stdout
+        (cls.tmp / "identity.txt").write_text(out)
+        cls.pq = [l.split(": ")[1] for l in out.splitlines() if l.startswith("# post-quantum recipient: ")][0]
+        # age finds the plugin on PATH
+        cls.env = dict(env, PATH=f"{REPO / 'tools'}:{os.environ['PATH']}")
+
+    def age(self, *args, data=b""):
+        return subprocess.run([age_tool("age"), *args], input=data, env=self.env, capture_output=True, timeout=180)
+
+    def test_recipient(self):
+        self.assertTrue(self.pq.startswith("age1pq1"))
+        hrp, key = plugin.bech32_decode(self.pq)
+        self.assertEqual((hrp, len(key)), ("age1pq", plugin.PQ_PK_LEN))
+
+    def test_age_encrypts_board_decrypts(self):
+        msg = os.urandom(3000)
+        enc = self.age("-r", self.pq, data=msg)
+        self.assertEqual(enc.returncode, 0, enc.stderr)
+        self.assertIn(b"-> mlkem768x25519 ", enc.stdout)
+        dec = self.age("-d", "-i", str(self.tmp / "identity.txt"), data=enc.stdout)
+        self.assertEqual(dec.returncode, 0, dec.stderr)
+        self.assertEqual(dec.stdout, msg)
+
+    def test_other_pq_recipient_not_ours(self):
+        other = subprocess.run([age_tool("age-keygen"), "-pq"], capture_output=True, text=True, check=True)
+        rcpt = [l.split(": ")[1] for l in other.stderr.splitlines() + other.stdout.splitlines()
+                if l.startswith("Public key: ") or l.startswith("# public key: ")][0]
+        enc = self.age("-r", rcpt, data=b"not for the Dabao")
+        self.assertEqual(enc.returncode, 0, enc.stderr)
+        dec = self.age("-d", "-i", str(self.tmp / "identity.txt"), data=enc.stdout)
+        self.assertNotEqual(dec.returncode, 0)
+        self.assertIn(b"no identity matched", dec.stderr.lower())
 
 
 class AgePlugin(unittest.TestCase):
