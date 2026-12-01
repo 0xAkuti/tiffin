@@ -2,17 +2,24 @@
 
 Status: working on the board (2026-11-28). Security-critical: review line by line.
 
-The Dabao holds an [age](https://age-encryption.org) X25519 identity. Anyone can encrypt to it
-with plain age, because its recipient is an ordinary `age1…` X25519 recipient. Decrypting
-needs the device: the host plugin `age-plugin-tiffin` hands each X25519 stanza to the device,
-which opens it and returns only the 16-byte file key.
+The Dabao holds an [age](https://age-encryption.org) X25519 identity and, since app 2.2.0, a
+post-quantum one (age's `mlkem768x25519`: ML-KEM-768 + X25519, age v1.3). Anyone can encrypt
+to them with plain age, because their recipients are ordinary `age1…` and `age1pq1…`
+recipients. Decrypting needs the device: the host plugin `age-plugin-tiffin` hands each
+X25519 or mlkem768x25519 stanza to the device, which opens it and returns only the 16-byte
+file key. One identity file serves both.
 
 ```sh
 tiffin install age                                 # the app, from tiffin-apps (docs/apps.md)
-age-plugin-tiffin --identity > tiffin.txt             # prints the recipient on stderr
+age-plugin-tiffin --identity > tiffin.txt             # prints the recipients on stderr
 age -r age1... -o notes.age notes.txt           # anyone, no plugin needed
+age -r age1pq1... -o notes.age notes.txt        # post-quantum: age v1.3 or later
 age -d -i tiffin.txt notes.age > notes.txt         # age runs age-plugin-tiffin
 ```
+
+Use the post-quantum recipient for files that must stay secret against a future quantum
+computer (an attacker can record a file now and decrypt it later). The age spec asks not to
+encrypt the same file to post-quantum and X25519-only recipients.
 
 ## Parts
 
@@ -39,6 +46,35 @@ The private key never leaves the key service; the shared secret and wrap key sta
 is answered `NotMine`. The host learns only the file key, which it needs anyway to decrypt
 the payload.
 
+## Post-quantum unwrap on the device
+
+age's `mlkem768x25519` recipient type (C2SP age spec) seals the file key with HPKE base mode
+(RFC 9180): KEM MLKEM768-X25519 (0x647a, draft-ietf-hpke-pq; the X-Wing combiner), HKDF-SHA256,
+ChaCha20-Poly1305, info `age-encryption.org/mlkem768x25519`. The stanza is
+`-> mlkem768x25519 <enc>` (1120 bytes: ML-KEM ciphertext, then X25519 share) with a 32-byte
+body. `tiffin-age-pq` (tiffin-apps `libs/tiffin-age-pq`) does the identity side:
+
+```
+seed      = HKDF-SHA256(ikm = X25519(key service key for purpose "age-pq", fixed point),
+                        info = "tiffin.age.pq.seed.v1")             # 32 bytes, once per start
+d, z, skX = SHAKE256(seed)[0:32], [32:64], [64:96]                   # age's identity is this seed
+dk, ek    = ML-KEM-768.KeyGen(d, z);  pkX = X25519(skX, 9)
+recipient = ek || pkX                                                # 1216 bytes, age1pq1…
+ssM = ML-KEM-768.Decaps(dk, enc[0:1088]);  ssX = X25519(skX, enc[1088:])   # all-zero refused
+ss  = SHA3-256(ssM || ssX || enc[1088:] || pkX || "\.//^\")
+key, nonce = HPKE key schedule (base mode, info);  file key = ChaCha20-Poly1305-open(body)
+```
+
+The fixed point is SHA-256("tiffin.age.pq.seed-point.v1") with the top bit cleared: only the
+holder of the key service's `age-pq` key can compute that agreement, so the seed is this app's
+on this device, the same at every start, and the device's recovery words bring it back
+(`docs/recovery.md`). Unlike the X25519 identity, the seed and the ML-KEM key live in the app's
+memory (the key service has no ML-KEM); the MMU keeps them from every other process.
+
+Checked against age v1.3.2 itself: `tiffin-age-pq`'s tests derive the recipient `age-keygen -pq`
+printed for a seed, and open a file `age -r` encrypted (header MAC checked with the file key);
+tampered stanzas and a low-order share are refused.
+
 ## Who can reach tiffin-age
 
 `tiffin-age` is not a Xous server: no other app can send it anything, so it can't be used as
@@ -56,6 +92,8 @@ away, and the console no longer sees file keys.)
 | --- | --- | --- |
 | 1 recipient | — | X25519 public key (32), app identity (32) |
 | 2 unwrap | share (32), body (32) | file key (16) |
+| 3 post-quantum recipient | — | ML-KEM-768 + X25519 public key (1216), app identity (32) |
+| 4 post-quantum unwrap | enc (1120), body (32) | file key (16) |
 
 Status: 0 `Ok`, 1 `NotMine`, 3 `NoKey`, 4 `BadInput` (e.g. an all-zero share).
 
@@ -108,6 +146,11 @@ through the router's HID interface:
 | File for another recipient only | `no identity matched any of the recipients`, exit 1 |
 | The other key decrypts the two-recipient file | works; the Dabao stanza does not interfere |
 
+Post-quantum, on the board (2026-12-01, app 2.2.0 running from the store, age v1.3.2): age
+encrypts 3000 random bytes to the Dabao's `age1pq1…` recipient (`-> mlkem768x25519` stanza),
+`age -d -i tiffin.txt` gives them back; a file for another `age-keygen -pq` key: `no identity
+matched`. Live suite 13/13.
+
 age prints `waiting on tiffin plugin...` while the device works (1-3 s per request over the
 bridge, mostly SSH; milliseconds when attached directly).
 
@@ -130,5 +173,9 @@ Other checks on the board:
   only (hidraw); macOS and Windows need hidapi.
 - **No confirmation on the device.** Any host program that can open the frames interface can ask
   for unwraps. A press per decryption could use `user-presence` (built for the FIDO app, `docs/fido.md`: a touch of PB1, which keeps USB up).
-- **One identity per device.** Purpose `age` only; more identities would use more purposes.
+- **One identity per device** of each kind. Purposes `age` and `age-pq` only; more identities
+  would use more purposes.
+- **The post-quantum private key is in the app's memory**, not the key service's, while the app
+  runs (the X25519 one never leaves the key service). Making it takes the app from ~84 to ~120
+  KiB of RAM; app 2.2.0 declares 320 KiB (168 KiB when it runs from the store).
 - **Slow over the bridge:** each request is one gate call (one SSH connection).
