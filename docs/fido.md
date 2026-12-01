@@ -110,6 +110,15 @@ PB1 is a capacitive touch pad (the BIO captouch driver, on BIO pin 1). Touch the
 finger, or better, a short wire or a bit of foil on it: the waiting request is approved and the
 reply goes straight back, USB stays up, and the browser shows success on the first try.
 
+**Tap to approve, double tap to refuse.** A tap approves when it is let go and no second tap
+follows within 350 ms (a touch held 600 ms approves at once). Two taps refuse: the browser gets
+`OPERATION_DENIED` ("the user declined") at once instead of waiting out the timeout. The same
+gestures answer every app that asks for a touch (TOTP codes, age decryptions, SSH signatures)
+and the device's own questions (setup, erase, restore); a hold (pairing, erase) can be refused
+the same way. The touch sensor runs on a BIO core; `presence.rs` decodes the gestures from its
+samples (unit tests for tap, double tap, long touch, a double tap against a hold, and an old tap
+not refusing a new request).
+
 - usb-bao1x starts the sensor the first time an app waits, and calibrates it again when it was
   idle for a minute. It samples every 60 ms while someone waits; two touched samples in a row
   count.
@@ -118,6 +127,10 @@ reply goes straight back, USB stays up, and the browser shows success on the fir
 - A touch while nothing waits approves nothing (one still held when the next wait begins
   counts, once). A touch leaves no extra approval: there is no reconnect to cover.
 - With touch in use, the dev console's `touch` command says the pin is busy.
+- The dev console simulates: `press` (approve), `press hold`, `press no` (a double tap). With
+  nothing waiting, `press` approves and `press no` refuses the next request within 30 s (the
+  bridge can't send a command while a request waits); presses add up, four at most, one per
+  request.
 
 ## PROG and the USB disconnect
 

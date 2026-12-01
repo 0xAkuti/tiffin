@@ -171,8 +171,9 @@ Other checks on the board:
 - **The `hid:` transport is tested only against a pty.** Development here goes through the
   bridge (`board:`); a run on a Linux host with the board attached is still to do. Linux
   only (hidraw); macOS and Windows need hidapi.
-- **No confirmation on the device.** Any host program that can open the frames interface can ask
-  for unwraps. A press per decryption could use `user-presence` (built for the FIDO app, `docs/fido.md`: a touch of PB1, which keeps USB up).
+- **A touch per file, not per program run.** Since app 2.3.0 every file key needs a touch (the
+  stanza is opened first, so a file for another key asks for nothing); a double tap refuses
+  (`refused on the Dabao`). Scripts that decrypt many files need a touch for each.
 - **One identity per device** of each kind. Purposes `age` and `age-pq` only; more identities
   would use more purposes.
 - **The post-quantum private key is in the app's memory**, not the key service's, while the app

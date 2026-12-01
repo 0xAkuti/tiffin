@@ -6,7 +6,8 @@ security key is accepted by `ssh-keygen -Y verify` (`tests/fido`,
 
 The security key app (`docs/fido.md`) signs with P-256, which is OpenSSH's `ecdsa-sk` key
 type (OpenSSH 8.2 and later). Nothing else to install: OpenSSH talks to the Dabao as it does
-to any FIDO2 security key. Every login and every signature needs a touch of the Dabao.
+to any FIDO2 security key. Every login and every signature needs a touch of the Dabao; a double
+tap refuses (`docs/fido.md`).
 
 ```sh
 ssh-keygen -t ecdsa-sk -f ~/.ssh/id_dabao        # touch the Dabao when it asks
