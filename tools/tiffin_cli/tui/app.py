@@ -171,7 +171,7 @@ class Main(Screen):
         self.query_one("#banner").display = False
         self.query_one("#apps-empty").display = False
         self.show_sources()
-        self.show(None)
+        self.show(self.app.snap)  # the first look at the device can finish before this screen is up
 
     def action_refresh(self):
         self.app.action_refresh()
