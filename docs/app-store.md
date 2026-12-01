@@ -46,8 +46,10 @@ end of the kernel region, below the apps image; and 488 KiB at `TIFFIN_STORE2_ST
 most 384 KiB (`APP_IMAGE_MAX`; the console alone is 305 KiB). The loader reserves both ranges
 for the keystore before any process runs; the build refuses a kernel image or a firmware apps
 image that would reach them. Flashing firmware doesn't touch them. The first page is a directory of up to 16 entries ("TFSE",
-first page, pages); each entry is whole pages: a header page, then the runtime image, then its
-host part. The header (324 bytes): `"TFNS"`, format, image length, host part length,
+then up to seven runs of pages: first page, pages); each entry is whole pages: a header page,
+then the runtime image, then its host part, in those runs in order. A new entry takes the
+smallest free run that holds it (best fit), else the largest free runs, so free space never
+needs entries moved (a power cut while moving one could lose it). The header (324 bytes): `"TFNS"`, format, image length, host part length,
 SHA-512(manifest ‖ image ‖ host part), the manifest, and `pad`, where the image starts in its
 first page. An app takes only the pages it needs (fido about 220 KiB, age about 115), so the
 store holds as many apps as fit, not a fixed three. The header and then the directory entry are
