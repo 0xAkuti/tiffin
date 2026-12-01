@@ -42,6 +42,39 @@ class FakeDevice(ssh_agent.Device):
         return self.key.sign(data)
 
 
+class WindowReplies(unittest.TestCase):
+    """How the agent reads app 1.2's answers: a hold opened a window, the window covered it."""
+
+    def device(self, replies):
+        class T:
+            def request(self, target, payload):
+                return replies.pop(0)
+        d = ssh_agent.Device.__new__(ssh_agent.Device)
+        d.t, d.lock, d.target, d.public = T(), threading.Lock(), "x", bytes(32)
+        return d
+
+    def test_window_from_the_reply(self):
+        sig = bytes(range(64))
+        d = self.device([b"\0" + sig + b"\x01" + (300).to_bytes(2, "little"),
+                         b"\0" + sig + b"\x02" + (200).to_bytes(2, "little"), b"\0" + sig, b"\x05"])
+        logs = []
+        msg = bytes([ssh_agent.SIGN_REQUEST]) + ssh_agent.ssh_string(d.key_blob()) + ssh_agent.ssh_string(b"data")
+        self.assertEqual(ssh_agent.answer(d, msg, logs.append)[0], ssh_agent.SIGN_RESPONSE)
+        self.assertTrue(d.opened)
+        self.assertIn("unlocked for 5 minutes", logs[-1])
+        self.assertTrue(290 <= d.unlocked_for() <= 300)
+        ssh_agent.answer(d, msg, logs.append)
+        self.assertIn("unlocked for 5 more min", logs[-1])
+        self.assertFalse(d.opened)
+        self.assertTrue(190 <= d.unlocked_for() <= 200)
+        # app 1.1: 65 bytes, no window
+        self.assertEqual(d.sign(b"x"), sig)
+        self.assertEqual(d.unlocked_for(), 0)
+        # refused: no signature, no window
+        self.assertEqual(ssh_agent.answer(d, msg, logs.append), bytes([ssh_agent.FAILURE]))
+        self.assertIn("refused on the Dabao", logs[-1])
+
+
 def press():
     for _ in range(4):
         p = subprocess.run([str(REPO / "tools" / "board"), "console", "press"], capture_output=True, text=True)

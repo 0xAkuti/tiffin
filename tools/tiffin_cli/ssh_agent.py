@@ -11,6 +11,7 @@ import socketserver
 import struct
 import sys
 import threading
+import time
 
 APP_ID = "io.github.0xakuti.tiffin.ssh"
 OP_KEY, OP_SIGN = 1, 2
@@ -37,6 +38,11 @@ def take_string(buf, at):
 class Device:
     """The SSH key app behind the USB router, pinned to the identity it had at first contact."""
 
+    # when the app's touch window closes, as its last answer said (docs/touch.md), and whether
+    # the last signature opened it
+    unlocked_until = 0.0
+    opened = False
+
     def __init__(self, transport):
         self.t = transport
         self.lock = threading.Lock()
@@ -53,12 +59,21 @@ class Device:
         import base64
         return f"ssh-ed25519 {base64.b64encode(self.key_blob()).decode()} {comment}"
 
+    def unlocked_for(self):
+        """Seconds left in the app's touch window, as far as this agent knows (0: none)."""
+        return max(0, round(self.unlocked_until - time.monotonic()))
+
     def sign(self, data):
         with self.lock:
             r = self.t.request(self.target, bytes([OP_SIGN]) + data)
-        if len(r) != 65 or r[0] != 0:
+        if len(r) not in (65, 68) or r[0] != 0:
+            self.unlocked_until = 0.0
             raise RuntimeError(STATUS.get(r[0], "no answer") if r else "no answer")
-        return r[1:]
+        # app 1.2 and later: how it was approved (1: a hold opened a window) and seconds left
+        how, left = (r[65], int.from_bytes(r[66:68], "little")) if len(r) == 68 else (0, 0)
+        self.unlocked_until = time.monotonic() + left
+        self.opened = how == 1
+        return r[1:65]
 
 
 def answer(dev, msg, log=lambda s: None):
@@ -75,12 +90,18 @@ def answer(dev, msg, log=lambda s: None):
             return bytes([FAILURE])
         if blob != dev.key_blob() or not data or len(data) > MAX_DATA:
             return bytes([FAILURE])
-        log("touch the Dabao to sign")
+        left = dev.unlocked_for()
+        if left:
+            log(f"signing (the Dabao is unlocked for {(left + 59) // 60} more min)")
+        else:
+            log("touch the Dabao to sign (hold 2 s: no more touches for 5 minutes)")
         try:
             sig = dev.sign(data)
         except RuntimeError as e:
             log(f"not signed: {e}")
             return bytes([FAILURE])
+        if dev.opened:
+            log("unlocked for 5 minutes: signatures need no touch until then (tiffin lock ends it)")
         return bytes([SIGN_RESPONSE]) + ssh_string(ssh_string(b"ssh-ed25519") + ssh_string(sig))
     return bytes([FAILURE])
 
