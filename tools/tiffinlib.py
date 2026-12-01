@@ -258,7 +258,8 @@ class Transport:
 def device_apps(transport, stopped=None, info=None):
     """The router's app table: list of dicts (pid, status, app_id, version, permissions,
     identity and dev key hex prefixes, runtime: loaded by the app manager, ram: bytes held,
-    ram_limit: bytes or None, ram_peak: the most it held, bytes or None). Apps that ended by themselves go into `stopped` if given (dicts:
+    ram_limit: bytes or None, ram_peak: the most it held, bytes or None, touch_left: seconds left in
+    its touch window, or None if none is open). Apps that ended by themselves go into `stopped` if given (dicts:
     app_id, version, why, ram, code, identity, restart_in: seconds or None). `info`, if given, gets
     "room": the RAM a new app could be given now (bytes), when the device says."""
     text = transport.request(ROUTER, b"apps").decode("ascii", "replace")
@@ -275,12 +276,18 @@ def device_apps(transport, stopped=None, info=None):
                                 "code": int(f[6]), "identity": f[7],
                                 "restart_in": int(f[8][8:]) if f[8].startswith("restart:") else None})
             continue
-        ram = f.pop() if len(f) == 9 and f[8].startswith("ram:") else None
+        # optional `name:value` fields after the 7 or 8 fixed ones
+        extra = {}
+        while len(f) > 7 and ":" in f[-1]:
+            k, _, v = f.pop().partition(":")
+            extra[k] = v
+        ram = "ram:" + extra["ram"] if "ram" in extra else None
         if len(f) in (7, 8):
             a = {"pid": int(f[0]), "status": f[1], "app_id": None if f[2] == "-" else f[2],
                  "version": int(f[3]), "permissions": int(f[4], 16),
                  "identity": f[5], "dev_key": f[6],
-                 "runtime": len(f) == 8 and f[7] == "runtime", "ram": None, "ram_limit": None, "ram_peak": None}
+                 "runtime": len(f) == 8 and f[7] == "runtime", "ram": None, "ram_limit": None, "ram_peak": None,
+                 "touch_left": int(extra["touch"]) if extra.get("touch", "").isdigit() else None}
             if ram:
                 r = ram.split(":")
                 a["ram"], a["ram_limit"] = int(r[1]), None if r[2] == "-" else int(r[2])
@@ -369,6 +376,14 @@ def _mgr(transport, payload):
 
 def unload_app(transport, pid):
     _mgr(transport, bytes([MGR_UNLOAD, pid]))
+
+
+MGR_LOCK = 0x27
+
+
+def lock(transport):
+    """Closes every touch window on the Dabao (docs/touch.md). Returns how many were open."""
+    return _mgr(transport, bytes([MGR_LOCK]))[0]
 
 
 # --- app store (docs/app-store.md) ---

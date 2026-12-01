@@ -183,6 +183,21 @@ class CliTest(unittest.TestCase):
         self.assertIn("Out of memory, restarting in 2 s", out)
         self.assertRegex(out, r"Other +0\.1\.0 +Stopped")
 
+    def test_unlocked_apps_and_lock(self):
+        p = make_package(self.tmp / "hello-1.0.0.tfn", self.dev, ram=320 * 1024)
+        self.tiffin("install", str(p), "--ram", "--yes")
+        st = self.device()
+        [a for a in st["apps"] if a["app_id"] == "com.example.hello"][0]["touch"] = 250
+        (self.tmp / "device.json").write_text(json.dumps(st))
+        out = self.tiffin("list")
+        self.assertRegex(out, r"Hello .*unlocked, 5 min")
+        self.assertIn("tiffin lock", out)
+        hello = [a for a in json.loads(self.tiffin("list", "--json"))["apps"] if a["app_id"] == "com.example.hello"][0]
+        self.assertEqual(hello["touch_left"], 250)
+        self.assertIn("Locked: 1 app need a touch again", self.tiffin("lock"))
+        self.assertNotIn("unlocked", self.tiffin("list"))
+        self.assertIn("Nothing was unlocked", self.tiffin("lock"))
+
     # --- the computer side: declared commands (docs/app-commands.md) ---
 
     def notes_pkg(self, version="1.0.0", cli=NOTES_CLI):

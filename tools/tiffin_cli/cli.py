@@ -16,6 +16,7 @@ Apps
 Your Dabao
   setup                      set up its keys, once (with a recovery phrase)
   pair                       let this computer install and remove apps (hold the touch pad)
+  lock                       end touch windows: apps need a touch again
   computers [unpair KEY]     the computers paired with it
   passkeys [remove SITE|pin] passkeys on it, and the security key's PIN
   backup FILE, restore FILE  save and restore app data (passkeys, accounts)
@@ -162,17 +163,30 @@ def dump(value):
 
 # --- commands ---
 
+def unlocked_text(x):
+    """`Unlocked, 4 min` for an app with an open touch window (docs/touch.md), else ""."""
+    left = x.get("touch_left")
+    if not left:
+        return ""
+    return f"unlocked, {(left + 59) // 60} min" if left > 60 else f"unlocked, {left} s"
+
+
+def status_text(x, status):
+    u = unlocked_text(x)
+    return f"{status} ({OUT.yellow(u)})" if u else status
+
+
 def cmd_list(tf, a):
     s = tf.snapshot()
     if a.json:
         return dump(s.to_json())
     apps = [x for x in s.apps if x["runtime"] or a.verbose]
     if a.verbose:
-        rows = [[x["pid"], x["title"], x["app_id"] or "?", x["shown_version"], x["status"], ram_text(x),
+        rows = [[x["pid"], x["title"], x["app_id"] or "?", x["shown_version"], status_text(x, x["status"]), ram_text(x),
                  x["host"] or "-", ",".join(tiffinlib.perm_names(x["permissions"])) or "-"] for x in apps]
         print(table(rows, ["PID", "APP", "ID", "VERSION", "STATUS", "MEMORY KiB", "HERE", "PERMISSIONS"], right=(0, 5)))
     else:
-        rows = [[x["title"], x["shown_version"], "Running" if x["place"] == "kept" else x["status"],
+        rows = [[x["title"], x["shown_version"], status_text(x, "Running" if x["place"] == "kept" else x["status"]),
                  f"{x['ram'] // 1024} of {x['ram_limit'] // 1024} KiB" if x.get("ram") and x.get("ram_limit") else ""]
                 for x in apps]
         rows += [[x["title"], x["shown_version"], OUT.yellow(x["status"]), ""] for x in s.stopped]
@@ -181,12 +195,21 @@ def cmd_list(tf, a):
             print(table(rows, ["APP", "VERSION", "STATUS", "MEMORY"]))
         else:
             print("No apps yet: tiffin search, then tiffin install NAME")
+    if any(x.get("touch_left") for x in s.apps):
+        print(OUT.dim("Unlocked apps answer without a touch until then. tiffin lock (or a double tap) ends it now."))
     if s.ram_room is not None:
         print(OUT.dim(f"Room for more apps: {s.ram_room // 1024} KiB of RAM"))
     if not s.origin:
         print(OUT.yellow("The Dabao isn't set up yet: tiffin setup"))
     elif not s.paired:
         print(OUT.dim("This computer isn't paired, so it can't install apps: tiffin pair"))
+
+
+def cmd_lock(tf, a):
+    n = tf.lock()
+    if a.json:
+        return dump({"closed": n})
+    print(f"Locked: {n} app{'s' if n != 1 else ''} need a touch again" if n else "Nothing was unlocked")
 
 
 def cmd_search(tf, a):
@@ -505,6 +528,7 @@ def parser():
     m.add_argument("--no-words", action="store_true", help="no recovery phrase")
     s.add_argument("--12", dest="twelve", action="store_true", help="with --new: 12 words instead of 24")
     cmd("pair", cmd_pair, "let this computer install and remove apps (hold the touch pad)")
+    cmd("lock", cmd_lock, "end every touch window: apps need a touch again")
     s = cmd("computers", cmd_computers, "the computers paired with the Dabao")
     s.add_argument("action", nargs="?", choices=["list", "unpair"], default="list")
     s.add_argument("key", nargs="?", help="the start of a computer's key, or: this")

@@ -250,7 +250,8 @@ def router(st, p):
     if p == b"apps":
         # as usb-bao1x router.rs: RAM held (here: 100 KiB) and the limit, then apps that ended
         lines = [f"{a['pid']} verified {a['app_id']} {a['version']} {a['perms']:x} {a['identity'][:16]} "
-                 f"{a['dev']}{' runtime' if a['runtime'] else ' boot'} ram:{100 * 1024}:{a.get('ram_limit') or '-'}:{150 * 1024}\n"
+                 f"{a['dev']}{' runtime' if a['runtime'] else ' boot'} ram:{100 * 1024}:{a.get('ram_limit') or '-'}:{150 * 1024}"
+                 f"{' touch:' + str(a['touch']) if a.get('touch') else ''}\n"
                  for a in st["apps"]]
         lines += [f"- stopped {s['app_id']} {s['version']} {s['why']} {s['ram']} {s['code']} {s['identity']} "
                   f"{s['restart']}\n" for s in st.get("stopped", [])]
@@ -279,6 +280,9 @@ def router(st, p):
             return b"\x06"
         st["apps"].remove(hit[0])
         return b"\x00"
+    if op == 0x27:  # lock: close the touch windows
+        n = sum(1 for a in st["apps"] if a.pop("touch", None))
+        return bytes([0, n])
     if op == 0x15:
         st["challenge"] = os.urandom(32).hex()
         return b"\x00" + bytes.fromhex(st["challenge"])

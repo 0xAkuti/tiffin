@@ -98,6 +98,10 @@ def app_card(kind, a):
         notes = []
         if a["place"] == "ram":
             notes.append("until the Dabao restarts")
+        if a.get("touch_left"):
+            left = a["touch_left"]
+            notes.append(f"unlocked for {(left + 59) // 60} min, no touch needed (l locks)" if left > 60
+                         else f"unlocked for {left} s (l locks)")
         if a["host"] == "not set up":
             notes.append("open to set it up on this computer")
         elif "missing" in a["host"]:
@@ -111,7 +115,7 @@ def app_card(kind, a):
 
 
 class Main(Screen):
-    BINDINGS = [("r", "refresh", "Refresh"), ("q", "quit", "Quit")]
+    BINDINGS = [("r", "refresh", "Refresh"), ("l", "lock", "Lock"), ("q", "quit", "Quit")]
 
     def compose(self) -> ComposeResult:
         yield Static("", id="top")
@@ -175,6 +179,11 @@ class Main(Screen):
 
     def action_refresh(self):
         self.app.action_refresh()
+
+    def action_lock(self):
+        app = self.app
+        app.op("Locking", app.tf.lock, then=lambda n: app.notify(
+            f"Locked: {n} app{'s' if n != 1 else ''} need a touch again" if n else "Nothing was unlocked"))
 
     async def action_quit(self):
         await self.app.action_quit()

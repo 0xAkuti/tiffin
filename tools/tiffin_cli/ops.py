@@ -25,7 +25,7 @@ MAX_COMPUTERS = 4
 UDEV_RULE = ('# Dabao boards running Tiffin: the logged-in user may use them (tiffin CLI and app host tools)\n'
              'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="6197", TAG+="uaccess"\n')
 # names an app's commands can't take: tiffin's own commands (cli.py keeps this in step)
-RESERVED = {"list", "search", "info", "install", "update", "remove", "stop", "sync", "setup", "reset", "backup",
+RESERVED = {"list", "lock", "search", "info", "install", "update", "remove", "stop", "sync", "setup", "reset", "backup",
             "restore", "doctor", "pair", "computers", "index", "run", "tui", "dev", "help", "version", "passkeys",
             "ssh-agent"}
 # how the device's keys were made (`tiffinlib.ORIGINS`), for people
@@ -126,6 +126,10 @@ class Tiffin:
             raise TiffinError(_cap(e))
         except RuntimeError as e:
             raise TiffinError(_cap(e))
+
+    def lock(self):
+        """Closes every touch window (docs/touch.md); how many were open."""
+        return self.call(tiffinlib.lock)
 
     def snapshot(self):
         stopped, info = [], {}
