@@ -240,6 +240,7 @@ def test_init_and_ping(dev):
 def test_get_info(ctap):
     info = ctap.get_info()
     assert info.versions == ["FIDO_2_0", "FIDO_2_1_PRE", "FIDO_2_1"]
+    assert info.extensions == ["hmac-secret"]
     assert info.aaguid.hex() == "abab1c57c060444c9356e6d16be6966c"
     o = info.options
     assert (o["rk"], o["up"], o["plat"], o["credMgmt"], o["pinUvAuthToken"], o["makeCredUvNotRqd"]) == (
@@ -271,6 +272,44 @@ def test_security_key_ceremony(dev):
     result = c.get_assertion(opts.public_key)
     s.authenticate_complete(state, [cred], result.get_response(0))
     assert result.get_response(0).response.authenticator_data.flags & 0x18 == 0
+
+
+def _prf(result):
+    """(first, second) of a client's prf results (bytes or base64url, by fido2 version)."""
+    import base64
+    r = result.client_extension_results["prf"]["results"]
+    # fido2 2.2 reports a missing second output as an empty value
+    dec = lambda v: None if not v else v if isinstance(v, bytes) else base64.urlsafe_b64decode(v + "=" * (-len(v) % 4))
+    return dec(r.get("first")), dec(r.get("second"))
+
+
+def test_prf_hmac_secret(dev, ctap, pin):
+    """WebAuthn's prf extension through python-fido2 (hmac-secret on the device): the same
+    salts give the same secrets, other salts others, and the PIN gives another set."""
+    s, c = server(), client(dev)
+    user = PublicKeyCredentialUserEntity(id=b"prf-user", name="prf")
+    opts, state = s.register_begin(user, user_verification=UserVerificationRequirement.DISCOURAGED,
+                                   resident_key_requirement=ResidentKeyRequirement.DISCOURAGED,
+                                   extensions={"prf": {}})
+    dev.touch()
+    reg = c.make_credential(opts.public_key)
+    assert reg.client_extension_results["prf"]["enabled"] is True
+    cred = s.register_complete(state, reg).credential_data
+
+    def get(salts, cl=c, uv=UserVerificationRequirement.DISCOURAGED):
+        opts, state = s.authenticate_begin([cred], user_verification=uv, extensions={"prf": {"eval": salts}})
+        dev.touch()
+        r = cl.get_assertion(opts.public_key)
+        s.authenticate_complete(state, [cred], r.get_response(0))
+        return _prf(r.get_response(0))
+
+    a, b = b"a" * 32, b"b" * 32
+    first, second = get({"first": a, "second": b})
+    assert len(first) == len(second) == 32 and first != second
+    assert get({"first": a}) == (first, None)
+    assert get({"first": b})[0] == second
+    with_pin = get({"first": a}, client(dev, pin), UserVerificationRequirement.REQUIRED)[0]
+    assert with_pin != first, "another secret with the PIN (CTAP: CredRandomWithUV)"
 
 
 def _ssh_string(b):
