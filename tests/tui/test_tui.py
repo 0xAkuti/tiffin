@@ -42,11 +42,14 @@ class TuiTest(unittest.IsolatedAsyncioTestCase):
                             title="Notes", screen=SCREEN)
 
     async def settle(self, pilot):
-        for _ in range(100):
+        """Waits until the device calls are done (each fake device call is a new Python process)."""
+        for _ in range(600):
             await pilot.pause(0.05)
-            if not self.app.device_lock.locked() and not [w for w in self.app.workers if w.is_running]:
+            first = self.app.snap is not None or self.app.missing  # the first look at the device is done
+            if first and not self.app.device_lock.locked() and all(w.is_finished for w in self.app.workers):
                 await pilot.pause(0.05)
                 return
+        self.fail("the device calls didn't finish in 30 s")
 
     async def wait_for(self, pilot, kind):
         for _ in range(100):
