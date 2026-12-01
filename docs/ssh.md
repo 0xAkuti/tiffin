@@ -31,7 +31,9 @@ To check signatures, list who may sign (`git config gpg.ssh.allowedSignersFile`)
 
 For servers or tools that don't take security-key (`-sk`) keys, the SSH key app
 (`io.github.0xakuti.tiffin.ssh`, tiffin-apps `apps/ssh`) holds a plain `ssh-ed25519` key, and
-`tiffin ssh-agent` is an ssh-agent that asks it. Every signature still needs a touch.
+`tiffin ssh-agent` is an ssh-agent that asks it. Every signature still needs a touch, unless
+you hold the pad for 2 s instead of tapping: then the app is unlocked for 5 minutes, so a rebase
+that signs 30 commits needs one hold (`touch.md`; `tiffin lock` ends it early).
 
 ```sh
 tiffin install ssh
@@ -49,7 +51,9 @@ Ed25519); the MMU keeps it from every other process.
 
 Frames (app id `io.github.0xakuti.tiffin.ssh`): op 1 → the public key (32) and the app's
 identity (32); op 2 + data (up to 1900 bytes) → the Ed25519 signature (64), after a touch
-(30 s). Status 2 means no touch, 4 that another app is waiting for one.
+(30 s), then (app 1.2.0) how it was approved (0 a tap, 1 a hold that unlocked the app, 2 the
+open window) and the seconds left in the window (u16). Status 2 means no touch, 4 that another
+app is waiting for one, 5 refused on the device.
 
 The agent lists only that key, signs only for it, and refuses everything else (adding keys,
 locking, extensions). It pins the app's identity at start, so another app claiming the same id

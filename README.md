@@ -19,7 +19,8 @@ What runs on a Dabao today, each app isolated from the others:
 - **Yours**: the SDK builds, signs and packages an app in its own repository.
 
 Every secret is used only after a touch of the Dabao's touch pad (a BIO core runs the sensor): a
-tap approves, a double tap refuses. Kept apps run their code in place from the on-chip RRAM, so
+tap approves, a double tap refuses, and a 2-second hold unlocks age or SSH signing for 5 minutes
+(`tiffin lock` ends it; `docs/touch.md`). Kept apps run their code in place from the on-chip RRAM, so
 five or six run at once in the chip's 2 MiB of RAM. A malicious app with a valid manifest tries 34
 ways to get at the others: all stopped (`docs/malicious-app.md`). What this protects against,
 and what it doesn't: `docs/security.md`.

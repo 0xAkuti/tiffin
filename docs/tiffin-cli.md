@@ -25,7 +25,8 @@ A source is a `.tfn` file, an https URL, `github:OWNER/REPO[@TAG][#APP]` (a GitH
 
 | Command | What |
 | --- | --- |
-| `list` | apps running, kept and stopped: version, where (firmware, kept, ram), RAM held (most) / limit, how this computer uses each, permissions |
+| `list` | apps running, kept and stopped: version, where (firmware, kept, ram), RAM held (most) / limit, how this computer uses each, permissions; "unlocked, N min" for an app a hold unlocked (`touch.md`) |
+| `lock` | end every touch window: unlocked apps need a touch again (`touch.md`) |
 | `search [WORDS]`, `info SOURCE` | apps in the indexes; a package's facts and checks |
 | `install SOURCE [--ram]` | on the device (kept; `--ram`: until the next reboot) and its computer side here |
 | `update [APP_ID...]` | newer releases of apps installed from a source |
@@ -71,7 +72,8 @@ on. When the Dabao waits for a touch, a dialog says so ("Hold your finger on the
 hold) until the operation ends. Results and errors are short notifications. The view refreshes
 by itself every 5 s while idle (30 s through the development bridge) and finds the Dabao again
 after a replug. Device calls run one at a time in a worker; the core's questions become
-dialogs. Keys: `r` refresh, `q` quit, `Esc` back.
+dialogs. Keys: `r` refresh, `l` lock (end touch windows), `q` quit, `Esc` back. An unlocked app's line
+says for how long.
 
 ## How it is built
 

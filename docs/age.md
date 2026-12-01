@@ -171,9 +171,11 @@ Other checks on the board:
 - **The `hid:` transport is tested only against a pty.** Development here goes through the
   bridge (`board:`); a run on a Linux host with the board attached is still to do. Linux
   only (hidraw); macOS and Windows need hidapi.
-- **A touch per file, not per program run.** Since app 2.3.0 every file key needs a touch (the
-  stanza is opened first, so a file for another key asks for nothing); a double tap refuses
-  (`refused on the Dabao`). Scripts that decrypt many files need a touch for each.
+- **A touch per file, or a window.** Since app 2.3.0 every file key needs a touch (the stanza
+  is opened first, so a file for another key asks for nothing); a double tap refuses (`refused
+  on the Dabao`). Since 2.4.0 a 2-second hold instead of a tap unlocks the app for 5 minutes, so
+  a script can decrypt a folder; during that time any program on the computer can get file keys
+  from it (`touch.md`). `tiffin lock` ends it.
 - **One identity per device** of each kind. Purposes `age` and `age-pq` only; more identities
   would use more purposes.
 - **The post-quantum private key is in the app's memory**, not the key service's, while the app

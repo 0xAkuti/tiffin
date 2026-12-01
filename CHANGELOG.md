@@ -11,6 +11,9 @@ xous-core branch `tiffin` (firmware). Dates are when the work landed; versions a
   runs of pages, a second range at the top of the apps region); `tiffin list` shows the RAM left.
 - **Touches.** A tap approves, a double tap refuses (CTAP `OPERATION_DENIED` for websites); age
   2.3.0 asks for a touch per file key.
+- **Touch windows** (age 2.4.0, ssh 1.2.0): a 2-second hold unlocks the app for 5 minutes on the
+  device; `tiffin lock`, a double tap with nothing waiting, or the app ending locks again.
+  `tiffin list` and the TUI show what is unlocked (`docs/touch.md`).
 - **Post-quantum age** (age 2.2.0): ML-KEM-768 + X25519 recipients (`age1pq1`), checked against
   age 1.3.2.
 - **SSH**: `ecdsa-sk` keys and git signing through the security key (checked by OpenSSH); the SSH
@@ -21,7 +24,7 @@ xous-core branch `tiffin` (firmware). Dates are when the work landed; versions a
   overwrote the bytes around an unaligned write (upstream bug); the stored-app list overflowed a
   USB frame from 13 apps.
 - Dev console `mem` (RAM per process), `press no`; docs `security.md`, `demo.md`.
-- App releases: fido 2.3.0, totp 2.2.0, age 2.3.0, ssh 1.1.0.
+- App releases: fido 2.3.0, totp 2.2.0, age 2.3.0 then 2.4.0, ssh 1.1.0 then 1.2.0.
 
 ## 2026-11-30 – 2026-12-01
 

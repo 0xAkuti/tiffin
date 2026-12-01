@@ -115,7 +115,9 @@ follows within 350 ms (a touch held 600 ms approves at once). Two taps refuse: t
 `OPERATION_DENIED` ("the user declined") at once instead of waiting out the timeout. The same
 gestures answer every app that asks for a touch (TOTP codes, age decryptions, SSH signatures)
 and the device's own questions (setup, erase, restore); a hold (pairing, erase) can be refused
-the same way. The touch sensor runs on a BIO core; `presence.rs` decodes the gestures from its
+the same way. A hold of an age decryption or an SSH signature also unlocks that app for 5
+minutes, and a double tap with nothing waiting locks again (`touch.md`); the security key
+never uses those windows. The touch sensor runs on a BIO core; `presence.rs` decodes the gestures from its
 samples (unit tests for tap, double tap, long touch, a double tap against a hold, and an old tap
 not refusing a new request).
 
