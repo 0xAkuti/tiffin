@@ -1,0 +1,39 @@
+# Changelog
+
+Tiffin spans four repositories: this one (CLI, bridge, docs), `tiffin-sdk`, `tiffin-apps`, and
+xous-core branch `tiffin` (firmware). Dates are when the work landed; versions are the apps'.
+
+## 2026-12-01
+
+- **More apps at once.** Kept apps run their code in place from RRAM: the key service maps an
+  app's read-only pages into it (new kernel call `MapCode`), so an app takes ~80 KiB of RAM
+  instead of 190-300. The app store holds up to 16 apps in 1244 KiB (variable-size entries in
+  runs of pages, a second range at the top of the apps region); `tiffin list` shows the RAM left.
+- **Touches.** A tap approves, a double tap refuses (CTAP `OPERATION_DENIED` for websites); age
+  2.3.0 asks for a touch per file key.
+- **Post-quantum age** (age 2.2.0): ML-KEM-768 + X25519 recipients (`age1pq1`), checked against
+  age 1.3.2.
+- **SSH**: `ecdsa-sk` keys and git signing through the security key (checked by OpenSSH); the SSH
+  key app 1.0.0 (Ed25519) and `tiffin ssh-agent`.
+- **Malicious-app demo**: 34 of 34 attacks stopped, including the app store, app data and faked
+  touches.
+- **Fixes**: an app could panic the kernel by sending a page it didn't own; the RRAM driver
+  overwrote the bytes around an unaligned write (upstream bug); the stored-app list overflowed a
+  USB frame from 13 apps.
+- Dev console `mem` (RAM per process), `press no`; docs `security.md`, `demo.md`.
+- App releases: fido 2.3.0, totp 2.2.0, age 2.3.0, ssh 1.1.0.
+
+## 2026-11-30 – 2026-12-01
+
+- Security key: passkeys with a PIN, device-bound credentials, credential management from the CLI.
+- Device setup with recovery words, sealed app data backups; pairing computers with a hold.
+- RAM limits per app, restarts of kept apps; the CLI and TUI rebuilt on one core; apps declare
+  their computer side (commands, screens, adapters).
+
+## 2026-11-26 – 2026-11-29
+
+- The bridge for remote flashing and testing; reproducible firmware builds.
+- App identity (developer key + app id), the key service, boot-time lockdown of hardware an app
+  could use against the others.
+- age app and `age-plugin-tiffin`; TOTP; the USB router; hot install; the owner-signed app store;
+  the SDK, app repositories and installs by name; the first malicious-app demo (21 of 21).
