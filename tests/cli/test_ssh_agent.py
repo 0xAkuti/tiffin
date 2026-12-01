@@ -96,6 +96,12 @@ class SshAgent(unittest.TestCase):
         self.assertEqual(verify.returncode, 0, verify.stderr)
         self.assertIn(b"Good", verify.stdout + verify.stderr)
 
+    @unittest.skipUnless(LIVE, "the board waits for a touch")
+    def test_no_touch_no_signature(self):
+        # nobody presses: the app gives up after 30 s and the agent answers failure
+        self.assertEqual(ssh_agent.answer(self.dev, bytes([13]) + ssh_agent.ssh_string(self.dev.key_blob())
+                                          + ssh_agent.ssh_string(b"no touch") + bytes(4)), bytes([ssh_agent.FAILURE]))
+
     def test_other_requests_refused(self):
         # adding a key (17), removing all (19), a sign request for another key
         for msg in (bytes([17]) + ssh_agent.ssh_string(b"ssh-ed25519"), bytes([19]),
