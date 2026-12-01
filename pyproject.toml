@@ -11,6 +11,7 @@ license = { text = "Apache-2.0" }
 requires-python = ">=3.9"
 dependencies = [
     "cryptography>=42",  # AES-GCM-SIV (device setup)
+    "fido2>=2.2,<3",  # passkeys and the security key's PIN (CTAP 2.1)
     # Linux talks to the device through hidraw; elsewhere through hidapi
     "hidapi>=0.14; sys_platform != 'linux'",
     "textual>=8.2,<9",  # tiffin tui

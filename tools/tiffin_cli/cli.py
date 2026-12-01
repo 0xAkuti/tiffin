@@ -17,6 +17,7 @@ Your Dabao
   setup                      set up its keys, once (with a recovery phrase)
   pair                       let this computer install and remove apps (hold the touch pad)
   computers [unpair KEY]     the computers paired with it
+  passkeys [remove SITE|pin] passkeys on it, and the security key's PIN
   backup FILE, restore FILE  save and restore app data (passkeys, accounts)
   reset                      erase its keys and app data
   doctor                     check that everything works
@@ -348,6 +349,28 @@ def cmd_computers(tf, a):
         print(OUT.dim("This computer isn't one of them: tiffin pair"))
 
 
+def cmd_passkeys(tf, a):
+    if a.action == "pin":
+        done = tf.set_pin()
+        tf.ui.ok(f"PIN {done}. Browsers ask for it when you sign in with a passkey.")
+        return
+    if a.action == "remove":
+        if not a.site:
+            raise TiffinError("Which one?", "tiffin passkeys remove SITE [USER]")
+        p = tf.find_passkey(a.site, a.user)
+        tf.remove_passkey(p)
+        tf.ui.ok(f"Passkey for {p['user']} at {p['site']} removed")
+        return
+    keys, (stored, room) = tf.passkeys()
+    if a.json:
+        return dump({"passkeys": keys, "stored": stored, "room": room})
+    if keys:
+        print(table([(p["site"], p["user"], p["name"]) for p in keys], ("SITE", "USER", "NAME")))
+    else:
+        print("No passkeys yet. Websites make one when you choose to sign in with a passkey.")
+    print(OUT.dim(f"{stored} stored, room for {room} more"))
+
+
 def cmd_reset(tf, a):
     tf.reset()
     tf.ui.ok("Erased. Unplug the Dabao and plug it back in, then: tiffin setup")
@@ -466,6 +489,10 @@ def parser():
     s = cmd("computers", cmd_computers, "the computers paired with the Dabao")
     s.add_argument("action", nargs="?", choices=["list", "unpair"], default="list")
     s.add_argument("key", nargs="?", help="the start of a computer's key, or: this")
+    s = cmd("passkeys", cmd_passkeys, "the passkeys on the Dabao, and the security key's PIN")
+    s.add_argument("action", nargs="?", choices=["list", "remove", "pin"], default="list")
+    s.add_argument("site", nargs="?", help="remove: the website, as listed")
+    s.add_argument("user", nargs="?", help="remove: the user, if the site has several")
     cmd("reset", cmd_reset, "erase the Dabao's keys and all app data")
     s = cmd("backup", cmd_backup, "save all app data, encrypted for this Dabao")
     s.add_argument("file")

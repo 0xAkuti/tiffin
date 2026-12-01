@@ -14,7 +14,7 @@ import time
 
 import tiffinlib
 
-from . import __version__, appcli, sources
+from . import __version__, appcli, passkeys, sources
 from .errors import Cancelled, TiffinError
 from .package import ADAPTERS, Package, PackageError, host_tool_line, open_host_part
 from .state import Home, public_key
@@ -26,7 +26,7 @@ UDEV_RULE = ('# Dabao boards running Tiffin: the logged-in user may use them (ti
              'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="6197", TAG+="uaccess"\n')
 # names an app's commands can't take: tiffin's own commands (cli.py keeps this in step)
 RESERVED = {"list", "search", "info", "install", "update", "remove", "stop", "sync", "setup", "reset", "backup",
-            "restore", "doctor", "pair", "computers", "index", "run", "tui", "dev", "help", "version"}
+            "restore", "doctor", "pair", "computers", "index", "run", "tui", "dev", "help", "version", "passkeys"}
 # how the device's keys were made (`tiffinlib.ORIGINS`), for people
 KEYS_TEXT = {0: "Not set up", 2: "Recovery phrase", 3: "Recovery phrase", 4: "No recovery phrase"}
 PLACE_TEXT = {"kept": "Installed", "ram": "Until restart", "firmware": "Built in"}
@@ -92,6 +92,8 @@ class Tiffin:
         self.ui = ui or UI()
         self._spec = transport
         self._t = None
+        self._sk = None  # the security key session (passkeys)
+        self.fido_device = None  # tests: a function returning a fido2 CtapDevice
 
     # --- the device ---
 
@@ -429,6 +431,79 @@ class Tiffin:
         for a in hit:
             self.call(tiffinlib.unload_app, a["pid"])
         return hit
+
+    # --- passkeys: the Security key app's PIN and passkeys (passkeys.py, docs/fido.md) ---
+
+    def security_key(self):
+        """The session with the security key (the running app with the `fido` permission)."""
+        if self._sk is None or self._sk.lost:
+            fido = dict(tiffinlib.PERMS)["fido"]
+            if not any(a["permissions"] & fido for a in self.call(tiffinlib.device_apps)):
+                raise TiffinError("The Security key app isn't running on the Dabao", "tiffin list")
+            dev = self.fido_device() if self.fido_device else passkeys.open_device(self.t.resolve())
+            self._sk = passkeys.SecurityKey(dev)
+        return self._sk
+
+    def passkey_status(self):
+        """{'pin': bool, 'tries': int or None, 'min_pin': int}."""
+        return self.security_key().status()
+
+    def _unlock(self):
+        sk = self.security_key()
+        if sk.unlocked():
+            return sk
+        st = sk.status()
+        if not st["pin"]:
+            raise TiffinError("Set a PIN first: passkeys are shown only to someone who knows it",
+                              "tiffin passkeys pin")
+        pin = self.ui.ask("PIN of the security key", secret=True)
+        if not pin:
+            raise Cancelled()
+        sk.unlock(pin)
+        return sk
+
+    def passkeys(self):
+        """([{'site', 'user', 'name', 'id'}], (stored, room left)); asks for the PIN once per session."""
+        return self._unlock().passkeys()
+
+    def find_passkey(self, site, user=None):
+        found = [p for p in self.passkeys()[0] if p["site"] == site and (user is None or p["user"] == user)]
+        if not found:
+            raise TiffinError(f"No passkey for {site}" + (f" and {user}" if user else ""), "tiffin passkeys")
+        if len(found) > 1:
+            raise TiffinError(f"{len(found)} passkeys for {site}: say which user",
+                              ", ".join(p["user"] for p in found))
+        return found[0]
+
+    def remove_passkey(self, p):
+        """Removes the passkey `p` (from `passkeys()`) after asking."""
+        if not self.ui.confirm(f"Remove the passkey for {p['user']} at {p['site']}? "
+                               "You can't sign in there with it any more.", danger=True):
+            raise Cancelled()
+        self._unlock().remove(p["id"])
+
+    def set_pin(self):
+        """Sets the security key's first PIN, or changes it. Returns 'set' or 'changed'."""
+        sk = self.security_key()
+        st = sk.status()
+        old = None
+        if st["pin"]:
+            old = self.ui.ask("Current PIN", secret=True)
+            if not old:
+                raise Cancelled()
+        new = self.ui.ask(f"New PIN (at least {st['min_pin']} characters)", secret=True)
+        if not new:
+            raise Cancelled()
+        problem = passkeys.pin_problem(new)
+        if problem:
+            raise TiffinError(problem)
+        if self.ui.ask("New PIN again", secret=True) != new:
+            raise TiffinError("The two PINs differ; nothing was changed")
+        if old is None:
+            sk.set_pin(new)
+            return "set"
+        sk.change_pin(old, new)
+        return "changed"
 
     # --- an app's commands (docs/app-commands.md) ---
 
