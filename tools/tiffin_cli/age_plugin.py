@@ -2,13 +2,17 @@
 # SPDX-License-Identifier: Apache-2.0
 """age-plugin-tiffin: decrypt age files with the X25519 identity held by a Dabao (docs/age.md).
 
-Senders need no plugin: the device's recipient is a normal `age1...` X25519 recipient. To
-decrypt, age runs this plugin, which hands each X25519 stanza to the device. The device opens
-the stanza and returns only the 16-byte file key; the private key never leaves it.
+Senders need no plugin: the device's recipients are a normal `age1...` X25519 recipient and,
+for files that must stay secret against future quantum computers, an `age1pq1...` post-quantum
+recipient (ML-KEM-768 + X25519, age v1.3). To decrypt, age runs this plugin, which hands each
+X25519 or mlkem768x25519 stanza to the device. The device opens the stanza and returns only the
+16-byte file key; the private keys never leave it. One identity file serves both.
 
-    age-plugin-tiffin --identity > tiffin.txt     # ask the device; prints identity and recipient
+    age-plugin-tiffin --identity > tiffin.txt     # ask the device; prints identity and recipients
     age -r age1... -o file.age file          # anyone encrypts, plain age
+    age -r age1pq1... -o file.age file       # post-quantum (age v1.3 or later)
     age -d -i tiffin.txt file.age > file        # age runs this plugin to decrypt
+    age-plugin-tiffin --pq-recipient            # just the post-quantum recipient
 
 Installed with the tiffin CLI as `age-plugin-tiffin` (age finds plugins on PATH). It talks to the
 device's age app (`io.github.0xakuti.tiffin.age`) through the USB router; it finds the Dabao plugged into
@@ -102,7 +106,8 @@ def recipient_key(s):
 # --- Transport to the device: USB router frames (docs/usb-router.md) ---
 
 APP_ID = "io.github.0xakuti.tiffin.age"
-OP_RECIPIENT, OP_UNWRAP = 1, 2
+OP_RECIPIENT, OP_UNWRAP, OP_PQ_RECIPIENT, OP_PQ_UNWRAP = 1, 2, 3, 4
+PQ_PK_LEN, PQ_ENC_LEN = 1216, 1120
 ST_OK, ST_NOT_MINE = 0, 1
 ST_NAMES = {3: "NoKey", 4: "BadInput"}
 
@@ -125,7 +130,23 @@ class Device:
 
     def unwrap(self, share, body):
         """The file key, or None if the stanza is not for this device."""
-        r = self.request(bytes([OP_UNWRAP]) + share + body)
+        return self._file_key(self.request(bytes([OP_UNWRAP]) + share + body))
+
+    def pq_recipient(self):
+        """(post-quantum public key, app identity) of the age app (app 2.2 and later)."""
+        r = self.request(bytes([OP_PQ_RECIPIENT]))
+        if len(r) != 1 + PQ_PK_LEN + 32 or r[0] != ST_OK:
+            if r and r[0] == 4:
+                raise RuntimeError("the Dabao's age app is too old for post-quantum recipients: tiffin update age")
+            raise RuntimeError(f"device: {ST_NAMES.get(r[0], r[0]) if r else 'empty reply'}")
+        return r[1:1 + PQ_PK_LEN], r[1 + PQ_PK_LEN:]
+
+    def pq_unwrap(self, enc, body):
+        """The file key from an mlkem768x25519 stanza, or None if it is not for this device."""
+        return self._file_key(self.request(bytes([OP_PQ_UNWRAP]) + enc + body))
+
+    @staticmethod
+    def _file_key(r):
         if len(r) == 17 and r[0] == ST_OK:
             return r[1:]
         if r == bytes([ST_NOT_MINE]):
@@ -148,6 +169,15 @@ def b64d(s):
     if "=" in s or "\n" in s:
         raise ValueError("bad base64")
     return base64.b64decode(s + "=" * (-len(s) % 4), validate=True)
+
+
+def b64d_canonical(s, n):
+    """`n` bytes from unpadded base64 that is exactly how age writes them, else None."""
+    try:
+        b = b64d(s)
+    except ValueError:
+        return None
+    return b if len(b) == n and b64e(b) == s else None
 
 
 def b64e(b):
@@ -223,17 +253,16 @@ def identity_v1(inp, out):
 
     for index in sorted(stanzas):
         for pos, (args, body) in enumerate(stanzas[index]):
-            # X25519 stanza: `-> X25519 <share>` with a 32-byte body (age spec)
-            if args[0] != "X25519" or len(args) != 2 or len(body) != 32:
+            # X25519: `-> X25519 <share>`; mlkem768x25519: `-> mlkem768x25519 <enc>`; both with
+            # a 32-byte body (age spec). Others aren't ours; malformed ones are skipped.
+            if args[0] not in ("X25519", "mlkem768x25519") or len(args) != 2 or len(body) != 32:
+                continue
+            pq = args[0] == "mlkem768x25519"
+            arg = b64d_canonical(args[1], PQ_ENC_LEN if pq else 32)
+            if arg is None:
                 continue
             try:
-                share = b64d(args[1])
-            except ValueError:
-                continue
-            if len(share) != 32:
-                continue
-            try:
-                key = dev.unwrap(share, body)
+                key = dev.pq_unwrap(arg, body) if pq else dev.unwrap(arg, body)
             except Exception as e:
                 send(inp, out, ["error", "stanza", str(index), str(pos)], f"Dabao: {e}".encode())
                 break
@@ -272,10 +301,20 @@ def run(args):
         print(f"# created: {time.strftime('%Y-%m-%dT%H:%M:%S%z')}")
         print(f"# app: {APP_ID}@{app_identity.hex()}")
         print(f"# recipient: {recipient}")
+        try:
+            pq = bech32_encode("age1pq", device().pq_recipient()[0])
+            print(f"# post-quantum recipient: {pq}")
+        except RuntimeError as e:
+            pq = None
+            print(f"age-plugin-tiffin: no post-quantum recipient: {e}", file=sys.stderr)
         print(identity_string(pk, app_identity))
         print(f"Recipient: {recipient}", file=sys.stderr)
+        if pq:
+            print(f"Post-quantum recipient: {pq}", file=sys.stderr)
     elif args == ["--recipient"]:
         print(bech32_encode("age", device().recipient()[0]))
+    elif args == ["--pq-recipient"]:
+        print(bech32_encode("age1pq", device().pq_recipient()[0]))
     else:
         sys.exit(__doc__)
 
