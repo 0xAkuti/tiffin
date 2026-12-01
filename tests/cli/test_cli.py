@@ -310,7 +310,7 @@ class CliTest(unittest.TestCase):
         pkg = make_package(self.tmp / "hello-1.0.0.tfn", self.dev)
         self.assertIn("running until the Dabao restarts", self.tiffin("install", str(pkg), "--ram", "--yes"))
         self.assertFalse((self.home / "owner.key").exists())
-        self.assertEqual(self.device()["store"], [None, None, None])
+        self.assertEqual(self.device()["store"], [None] * 16)
 
     def test_update_replaces_and_downgrade_is_refused(self):
         v1 = make_package(self.tmp / "hello-1.0.0.tfn", self.dev, code=b"v1")
@@ -339,7 +339,7 @@ class CliTest(unittest.TestCase):
         # the last part of the id names it too; flags before the command too
         self.assertIn("Greeter removed", self.tiffin("-y", "remove", "hello"))
         st = self.device()
-        self.assertEqual(st["store"], [None, None, None])
+        self.assertEqual(st["store"], [None] * 16)
         self.assertNotIn("com.example.hello", [a["app_id"] for a in st["apps"]])
         self.assertIn("isn't on the Dabao", self.tiffin("remove", "com.example.hello", "--yes", ok=False))
         self.assertIn("built into the Dabao", self.tiffin("remove", "io.github.0xakuti.tiffin.dabao-console", "--yes", ok=False))
@@ -370,10 +370,11 @@ class CliTest(unittest.TestCase):
         self.assertIn("isn't paired", self.tiffin("backup", str(self.tmp / "x"), ok=False))
 
     def test_store_full(self):
-        for i in range(3):
+        # sixteen entries at most (small apps: entries are the limit, not pages)
+        for i in range(16):
             self.tiffin("install", str(make_package(self.tmp / f"a{i}.tfn", self.dev, app_id=f"com.example.a{i}")), "--yes")
-        pkg = make_package(self.tmp / "a3.tfn", self.dev, app_id="com.example.a3")
-        self.assertIn("No room: the Dabao keeps 3 apps", self.tiffin("install", str(pkg), "--yes", ok=False))
+        pkg = make_package(self.tmp / "a16.tfn", self.dev, app_id="com.example.a16")
+        self.assertIn("No room on the Dabao for this app", self.tiffin("install", str(pkg), "--yes", ok=False))
 
     # --- sources ---
 

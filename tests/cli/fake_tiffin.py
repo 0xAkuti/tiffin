@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Stands in for `tools/board frame|frames` with a Dabao running Tiffin: the router's app table, the app
 manager (upload, start, unload) and the owner-signed app store, with the device's checks
-(manifest and owner signatures, code hash, system permissions, rollback, three slots). State
+(manifest and owner signatures, code hash, system permissions, rollback, room in the store). State
 lives in $FAKE_STATE (JSON) between calls. Apps answer op 1 with b"\\0hello".
 
 Device setup and app data backup (keystore `setup.rs`, `backup.rs`) too: every setup, reset and
@@ -28,12 +28,21 @@ DATA_LEN, CHUNK = 0x10000, 1024
 INITIAL_DATA = (b"TFND" + bytes(range(256)) * 2)[:DATA_LEN // 2].ljust(DATA_LEN, b"\0")
 
 
+# the store (keystore appstore.rs, format 3): directory entries, and pages after the directory
+STORE_ENTRIES, STORE_PAGES = 16, 188
+
+
+def store_pages(n):
+    """Pages an entry takes: a header page, then up to a page of padding and its bytes."""
+    return 1 + (4095 + n + 4095) // 4096
+
+
 def load():
     try:
         with open(os.environ["FAKE_STATE"]) as fh:
             return json.load(fh)
     except FileNotFoundError:
-        return {"apps": FIRMWARE, "upload": "", "owners": [], "challenge": None, "store": [None, None, None],
+        return {"apps": FIRMWARE, "upload": "", "owners": [], "challenge": None, "store": [None] * STORE_ENTRIES,
                 "master": None, "origin": 0, "setup": None, "pending": None, "data": INITIAL_DATA.hex(),
                 "export": None, "import": None}
 
@@ -294,12 +303,18 @@ def router(st, p):
             return store_err(11)
         st["owners"].remove(key.hex())
         return b"\x00"
-    if op == 0x17:
-        return b"\x00" + "".join(
-            f"{i} {s['app_id']} {s['version']} {s['identity']} {s['dev']} {s['image_len']} {s['host_len']}\n"
-            for i, s in enumerate(st["store"]) if s).encode()
+    if op == 0x17:  # as usb-bao1x manager.rs: from a slot on, "+" when more didn't fit
+        text = ""
+        for i, s in enumerate(st["store"]):
+            if s and i >= (body[0] if body else 0):
+                line = f"{i} {s['app_id']} {s['version']} {s['identity']} {s['dev']} {s['image_len']} {s['host_len']}\n"
+                if 1 + len(text) + len(line) + 2 > 2048:
+                    text += "+\n"
+                    break
+                text += line
+        return b"\x00" + text.encode()
     if op == 0x26:  # read a stored app's bytes (image, then host part)
-        s = st["store"][body[0]] if body[0] < 3 else None
+        s = st["store"][body[0]] if body[0] < len(st["store"]) else None
         if s is None:
             return store_err(11)
         off = struct.unpack("<I", body[1:5])[0]
@@ -324,7 +339,8 @@ def router(st, p):
             if old and st["store"][old[0]]["version"] > m["version"]:
                 return store_err(5)
             free = [i for i, s in enumerate(st["store"]) if s is None]
-            if not free:
+            used = sum(store_pages(s["image_len"] + s["host_len"]) for i, s in enumerate(st["store"]) if s and i not in old)
+            if not free or used + store_pages(len(up)) > STORE_PAGES:
                 return store_err(6)
             st["store"][free[0]] = {"app_id": m["app_id"], "version": m["version"], "identity": m["identity"].hex(),
                                     "dev": m["dev"].hex(), "image": up.hex(), "manifest": man.hex(),

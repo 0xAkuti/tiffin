@@ -371,7 +371,7 @@ MGR_PERSIST, MGR_CHALLENGE, MGR_FORGET, MGR_STORE_LIST, MGR_PAIR, MGR_OWNER = 0x
 MGR_UNPAIR, MGR_STORE_READ = 0x25, 0x26
 STORE_STATUS = {1: "this computer isn't paired with the Dabao", 2: "no computer is paired with the Dabao yet",
                 3: "already paired", 4: "the Dabao refused the app (its signature doesn't check out)",
-                5: "a newer version is installed", 6: "no room: the Dabao keeps 3 apps (remove one first)",
+                5: "a newer version is installed", 6: "no room on the Dabao for this app (remove one first)",
                 7: "bad request", 8: "out of order; try again", 9: "the upload was damaged; try again",
                 10: "the Dabao's storage failed", 11: "not installed", 12: "the Dabao is already set up",
                 13: "the words didn't match; nothing was changed", 14: "the Dabao isn't set up yet",
@@ -444,15 +444,19 @@ def forget_app(transport, identity, sign):
 def stored_apps(transport):
     """List of dicts: slot, app_id, version, identity (bytes), dev_pubkey (bytes), dev_key
     (prefix hex), bytes (image), host_bytes."""
-    text = _store(transport, bytes([MGR_STORE_LIST])).decode("ascii", "replace")
-    out = []
-    for line in text.splitlines():
-        f = line.split(" ")
-        if len(f) == 7:
-            out.append({"slot": int(f[0]), "app_id": f[1], "version": int(f[2]), "identity": bytes.fromhex(f[3]),
-                        "dev_pubkey": bytes.fromhex(f[4]), "dev_key": f[4][:16], "bytes": int(f[5]),
-                        "host_bytes": int(f[6])})
-    return out
+    out, first = [], 0
+    while True:
+        # a reply that didn't fit in one frame ends with "+": ask again after the last slot
+        lines = _store(transport, bytes([MGR_STORE_LIST, first])).decode("ascii", "replace").splitlines()
+        for line in lines:
+            f = line.split(" ")
+            if len(f) == 7:
+                out.append({"slot": int(f[0]), "app_id": f[1], "version": int(f[2]), "identity": bytes.fromhex(f[3]),
+                            "dev_pubkey": bytes.fromhex(f[4]), "dev_key": f[4][:16], "bytes": int(f[5]),
+                            "host_bytes": int(f[6])})
+        if not lines or lines[-1] != "+" or not out or out[-1]["slot"] + 1 <= first:
+            return out
+        first = out[-1]["slot"] + 1
 
 
 def stored_host_part(transport, entry):
