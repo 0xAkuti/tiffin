@@ -110,6 +110,9 @@ APP_ID = "io.github.0xakuti.tiffin.age"
 OP_RECIPIENT, OP_UNWRAP, OP_PQ_RECIPIENT, OP_PQ_UNWRAP = 1, 2, 3, 4
 PQ_PK_LEN, PQ_ENC_LEN = 1216, 1120
 ST_OK, ST_NOT_MINE = 0, 1
+# how a file key was approved (app 2.4 and later): a tap, a hold that opened a touch window, the
+# open window (docs/touch.md)
+HOW_TOUCH, HOW_OPENED, HOW_WINDOW = 0, 1, 2
 ST_NAMES = {3: "NoKey", 4: "BadInput", 5: "nobody touched the Dabao", 6: "refused on the Dabao"}
 
 
@@ -130,8 +133,18 @@ class Device:
         return r[1:33], r[33:]
 
     def unwrap(self, share, body):
-        """The file key, or None if the stanza is not for this device."""
+        """(file key, how it was approved, seconds left in the touch window), or None if the
+        stanza is not for this device."""
         return self._file_key(self.request(bytes([OP_UNWRAP]) + share + body))
+
+    def window_left(self, identity):
+        """Seconds left in the age app's touch window, or None (none open, or not known)."""
+        try:
+            apps = tiffinlib.device_apps(self.transport)
+        except Exception:
+            return None
+        prefix = identity[:8].hex()
+        return next((a["touch_left"] for a in apps if a["identity"] == prefix and a["touch_left"]), None)
 
     def pq_recipient(self):
         """(post-quantum public key, app identity) of the age app (app 2.2 and later)."""
@@ -149,7 +162,9 @@ class Device:
     @staticmethod
     def _file_key(r):
         if len(r) == 17 and r[0] == ST_OK:
-            return r[1:]
+            return r[1:], HOW_TOUCH, 0
+        if len(r) == 20 and r[0] == ST_OK:
+            return r[1:17], r[17], int.from_bytes(r[18:20], "little")
         if r == bytes([ST_NOT_MINE]):
             return None
         raise RuntimeError(f"device: {ST_NAMES.get(r[0], r[0]) if r else 'empty reply'}")
@@ -265,17 +280,28 @@ def identity_v1(inp, out):
                 continue
             if not asked:
                 # age shows this while the device waits (it asks only if the stanza is its own)
-                send(inp, out, ["msg"], b"Touch the Dabao to decrypt (double tap to refuse)")
+                send(inp, out, ["msg"], touch_message(dev.window_left(app_identity)))
                 asked = True
             try:
-                key = dev.pq_unwrap(arg, body) if pq else dev.unwrap(arg, body)
+                got = dev.pq_unwrap(arg, body) if pq else dev.unwrap(arg, body)
             except Exception as e:
                 send(inp, out, ["error", "stanza", str(index), str(pos)], f"Dabao: {e}".encode())
                 break
-            if key is not None:
+            if got is not None:
+                key, how, _ = got
                 send(inp, out, ["file-key", str(index)], key)
+                if how == HOW_OPENED:
+                    send(inp, out, ["msg"], b"Unlocked for 5 minutes: more files decrypt without a touch (tiffin lock ends it)")
                 break
     write_stanza(out, ["done"])
+
+
+def touch_message(left):
+    """What age shows before a decryption: `left` seconds of an open touch window, or None."""
+    if left:
+        mins = f"{(left + 59) // 60} more min" if left > 60 else f"{left} more s"
+        return f"The Dabao is unlocked for age ({mins}; tiffin lock ends it)".encode()
+    return b"Touch the Dabao to decrypt (hold 2 s: no more touches for 5 minutes; double tap refuses)"
 
 
 def recipient_v1(inp, out):

@@ -99,8 +99,8 @@ def run_plugin(identity, files, touch="press"):
         return _run_plugin(identity, files)
 
 
-def _run_plugin(identity, files):
-    env = dict(os.environ, TIFFIN_TRANSPORT=transport())
+def _run_plugin(identity, files, msgs=None, env_extra=None):
+    env = dict(os.environ, TIFFIN_TRANSPORT=transport(), **(env_extra or {}))
     p = subprocess.Popen([sys.executable, str(PLUGIN), "--age-plugin=identity-v1"], stdin=subprocess.PIPE,
                          stdout=subprocess.PIPE, text=True, env=env)
     plugin.write_stanza(p.stdin, ["add-identity", identity])
@@ -116,6 +116,8 @@ def _run_plugin(identity, files):
             break
         if args[0] != "msg":  # messages for the person (touch the Dabao): age shows them
             cmds.append((args, body))
+        elif msgs is not None:
+            msgs.append(body.decode())
         plugin.write_stanza(p.stdin, ["ok"])
     p.stdin.close()
     p.stdout.close()
@@ -207,6 +209,25 @@ class AgePlugin(unittest.TestCase):
         a, b = os.urandom(16), os.urandom(16)
         cmds = run_plugin(self.identity, [[x25519_stanza(self.pk, a)], [x25519_stanza(self.pk, b)]])
         self.assertEqual(cmds, [(["file-key", "0"], a), (["file-key", "1"], b)])
+
+    @unittest.skipIf(LIVE, "fake device only")
+    def test_a_hold_opens_a_window(self):
+        # app 2.4 answers how a file key was approved; a hold (1) opened a window
+        a, b, msgs = os.urandom(16), os.urandom(16), []
+        cmds = _run_plugin(self.identity, [[x25519_stanza(self.pk, a)], [x25519_stanza(self.pk, b)]], msgs,
+                           {"FAKE_AGE_HOW": "1 300"})
+        self.assertEqual(cmds, [(["file-key", "0"], a), (["file-key", "1"], b)])
+        self.assertIn("hold 2 s", msgs[0])
+        self.assertIn("Unlocked for 5 minutes", msgs[1])
+        # the window covered it (2): no message after
+        msgs = []
+        _run_plugin(self.identity, [[x25519_stanza(self.pk, a)]], msgs, {"FAKE_AGE_HOW": "2 200"})
+        self.assertEqual(len(msgs), 1)
+
+    def test_touch_message(self):
+        self.assertIn(b"Touch the Dabao", plugin.touch_message(None))
+        self.assertIn(b"4 more min", plugin.touch_message(200))
+        self.assertIn(b"30 more s", plugin.touch_message(30))
 
     def test_not_for_this_device(self):
         other = raw(X25519PrivateKey.generate().public_key())

@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Stands in for `tools/board frame` with a Dabao running tiffin-age: answers USB router
 frames for `io.github.0xakuti.tiffin.age` like the device does (`board frame`), with a fixed test key."""
+import os
 import struct
 import sys
 import zlib
@@ -30,9 +31,15 @@ def answer(payload):
             return b"\x04"  # the key service refuses low-order shares: BadInput
         wrap = HKDF(SHA256(), 32, share + PK, b"age-encryption.org/v1/X25519").derive(shared)
         try:
-            return b"\x00" + ChaCha20Poly1305(wrap).decrypt(b"\0" * 12, body, None)
+            key = ChaCha20Poly1305(wrap).decrypt(b"\0" * 12, body, None)
         except InvalidTag:
             return b"\x01"
+        # app 2.4: how it was approved and the window's seconds left (FAKE_AGE_HOW="1 300")
+        how = os.environ.get("FAKE_AGE_HOW")
+        if how:
+            h, left = map(int, how.split())
+            return b"\x00" + key + bytes([h]) + left.to_bytes(2, "little")
+        return b"\x00" + key
     return b"\x04"
 
 
