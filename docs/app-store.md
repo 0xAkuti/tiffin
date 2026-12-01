@@ -75,7 +75,7 @@ service's reserved range, which `AppKeyOp` refuses to every caller).
 SHA-512(key)`.
 
 **App manager ops** (`usb-bao1x` `manager.rs`): `0x18` pair (key; touch, hold), `0x25` unpair
-(key, signature), `0x26` read a stored host part (place, offset; up to 3 KiB a call), and the
+(key, signature), `0x26` read a stored host part (place, offset; up to 1 KiB a call), and the
 store list (per place: app id, version, identity, developer key, image and host part sizes).
 
 **Boot.** Three seconds after usb-bao1x starts, the app manager reads every valid place from

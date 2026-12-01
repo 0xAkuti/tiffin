@@ -254,10 +254,12 @@ class CliTest(unittest.TestCase):
         self.assertIn("Hello: ready", self.tiffin("sync"))
 
     def test_another_computer_learns_installed_apps_from_the_device(self):
-        self.tiffin("install", str(self.notes_pkg()), "--yes")
+        # a host part read in several frames
+        errors = dict(NOTES_CLI["errors"], **{str(i): f"error number {i} of a long table" for i in range(8, 120)})
+        self.tiffin("install", str(self.notes_pkg(cli=dict(NOTES_CLI, errors=errors))), "--yes")
         self.tiffin("notes", "add", "a", "b")
         stored = [x for x in self.device()["store"] if x][0]
-        self.assertGreater(stored["host_len"], 64)  # host.sig + host.json kept with the app
+        self.assertGreater(stored["host_len"], 4096)  # host.sig + host.json kept with the app
         # another computer: nothing set up, no package files
         self.env["TIFFIN_HOME"] = str(self.tmp / "home2")
         self.assertIn("a       |   1|text", self.tiffin("notes", "list"))

@@ -378,6 +378,7 @@ STORE_STATUS = {1: "this computer isn't paired with the Dabao", 2: "no computer 
                 15: "this backup belongs to another Dabao, or is damaged"}
 OWNER_PERSIST, OWNER_REMOVE, OWNER_SETUP, OWNER_RESET, OWNER_BACKUP, OWNER_RESTORE, OWNER_UNPAIR = 1, 2, 3, 4, 5, 6, 7
 MAX_HOST_PART = 8192
+STORE_READ_MAX = 1024  # bytes one MGR_STORE_READ answers (a frame takes 2048)
 
 
 def owner_message(op, challenge, digest):
@@ -458,7 +459,7 @@ def stored_host_part(transport, entry):
     """The host part the device keeps with a stored app (bytes; empty if none)."""
     out = b""
     off, end = entry["bytes"], entry["bytes"] + min(entry["host_bytes"], MAX_HOST_PART)
-    reqs = [(ROUTER, bytes([MGR_STORE_READ, entry["slot"]]) + struct.pack("<I", o)) for o in range(off, end, 3072)]
+    reqs = [(ROUTER, bytes([MGR_STORE_READ, entry["slot"]]) + struct.pack("<I", o)) for o in range(off, end, STORE_READ_MAX)]
     for r in transport.request_many(reqs) if reqs else []:
         if not r or r[0] != 0:
             raise RuntimeError("couldn't read the app's details from the Dabao")

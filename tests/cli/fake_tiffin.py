@@ -303,7 +303,7 @@ def router(st, p):
         if s is None:
             return store_err(11)
         off = struct.unpack("<I", body[1:5])[0]
-        return b"\x00" + bytes.fromhex(s["image"])[off:off + 3072]
+        return b"\x00" + bytes.fromhex(s["image"])[off:off + 1024]
     if op in (0x14, 0x16):
         if not st["owners"]:
             return store_err(2)
@@ -382,6 +382,9 @@ def notes(st, p):
     return b"\x01"
 
 
+MAX_PAYLOAD = 2048  # tiffin-frames
+
+
 def frame(kind, seq, payload):
     body = b"BF" + bytes([1, kind]) + struct.pack("<IBBH", seq, 0, 0, len(payload)) + payload
     return body + struct.pack("<I", zlib.crc32(body))
@@ -398,6 +401,8 @@ def main():
         payload = data[i + 12 + tlen:i + 12 + tlen + plen]
         i += 12 + tlen + plen + 4
         kind, reply = handle(st, target, payload)
+        # the device answers `toolarge` (a reply this big is a bug on its side)
+        assert len(reply) <= MAX_PAYLOAD, f"a {len(reply)}-byte reply doesn't fit in a frame"
         print("FRAME " + frame(kind, seq, reply).hex())
         n += 1
     save(st)
