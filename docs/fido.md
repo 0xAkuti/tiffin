@@ -57,8 +57,19 @@ several, the browser shows them all (`getNextAssertion`). Names go only to a ver
 Attestation is `packed` self attestation, signed by the credential's own key. No device-wide
 attestation key links a user's accounts. The signature counter is always 0, which WebAuthn
 treats as "no counter", so a second device set up with the same recovery words isn't flagged as
-a clone. When the device has recovery words (`docs/recovery.md`), credentials carry the flags
-BE and BS (backup eligible, backed up); with `--no-words` they are device-bound.
+a clone.
+
+**Device-bound.** Credentials never carry the flags BE and BS (backup eligible, backed up),
+even when the device's keys come from recovery words (`docs/recovery.md`): sites show them as
+device-bound passkeys or security keys, not synced passkeys, and sites that accept only
+device-bound credentials take them. The words still bring the keys back on another Dabao; the
+flags only say how the credential is presented. (WebAuthn doesn't let BE change for a
+credential, so this is fixed, not a setting.)
+
+**No quiet lookups.** A sign-in without a credential list finds a site's passkeys only with a
+touch or the PIN. Without either (`up=false` and no PIN), it answers `NO_CREDENTIALS`, so a
+program on the computer can't check which sites the device has passkeys for. With a credential
+list, the silent check browsers use still works.
 
 ## PIN
 

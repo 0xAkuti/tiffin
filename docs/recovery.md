@@ -89,12 +89,8 @@ keep records until someone runs `tiffin setup`. The device no longer makes a mas
 use.
 
 Apps learn how the keys were made from `whoami` (byte 204, SDK `Identity::device_origin`,
-`device_has_recovery_words()`). The FIDO app reports its credentials as **backup eligible and
-backed up** (authenticator data flags BE and BS) when the device has recovery words: a device set
-up with the same words signs for them too. It reads this before each request, so a setup while
-it runs is picked up, and it can't change while credentials exist (only a reset changes it, and
-a reset ends them all). Some sites only accept device-bound keys and refuse such credentials;
-`--no-words` keeps them device-bound.
+`device_has_recovery_words()`). The FIDO app's credentials are device-bound either way (no
+flags BE and BS, `docs/fido.md`), although a device set up with the same words signs for them too.
 
 ## What the words bring back, and what not
 
