@@ -16,6 +16,7 @@ sys.path.insert(0, str(HERE.parent / "cli"))
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey  # noqa: E402
 from textual.widgets import Button, DataTable, Input, ListView, Static  # noqa: E402
 
+from sim_fido import SIM, SimDevice  # noqa: E402
 from test_cli import FAKE, NOTES_CLI, make_package  # noqa: E402
 from tiffin_cli.ops import Tiffin  # noqa: E402
 from tiffin_cli.tui import screens  # noqa: E402
@@ -154,6 +155,50 @@ class TuiTest(unittest.IsolatedAsyncioTestCase):
             await self.settle(pilot)
             self.assertEqual(view.rows, [])
             self.assertTrue(self.app.main.query_one("#pair").display)  # not paired here
+
+    async def answer(self, pilot, text):
+        ask = await self.wait_for(pilot, screens.Ask)
+        ask.query_one(Input).value = text
+        await self.click(pilot, "#ok")
+        for _ in range(100):  # the next question is a new dialog
+            if self.app.screen is not ask:
+                return
+            await pilot.pause(0.05)
+
+    @unittest.skipUnless(SIM, "set TIFFIN_FIDO_SIM to the FIDO simulator (and have fido2)")
+    async def test_passkeys_on_the_security_key_screen(self):
+        key = make_package(self.tmp / "key.tfn", self.dev, app_id="com.example.key", perms=3 | 8,
+                           title="Security key", adapter="browser")
+        Tiffin(str(self.tmp / "other"), Quiet(yes=True), f"board:{FAKE}").install(str(key))
+        sim = SimDevice()
+        self.addCleanup(sim.close)
+        sim.add_passkey("a.example", "ada")
+        sim.add_passkey("b.example", "bob")
+        self.app.tf.fido_device = lambda: sim
+        async with self.app.run_test(size=(120, 45)) as pilot:
+            await self.settle(pilot)
+            view = await self.open_card(pilot, "Security key")
+            await self.settle(pilot)
+            self.assertIn("No PIN yet", self.text(view, "#pk-status"))
+            self.assertFalse(view.query_one("#pk-show").display)
+            await self.click(pilot, "#pk-pin")
+            await self.answer(pilot, "1234")
+            await self.answer(pilot, "1234")
+            await self.settle(pilot)
+            self.assertIn("PIN set (8 tries left)", self.text(view, "#pk-status"))
+            self.assertEqual(str(view.query_one("#pk-pin", Button).label), "Change PIN")
+            await self.click(pilot, "#pk-show")
+            await self.answer(pilot, "1234")
+            await self.settle(pilot)
+            t = view.query_one("#pk-rows", DataTable)
+            self.assertEqual([str(t.get_row_at(i)[0]) for i in range(t.row_count)], ["a.example", "b.example"])
+            t.move_cursor(row=1)
+            await self.click(pilot, "#pk-remove")
+            confirm = await self.wait_for(pilot, screens.Confirm)
+            self.assertIn("bob at b.example", confirm.question)
+            await self.click(pilot, "#yes")
+            await self.settle(pilot)
+            self.assertEqual([str(t.get_row_at(i)[0]) for i in range(t.row_count)], ["a.example"])
 
 
 if __name__ == "__main__":

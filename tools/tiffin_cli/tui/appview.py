@@ -73,6 +73,16 @@ class AppScreen(Screen):
                 yield RichLog(id="output", wrap=True, markup=False, highlight=False)
             else:
                 yield Static(a.get("use") or "This app has nothing to show on this computer.", id="use", classes="card")
+            if self.is_security_key:
+                yield Static("Passkeys", classes="section")
+                yield Static("", id="pk-status", classes="hint")
+                with Horizontal(classes="bar"):
+                    yield Button(compact=True, label="Show passkeys", id="pk-show", variant="primary")
+                    yield Button(compact=True, label="Set PIN", id="pk-pin")
+                    yield Button(compact=True, label="Remove", id="pk-remove", variant="error")
+                yield DataTable(id="pk-rows", cursor_type="row", zebra_stripes=True)
+                yield Static("No passkeys yet. Websites make one when you choose to sign in with a passkey.",
+                             id="pk-empty", classes="hint")
             with Collapsible(title="Details", collapsed=True):
                 perms = "; ".join(tiffinlib.PERM_HELP.get(n, n) for n in tiffinlib.perm_names(a["permissions"]))
                 mem = f"{a['ram'] // 1024} KiB" + (f" of {a['ram_limit'] // 1024} KiB" if a.get("ram_limit") else "") \
@@ -87,11 +97,23 @@ class AppScreen(Screen):
                     yield Button(compact=True, label="Remove app", id="remove", variant="error")
         yield Footer()
 
+    @property
+    def is_security_key(self):
+        return bool(self.info.get("permissions", 0) & dict(tiffinlib.PERMS)["fido"])
+
     def label_of(self, name):
         c = self.command(name) or {}
         return c.get("label") or name.capitalize()
 
     def on_mount(self):
+        if self.is_security_key:
+            t = self.query_one("#pk-rows", DataTable)
+            t.add_columns("Site", "User", "Name")
+            t.display = False
+            self.query_one("#pk-empty").display = False
+            self.query_one("#pk-remove").display = False
+            self.passkeys = []
+            self.pk_status()
         screen = self.host.get("screen")
         if screen:
             t = self.query_one("#rows", DataTable)
@@ -201,6 +223,44 @@ class AppScreen(Screen):
         self.app.copy_to_clipboard(code)
         self.notify(f"Copied {code}")
 
+    # --- passkeys (the security key's PIN and passkeys) ---
+
+    def pk_status(self):
+        self.app.op("security key", self.tf.passkey_status, then=self.got_pk_status, refresh=False)
+
+    def got_pk_status(self, st):
+        if st is None:
+            return
+        if st["pin"]:
+            text = f"PIN set ({st['tries']} tries left). Browsers ask for it when you sign in with a passkey."
+        else:
+            text = "No PIN yet. Set one: passkeys are shown only to someone who knows it."
+        self.query_one("#pk-status", Static).update(text)
+        self.query_one("#pk-pin", Button).label = "Change PIN" if st["pin"] else "Set PIN"
+        self.query_one("#pk-show").display = st["pin"]
+
+    def got_passkeys(self, result):
+        if result is None:
+            return
+        self.passkeys, (stored, room) = result
+        t = self.query_one("#pk-rows", DataTable)
+        t.clear()
+        for p in self.passkeys:
+            t.add_row(p["site"], p["user"], p["name"], key=p["id"])
+        t.display = bool(self.passkeys)
+        self.query_one("#pk-empty").display = not self.passkeys
+        self.query_one("#pk-remove").display = bool(self.passkeys)
+        self.query_one("#pk-show", Button).label = "Reload"
+        self.notify(f"{stored} passkeys, room for {room} more", timeout=4)
+
+    def show_passkeys(self):
+        self.app.op("passkeys", self.tf.passkeys, then=self.got_passkeys, refresh=False)
+
+    def pin_done(self, done):
+        if done:
+            self.notify(f"PIN {done}")
+        self.pk_status()
+
     # --- buttons ---
 
     @on(Button.Pressed)
@@ -227,6 +287,17 @@ class AppScreen(Screen):
             self.app.push_screen(screens.Confirm(question, danger=True, yes=act.get("label") or "OK"),
                                  lambda yes: yes and self.run(act.get("label", act["command"]), act["command"],
                                                               {act["arg"]: str(row[screen["key"]])}, self.done))
+        elif b == "pk-show":
+            self.show_passkeys()
+        elif b == "pk-pin":
+            self.app.op("PIN", self.tf.set_pin, then=self.pin_done, refresh=False)
+        elif b == "pk-remove":
+            t = self.query_one("#pk-rows", DataTable)
+            if not self.passkeys or t.cursor_row is None or t.cursor_row >= len(self.passkeys):
+                self.notify("Select a passkey first", severity="warning")
+                return
+            self.app.op("remove passkey", self.tf.remove_passkey, self.passkeys[t.cursor_row],
+                        then=lambda r: (self.notify("Passkey removed"), self.show_passkeys()), refresh=False)
         elif b and b.startswith("cmd-"):
             self.open_command(b[4:])
         elif b == "update":
