@@ -235,14 +235,17 @@ def cmd_install(tf, a):
 
 
 def app_id_of(tf, name):
-    """An app id from what people type: an id, an app's command name, or its title."""
+    """An app id from what people type: an id, an app's command name, its title, or the last part
+    of its id (`age` for io.github.0xakuti.tiffin.age) when only one app has it."""
     found = tf.app_by_command(name)[0]
     if found:
         return found
-    for app_id, rec in tf.home.installed().items():
+    installed = tf.home.installed()
+    for app_id, rec in installed.items():
         if (rec.get("host") or {}).get("title", "").lower() == name.lower():
             return app_id
-    return name
+    last = [app_id for app_id in installed if app_id.rsplit(".", 1)[-1].lower() == name.lower()]
+    return last[0] if len(last) == 1 else name
 
 
 def cmd_update(tf, a):

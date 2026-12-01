@@ -335,8 +335,9 @@ class CliTest(unittest.TestCase):
         self.assertIn("system permissions", self.tiffin("install", str(pkg), "--yes", ok=False))
 
     def test_remove(self):
-        self.tiffin("install", str(make_package(self.tmp / "a.tfn", self.dev)), "--yes")
-        self.assertIn("removed", self.tiffin("-y", "remove", "com.example.hello"))  # flags before the command too
+        self.tiffin("install", str(make_package(self.tmp / "a.tfn", self.dev, title="Greeter")), "--yes")
+        # the last part of the id names it too; flags before the command too
+        self.assertIn("Greeter removed", self.tiffin("-y", "remove", "hello"))
         st = self.device()
         self.assertEqual(st["store"], [None, None, None])
         self.assertNotIn("com.example.hello", [a["app_id"] for a in st["apps"]])
