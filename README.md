@@ -36,6 +36,7 @@ Make an app: `cargo install --git https://github.com/0xAkuti/tiffin-sdk cargo-ti
 | `docs/app-data.md` | small sealed records apps keep on the device |
 | `docs/recovery.md` | `tiffin setup`: the device's keys, recovery words shown once or imported; app data backups |
 | `docs/age.md`, `docs/totp.md`, `docs/fido.md` | the apps: age, TOTP, the FIDO2 security key |
+| `docs/ssh.md` | SSH logins and git commit signing with the security key |
 | `docs/malicious-app.md` | a malicious app against the isolation: 21 attacks stopped |
 | `docs/day1.md` | what the xous-core source says about isolation on this chip |
 | `docs/BUILD.md` | building the firmware, pins, Tiffin's patches to xous-core |
