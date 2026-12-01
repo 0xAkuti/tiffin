@@ -1,0 +1,88 @@
+# Ethereum: the Dabao as a Ledger
+
+The `eth` app (tiffin-apps `apps/eth`, `io.github.0xakuti.tiffin.eth`) holds an Ethereum account and
+speaks **Ledger's Ethereum app protocol**. With firmware built with `ledger-compat`, the Dabao shows
+up with Ledger's USB ids and a Ledger-style HID interface. Wallets that support a Ledger then
+use it without knowing it's a Dabao: MetaMask, Rabby, Ambire, Frame, Foundry (`cast --ledger`).
+Every signature waits for a touch; a double tap refuses ("rejected on the device").
+
+```sh
+tools/xous-build dabao dabao-console --no-timestamp --kernel-feature debug-proc --feature usb-bao1x/ledger-compat
+tools/board flash-build                          # or flash the three UF2s locally
+tiffin install tiffin-eth-1.0.0.tfn
+# MetaMask / Rabby: add a hardware wallet, choose Ledger, pick "Tiffin Dabao (Ledger-compatible)"
+cast wallet address --ledger                     # the account at m/44'/60'/0'/0/0
+cast send --ledger --rpc-url $RPC 0x... --value 0.01ether   # touch the Dabao
+```
+
+On Linux the browser and `cast` need access to the device: Ledger's udev rules (`2c97`), or
+`tiffin doctor --udev-rule` for the Dabao's own ids.
+
+## What it answers
+
+| APDU | Command | Here |
+| --- | --- | --- |
+| `B0 01` | app name and version | "Ethereum" 1.9.18 |
+| `E0 06` | configuration | blind signing allowed, 1.9.18 |
+| `E0 02` | address of a BIP 32 path | P1 01 ("verify on device") waits for a touch |
+| `E0 04` | sign a transaction (RLP in 255-byte chunks) | legacy, EIP-2930, EIP-1559; a touch |
+| `E0 08` | sign a personal message | a touch |
+| `E0 0C` P2 00 | sign EIP-712 from the domain and message hashes | a touch |
+| `E0 0A 12 14 16 22 26-3A` | token, plugin, NFT, name and network information for clear signing | accepted, ignored (no screen) |
+| others (full EIP-712, ETH 2, privacy) | | `6D00`, not supported |
+
+- **Version 1.9.18** is just below the version (1.9.19) where wallets stream whole EIP-712
+  messages to the device; below it they send the two hashes.
+- **`v`** is as Ledger encodes it: the parity for typed transactions; for legacy ones the low
+  byte of `chainId * 2 + 35 + parity` (Ledger's client restores the full value), or 27 + parity
+  without a chain id; 27 + parity for messages. Signatures are RFC 6979 with low `s`, so for the
+  same key they are byte for byte a Ledger's.
+- **The HID framing**: 64-byte reports with channel, tag 5, sequence and the APDU length. Replies
+  go back on the request's channel (WebHID picks a random one).
+- **Over USB router frames** too, one APDU per frame (`usb-frames`), on any firmware: tests and
+  tools reach the same code without the Ledger interface.
+
+## Keys
+
+BIP 32 along the path the wallet asks for (`m/44'/60'/0'/0/n`, Ledger Live's `m/44'/60'/n'/0/0`,
+anything up to 10 steps), from a 64-byte seed: the key service's X25519 key for purpose `eth`,
+agreed with a fixed point, then HKDF-SHA512. The account is this app's on this device, the same
+at every start, and the device's recovery words bring it back. It is **not** the account the same
+words give in another wallet: the recovery words make the device's master secret, and apps only
+ever get keys derived for them.
+
+## The firmware side
+
+Built with usb-bao1x `ledger-compat` (off by default):
+
+- USB ids `2c97:5011` (Ledger, a Nano S Plus product id: wallets read the model from the high
+  byte), manufacturer "Ledger", product "Tiffin Dabao (Ledger-compatible)".
+- Interfaces: 0 the Ledger-compatible HID interface (usage page `0xFFA0`, as a Ledger: some hosts
+  look for interface 0), 1 Tiffin frames, 2 FIDO, 3 the console. The USB controller gets a fifth
+  endpoint pair for it (bao1x-hal `usb-extra-endpoints`; 8 endpoint slots become 10).
+- Reports go to the one running app with the `ledger-hid` permission, like the FIDO interface
+  (`fido.rs` `HidPort`). Without the feature the interface isn't there and `ledger_recv` answers
+  `Denied`; the app then serves frames only.
+- The bridge knows the build: `2c97:5011` counts as Xous, the udev rules name its interfaces
+  (`/dev/dabao-ledger` too), and the `ledger` verb sends one APDU in Ledger's framing.
+
+## Tests
+
+- `tiffin-ledger-eth` (13): BIP 32 test vector 1; the "abandon ... about" address every wallet
+  derives; EIP-155's example signature (same r and s); legacy, large chain id, no chain id,
+  EIP-1559 in chunks; messages; EIP-712; refusals; bad input; HID framing; EIP-55 vectors.
+- `tests/eth` (9): **Ledger's own client** (`@ledgerhq/hw-app-eth`, with the HID framing of
+  `@ledgerhq/hw-transport-webhid` on a random channel) against the simulator (`eth_sim`), checked
+  with **eth-account**: the address matches the mnemonic, personal and EIP-712 signatures recover
+  to it, and four transactions (legacy chain 1, legacy Sepolia, EIP-1559 with 768 bytes of
+  calldata, EIP-2930) come back as signed transactions eth-account attributes to it; with the
+  touch refused every signature is `6985`.
+- The bridge's `ledger` verb (4 gate tests).
+
+Not yet tried on the board, in a browser or with `cast` (the board host is offline).
+
+## Not supported
+
+- Full EIP-712 (the struct definitions and values streamed to the device), EIP-7702
+  authorizations, ETH 2 keys, privacy operations, the generic clear-signing flow (app 1.13+).
+- Showing anything: a touch approves what the wallet sent.
