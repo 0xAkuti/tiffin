@@ -13,8 +13,7 @@ console's `press`; one CTAPHID message per `tools/board fido` call):
     TIFFIN_FIDO_BOARD=tools/board uv run --no-project --with pytest --with fido2 \\
         python -m pytest -v tests/fido
 
-TIFFIN_FIDO_BACKED_UP=1: the board has recovery words, so credentials must carry the flags BE
-and BS (otherwise neither). On the board nothing is reset: the tests delete the passkeys they make, and if the device has
+Credentials are device-bound: never the flags BE or BS. On the board nothing is reset: the tests delete the passkeys they make, and if the device has
 no PIN yet they set TIFFIN_FIDO_PIN (default 4321). A device with another PIN skips the PIN
 tests after one wrong try (8 allowed; the next right PIN restores them).
 """
@@ -31,8 +30,6 @@ import pytest
 BOARD = os.environ.get("TIFFIN_FIDO_BOARD")
 SIM = os.environ.get("TIFFIN_FIDO_SIM")
 PIN = os.environ.get("TIFFIN_FIDO_PIN", "4321")
-# the device has recovery words (docs/recovery.md): credentials carry BE and BS
-BACKED_UP = os.environ.get("TIFFIN_FIDO_BACKED_UP") == "1"
 pytestmark = pytest.mark.skipif(
     not (BOARD or SIM), reason="set TIFFIN_FIDO_SIM=path/to/sim or TIFFIN_FIDO_BOARD=tools/board"
 )
@@ -262,14 +259,13 @@ def test_security_key_ceremony(dev):
     cred = auth.credential_data
     assert cred.aaguid.hex() == "abab1c57c060444c9356e6d16be6966c"
     assert len(cred.credential_id) == 49 and cred.credential_id[0] == 2
-    backup = 0x18 if BACKED_UP else 0  # BE | BS
-    assert auth.flags & 0x18 == backup
+    assert auth.flags & 0x18 == 0, "device-bound: no BE, no BS"
 
     opts, state = s.authenticate_begin([cred], user_verification=UserVerificationRequirement.DISCOURAGED)
     dev.touch()
     result = c.get_assertion(opts.public_key)
     s.authenticate_complete(state, [cred], result.get_response(0))
-    assert result.get_response(0).response.authenticator_data.flags & 0x18 == backup
+    assert result.get_response(0).response.authenticator_data.flags & 0x18 == 0
 
 
 def test_silent_probe_and_other_sites(ctap, dev):
@@ -328,6 +324,12 @@ def test_passkey_ceremony(dev, ctap, pin):
     r = result.get_response(0)
     s.authenticate_complete(state, [cred], r)
     assert r.response.user_handle == b"passkey-user"
+    assert r.response.authenticator_data.flags & 0x18 == 0, "device-bound"
+    # a program can't check quietly (no touch, no PIN) whether the site has a passkey here
+    t = time.monotonic()
+    with pytest.raises(CtapError) as e:
+        ctap.get_assertion(TEST_RP, os.urandom(32), options={"up": False})
+    assert e.value.code == CtapError.ERR.NO_CREDENTIALS and time.monotonic() - t < 10
     delete_test_passkeys(ctap, pin)
 
 
