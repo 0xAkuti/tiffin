@@ -268,6 +268,65 @@ def test_security_key_ceremony(dev):
     assert result.get_response(0).response.authenticator_data.flags & 0x18 == 0
 
 
+def _ssh_string(b):
+    return struct.pack(">I", len(b)) + b
+
+
+def _ssh_mpint(n):
+    b = n.to_bytes((n.bit_length() + 8) // 8, "big") if n else b""
+    return _ssh_string(b)
+
+
+def test_openssh_ecdsa_sk_key_and_git_signature(dev, ctap, tmp_path):
+    """What `ssh-keygen -t ecdsa-sk` and `ssh-keygen -Y sign` (git's SSH signing, and the same
+    signature an SSH server checks at login) ask of a security key, done here over CTAP the
+    way OpenSSH's sk-usbhid does it, and checked by OpenSSH itself (`ssh-keygen -Y verify`)."""
+    import base64
+    import hashlib
+
+    from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
+
+    keygen = shutil.which("ssh-keygen")
+    if not keygen:
+        pytest.skip("no ssh-keygen")
+    app = b"ssh:"
+    # enroll: application "ssh:", user id 32 zero bytes named "openssh", ES256, not resident
+    dev.touch()
+    att = ctap.make_credential(hashlib.sha256(os.urandom(32)).digest(), {"id": "ssh:"},
+                               {"id": bytes(32), "name": "openssh"}, ES256)
+    cred = att.auth_data.credential_data
+    q = b"\x04" + cred.public_key[-2] + cred.public_key[-3]
+    key = (_ssh_string(b"sk-ecdsa-sha2-nistp256@openssh.com") + _ssh_string(b"nistp256") + _ssh_string(q)
+           + _ssh_string(app))
+
+    # sign as `ssh-keygen -Y sign -n git` does: the security key signs SHA-256 of the SSHSIG data
+    message = b"tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\n\nsigned by a Dabao\n"
+    signed = (b"SSHSIG" + _ssh_string(b"git") + _ssh_string(b"") + _ssh_string(b"sha512")
+              + _ssh_string(hashlib.sha512(message).digest()))
+    dev.touch()
+    a = ctap.get_assertion("ssh:", hashlib.sha256(signed).digest(),
+                           [{"type": "public-key", "id": cred.credential_id}])
+    assert a.auth_data.flags & 0x01, "user present"
+    r, s_ = decode_dss_signature(a.signature)
+    sig = (_ssh_string(b"sk-ecdsa-sha2-nistp256@openssh.com") + _ssh_string(_ssh_mpint(r) + _ssh_mpint(s_))
+           + bytes([a.auth_data.flags]) + struct.pack(">I", a.auth_data.counter))
+    blob = (b"SSHSIG" + struct.pack(">I", 1) + _ssh_string(key) + _ssh_string(b"git") + _ssh_string(b"")
+            + _ssh_string(b"sha512") + _ssh_string(sig))
+    b64 = base64.b64encode(blob).decode()
+    armored = "-----BEGIN SSH SIGNATURE-----\n" + "\n".join(b64[i:i + 70] for i in range(0, len(b64), 70))
+    (tmp_path / "msg.sig").write_text(armored + "\n-----END SSH SIGNATURE-----\n")
+    (tmp_path / "allowed").write_text("dev@example.com sk-ecdsa-sha2-nistp256@openssh.com "
+                                      + base64.b64encode(key).decode() + "\n")
+
+    def verify(data):
+        return subprocess.run([keygen, "-Y", "verify", "-f", str(tmp_path / "allowed"), "-I", "dev@example.com",
+                               "-n", "git", "-s", str(tmp_path / "msg.sig")], input=data, capture_output=True)
+    ok = verify(message)
+    assert ok.returncode == 0, ok.stderr.decode() + ok.stdout.decode()
+    assert b"Good" in ok.stdout + ok.stderr
+    assert verify(message + b"x").returncode != 0, "OpenSSH must refuse another message"
+
+
 def test_silent_probe_and_other_sites(ctap, dev):
     dev.touch()
     att = ctap.make_credential(os.urandom(32), RP, USER, ES256)
