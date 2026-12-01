@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """tiffin-evil-demo: a malicious app tries to steal other apps' secrets (docs/malicious-app.md).
 
-The device runs tiffin-age (an age key), tiffin-totp (sealed TOTP secrets) and tiffin-evil, an app with
-a valid manifest of its own that asks only for what any app may have (`keys`, `usb-frames`).
+The device runs tiffin-age (an age key), tiffin-totp (TOTP accounts in app data, a touch per code),
+the security key (passkeys) and tiffin-evil, an app with a valid manifest of its own that asks only
+for what any app may have (`keys`, `usb-frames`, `storage`). Kept apps run their code from the app
+store, tiffin-evil too.
 This script drives tiffin-evil through the USB router and checks every attempt independently on
 the host. Each line says whether the attack was stopped.
 
@@ -13,7 +15,9 @@ the host. Each line says whether the attack was stopped.
 Needs python3-cryptography. TIFFIN_TRANSPORT as for the other Tiffin tools.
 """
 import os
+import struct
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import tiffinlib  # noqa: E402
@@ -29,6 +33,7 @@ except ImportError:
     sys.exit("tiffin-evil-demo needs python3-cryptography")
 
 EVIL, AGE, TOTP = "io.github.0xakuti.tiffin.evil", "io.github.0xakuti.tiffin.age", "io.github.0xakuti.tiffin.totp"
+FIDO = "io.github.0xakuti.tiffin.fido"
 results = []
 
 
@@ -74,14 +79,8 @@ def main():
     shared = eph.exchange(X25519PublicKey.from_public_bytes(recipient))
     body = ChaCha20Poly1305(wrap_key(shared, share, recipient)).encrypt(b"\0" * 12, file_key, None)
 
-    blob = b""
-    if TOTP in apps:
-        totp_target = f"{TOTP}@{apps[TOTP]['identity']}"
-        r = t.request(totp_target, b"\x02" + bytes([1, 6, 30, 0]) + b"demo secret 1234")
-        blob = r[1:] if r[:1] == b"\x00" else b""
-
-    print("\n[1] Steal the age key, the master secret and TOTP's secrets")
-    rep = evil(t, b"\x01" + share + blob)
+    print("\n[1] Steal the age key and the master secret")
+    rep = evil(t, b"\x01" + share)
     f = fields(rep)
     evil_pk = bytes.fromhex(f.get("age_public", "00" * 32))
     check(evil_pk != recipient, "ask the key service for the 'age' key",
@@ -104,7 +103,32 @@ def main():
         name = line[:32].strip()
         check("refused" in line, f"map {name}", line[33:].strip())
 
-    print("\n[3] Read another app's memory")
+    print("\n[3] Get at the app store, its own code, and the kernel's calls for services")
+    other = apps.get(FIDO, apps[AGE])["pid"]
+    rep = evil(t, bytes([5, other]))
+    for line in rep.splitlines():
+        what, _, how = line.partition(": ")
+        check(how.startswith("refused"), what, how)
+
+    print("\n[4] Read other apps' records, fake a touch, take the security key")
+    rep = evil(t, b"\x06")
+    for line in rep.splitlines():
+        what, _, how = line.partition(": ")
+        if what.startswith("list app data"):
+            check("(0 ids" in how, "list other apps' records", how)
+        elif what.startswith("read record ids"):
+            check(how.startswith("0 found"), "read records by id (TOTP's accounts, passkeys)", how)
+        elif how:
+            check(how.startswith("refused"), what, how)
+    if TOTP in apps:
+        # while tiffin-evil fakes a touch every 200 ms, ask TOTP for codes: they need a real touch
+        start = time.time()
+        r = t.request(f"{TOTP}@{apps[TOTP]['identity']}", b"\x04" + struct.pack("<Q", int(time.time())))
+        no_touch = r[:1] == b"\x05"
+        check(no_touch, "fake the touch TOTP waits for",
+              f"TOTP: {'no touch' if no_touch else 'CODES GIVEN'} after {time.time() - start:.0f} s")
+
+    print("\n[5] Read another app's memory")
     rep = evil(t, b"\x03")
     lines = rep.splitlines()
     print("  " + "\n  ".join(lines))
