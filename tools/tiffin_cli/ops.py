@@ -23,7 +23,9 @@ from .ui import UI
 STORE_PLACES = 3
 MAX_COMPUTERS = 4
 UDEV_RULE = ('# Dabao boards running Tiffin: the logged-in user may use them (tiffin CLI and app host tools)\n'
-             'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="6197", TAG+="uaccess"\n')
+             'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="6197", TAG+="uaccess"\n'
+             '# firmware built with ledger-compat (docs/eth.md): Ledger\'s ids; wallets reach it as a Ledger\n'
+             'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="2c97", ATTRS{idProduct}=="5011", TAG+="uaccess"\n')
 # names an app's commands can't take: tiffin's own commands (cli.py keeps this in step)
 RESERVED = {"list", "lock", "search", "info", "install", "update", "remove", "stop", "sync", "setup", "reset", "backup",
             "restore", "doctor", "pair", "computers", "index", "run", "tui", "dev", "help", "version", "passkeys",

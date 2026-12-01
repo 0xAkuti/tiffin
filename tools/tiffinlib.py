@@ -58,6 +58,7 @@ def frame_find(buf, seq):
 
 
 VENDOR_ID, PRODUCT_ID = 0x1D50, 0x6197  # Xous on a Dabao (bootloader: 0x6196)
+LEDGER_COMPAT_IDS = (0x2C97, 0x5011)  # Xous built with ledger-compat (docs/eth.md): frames are interface 1
 USAGE_PAGE = 0xFF42  # the Tiffin frames interface (vendor-defined HID)
 DESCRIPTOR_PREFIX = bytes.fromhex("0642ff0901")  # Usage Page 0xFF42, Usage 1
 SYSFS_HIDRAW = "/sys/class/hidraw"
@@ -84,8 +85,10 @@ def find_devices(sysfs=SYSFS_HIDRAW):
         import hid
     except ImportError:
         raise NoDevice("finding the device on this system needs hidapi: pip install hidapi")
-    return ["usb:" + d["path"].hex() for d in hid.enumerate(VENDOR_ID, PRODUCT_ID)
-            if d.get("usage_page") == USAGE_PAGE or (not d.get("usage_page") and d.get("interface_number") == 0)]
+    found = ["usb:" + d["path"].hex() for d in hid.enumerate(VENDOR_ID, PRODUCT_ID)
+             if d.get("usage_page") == USAGE_PAGE or (not d.get("usage_page") and d.get("interface_number") == 0)]
+    return found + ["usb:" + d["path"].hex() for d in hid.enumerate(*LEDGER_COMPAT_IDS)
+                    if d.get("usage_page") == USAGE_PAGE or (not d.get("usage_page") and d.get("interface_number") == 1)]
 
 
 class _HidrawConn:
@@ -302,7 +305,7 @@ WHY = {"exited": "exited", "crashed": "crashed", "out-of-ram": "ran out of RAM",
 # --- manifests (libs/tiffin-manifest) ---
 
 MANIFEST_LEN = 240
-PERMS = [("keys", 1), ("usb-frames", 2), ("user-presence", 4), ("fido", 8), ("storage", 16),
+PERMS = [("keys", 1), ("usb-frames", 2), ("user-presence", 4), ("fido", 8), ("storage", 16), ("ledger-hid", 32),
          ("host-console", 1 << 8), ("reset", 1 << 9), ("keystore-admin", 1 << 10)]
 # what each permission means to an owner deciding whether to install
 PERM_HELP = {  # what each permission lets an app do, for people deciding whether to install it
@@ -311,6 +314,7 @@ PERM_HELP = {  # what each permission lets an app do, for people deciding whethe
     "user-presence": "ask you to touch the Dabao",
     "fido": "act as a security key for websites",
     "storage": "keep data on the Dabao (only it can read it)",
+    "ledger-hid": "answer wallets as a Ledger (firmware built with ledger-compat)",
     "host-console": "the console (built-in apps only)",
     "reset": "restart the Dabao (built-in apps only)",
     "keystore-admin": "raw key access (built-in apps only)",
