@@ -255,15 +255,20 @@ class Transport:
         return out
 
 
-def device_apps(transport, stopped=None):
+def device_apps(transport, stopped=None, info=None):
     """The router's app table: list of dicts (pid, status, app_id, version, permissions,
     identity and dev key hex prefixes, runtime: loaded by the app manager, ram: bytes held,
     ram_limit: bytes or None, ram_peak: the most it held, bytes or None). Apps that ended by themselves go into `stopped` if given (dicts:
-    app_id, version, why, ram, code, identity, restart_in: seconds or None)."""
+    app_id, version, why, ram, code, identity, restart_in: seconds or None). `info`, if given, gets
+    "room": the RAM a new app could be given now (bytes), when the device says."""
     text = transport.request(ROUTER, b"apps").decode("ascii", "replace")
     apps = []
     for line in text.splitlines():
         f = line.split(" ")
+        if f[:2] == ["-", "room"] and len(f) == 3:
+            if info is not None:
+                info["room"] = int(f[2])
+            continue
         if f[:2] == ["-", "stopped"] and len(f) == 9:
             if stopped is not None:
                 stopped.append({"app_id": f[2], "version": int(f[3]), "why": f[4], "ram": int(f[5]),

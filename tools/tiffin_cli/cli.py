@@ -181,6 +181,8 @@ def cmd_list(tf, a):
             print(table(rows, ["APP", "VERSION", "STATUS", "MEMORY"]))
         else:
             print("No apps yet: tiffin search, then tiffin install NAME")
+    if s.ram_room is not None:
+        print(OUT.dim(f"Room for more apps: {s.ram_room // 1024} KiB of RAM"))
     if not s.origin:
         print(OUT.yellow("The Dabao isn't set up yet: tiffin setup"))
     elif not s.paired:

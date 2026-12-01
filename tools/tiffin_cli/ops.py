@@ -66,6 +66,7 @@ class Snapshot:
     stopped: list         # apps that ended by themselves
     stored_idle: list     # installed but not running
     stored_count: int
+    ram_room: object      # RAM a new app could be given now (bytes), None if the device doesn't say
     computers: list       # paired computers' keys (hex)
     this_computer: str    # this computer's key (hex), '' if it has none
     paired: bool          # this computer is one of them
@@ -126,8 +127,8 @@ class Tiffin:
             raise TiffinError(_cap(e))
 
     def snapshot(self):
-        stopped = []
-        apps = self.call(tiffinlib.device_apps, stopped)
+        stopped, info = [], {}
+        apps = self.call(tiffinlib.device_apps, stopped, info)
         stored = self.call(tiffinlib.stored_apps)
         owners = [k.hex() for k in self.call(tiffinlib.owners)]
         origin = self.call(tiffinlib.setup_status)
@@ -167,7 +168,7 @@ class Tiffin:
                          "title": (rec.get("host") or {}).get("title") or fallback_title(s["app_id"])})
         mine = self.my_key()
         return Snapshot(apps=apps, stopped=[s for s in stopped if s["identity"] not in running], stored_idle=idle,
-                        stored_count=len(stored), computers=owners, this_computer=mine, paired=mine in owners,
+                        stored_count=len(stored), ram_room=info.get("room"), computers=owners, this_computer=mine, paired=mine in owners,
                         origin=origin, keys_text=KEYS_TEXT.get(origin, str(origin)), transport=self.t.resolve())
 
     @staticmethod
