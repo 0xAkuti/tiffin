@@ -36,12 +36,14 @@ A source is a `.tfn` file, an https URL, `github:OWNER/REPO[@TAG][#APP]` (a GitH
 | `reset`, `backup FILE`, `restore FILE` | erase keys and app data; save and put back app data |
 | `doctor [--udev-rule]` | what this computer and the device need, with fixes |
 | `pair`, `computers [unpair KEY\|this]` | pair this computer (a 2-second hold of PB1); list or unpair paired computers |
+| `passkeys [remove SITE [USER] \| pin]` | the Security key app's passkeys (site, user, name; asks for its PIN), remove one, set or change the PIN (below) |
 | `index [list\|add\|remove URL]` | app indexes |
 | `tui` | the full-screen interface |
 | `dev send TARGET HEX`, `dev package NAME` | developers: one raw frame; a signed package of a demo app from the xous-core build |
 
 Every command: `-y/--yes` answers yes to every question (scripts), `--json` prints data (`list`,
-`search`, `info`, `doctor`, `setup status`), `COMMAND --help`. Errors go to stderr with a hint
+`search`, `info`, `doctor`, `setup status`, `passkeys`), `COMMAND --help`. Without a terminal,
+a question that wants text (a PIN) reads a line from stdin. Errors go to stderr with a hint
 and exit status 1 (2 for usage errors). Colours follow the terminal and `NO_COLOR`.
 
 ## The TUI
@@ -58,7 +60,10 @@ An app's screen comes from its `host.json`: an app that declares a `screen`
 (`docs/app-commands.md`) gets a table of its rows, its main action (for Authenticator, Show
 codes with a countdown; Enter copies a code), a form to add a row, and actions on the selected
 row with a confirmation. An app with commands only gets them as buttons with forms; one used
-through an adapter (a browser, `age`) says how. Details (version, memory, what it can do),
+through an adapter (a browser, `age`) says how. The Security key app's screen (the app with the
+`fido` permission) also has Passkeys: whether a PIN is set and how many tries are left, Set
+PIN or Change PIN, Show passkeys (asks for the PIN once per session), and Remove with a
+confirmation. Details (version, memory, what it can do),
 Update, Stop and Remove app are folded away.
 
 The top line says whether the Dabao is connected and whether it is set up, and what is going
@@ -80,6 +85,7 @@ dialogs. Keys: `r` refresh, `q` quit, `Esc` back.
 | `cli.py` | argparse commands and the terminal UI |
 | `tui/` | the Textual app (`app.py`), an app's screen (`appview.py`), dialogs and the file picker (`screens.py`), and the UI bridge from worker threads (`bridge.py`) |
 | `appcli.py`, `package.py`, `sources.py`, `bip39.py` | declared commands, packages, sources and indexes, BIP39 |
+| `passkeys.py` | the security key's passkeys and PIN: CTAP 2.1 credential management and client PIN with python-fido2, over the FIDO interface (or the bridge's `fido` verb) |
 | `devpkg.py` | `tiffin dev package` |
 
 `tools/tiffinlib.py` is the protocol: transports, frames, the app manager, store, setup and
@@ -93,6 +99,10 @@ usage page. Linux gives hidraw nodes to root only by default; `tiffin doctor` pr
 one-line udev rule that lets the logged-in user use the device (`TAG+="uaccess"`).
 `TIFFIN_TRANSPORT` overrides: `hid:/dev/hidrawN`, `usb:<hidapi path>`, or
 `board:/path/to/tools/board` (the development bridge).
+
+`tiffin passkeys` talks to the Security key app the way a browser does, over the Dabao's FIDO
+interface: python-fido2 lists FIDO devices and the CLI takes the one with `1d50:6197` (the
+same udev rule covers it); with `board:` it goes through the bridge's `fido` verb.
 
 ## Install
 
@@ -151,10 +161,16 @@ access to its sealed data.
   sync`, adapters. Also device setup (import, prefixes, bad checksum, a generated phrase stored
   only once confirmed, reset, signatures, single-use sessions), app data backup and restore,
   and BIP39 test vectors.
+- `TIFFIN_FIDO_SIM=…/examples/sim python3 -m unittest tests/cli/test_passkeys.py` (needs fido2;
+  skipped without the simulator) runs `tiffin passkeys` against the FIDO app's CTAP stack on
+  this computer: no app, no PIN, setting a PIN (too short, typed differently), listing (PIN
+  asked once), a wrong PIN and the tries left, which passkey to remove, saying no, changing the
+  PIN, and the CLI's output.
 - `python3 -m unittest discover -s tests/tui` (needs textual) drives the TUI headless against
   the same fake: install from a file through the file picker, the preview and pairing; an
   app's screen (add a row through its form, remove it after a confirmation); setup with your
-  phrase; Check everything; and a second computer seeing an app installed elsewhere.
+  phrase; Check everything; a second computer seeing an app installed elsewhere; and with
+  `TIFFIN_FIDO_SIM`, the Security key screen (set a PIN, show passkeys, remove one).
 
 ## Board results (2026-11-30, through the bridge)
 
@@ -163,6 +179,7 @@ access to its sealed data.
 | store cleared, firmware with the single manifest format flashed | dabao-console verified; keys kept (recovery words you brought) |
 | `tiffin install` totp, age, fido 2.0.0 | kept, running, computer side set up; `tiffin totp list` shows the account kept since before |
 | `tiffin tui`, headless through the bridge | the four apps in the table; `totp list` through its form returned the account |
+| `tiffin passkeys` (2026-12-01) | list (empty, then a passkey a test made), a wrong PIN (7 tries left, restored by the right one), remove, change the PIN and back |
 
 ## Limits
 

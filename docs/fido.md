@@ -81,8 +81,10 @@ checks it. CTAP 2.1 client PIN, protocols 2 and 1:
 ## Managing passkeys
 
 Credential management (CTAP 2.1, and the 2.1 preview command): list sites and passkeys, rename a
-passkey's user, delete one. Chrome: Settings, Privacy and security, Security, Manage security keys,
-Sign-in data. It needs the PIN.
+passkey's user, delete one. It needs the PIN. `tiffin passkeys` (and the Security key app's
+screen in `tiffin tui`) lists them, removes one, and sets or changes the PIN, as a browser
+does (`docs/tiffin-cli.md`). Chrome: Settings, Privacy and security, Security, Manage security
+keys, Sign-in data.
 
 ## Reset
 
