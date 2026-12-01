@@ -119,8 +119,11 @@ class PasskeyTest(unittest.TestCase):
         # the right PIN restores the tries
         self.tiffin("1234").passkeys()
         self.assertEqual(self.tiffin().passkey_status()["tries"], 8)
+        # a wrong current PIN stops before the new one is asked
+        tf = self.tiffin("0000", "5678", "5678")
         with self.assertRaisesRegex(TiffinError, "Wrong PIN"):
-            self.tiffin("0000", "5678", "5678").set_pin()
+            tf.set_pin()
+        self.assertEqual([q for q, _ in tf.ui.asked], ["Current PIN"])
         self.assertEqual(self.tiffin("1234", "5678", "5678").set_pin(), "changed")
         self.tiffin("5678").passkeys()
         with self.assertRaisesRegex(TiffinError, "Wrong PIN"):

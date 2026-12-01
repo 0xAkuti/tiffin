@@ -491,6 +491,7 @@ class Tiffin:
             old = self.ui.ask("Current PIN", secret=True)
             if not old:
                 raise Cancelled()
+            sk.unlock(old)  # checked now, not after the new PIN was typed twice
         new = self.ui.ask(f"New PIN (at least {st['min_pin']} characters)", secret=True)
         if not new:
             raise Cancelled()
