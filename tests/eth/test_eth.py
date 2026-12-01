@@ -8,19 +8,26 @@ and messages.
         @ledgerhq/hw-transport-webhid
     TIFFIN_ETH_SIM=../tiffin-apps/target/debug/examples/eth_sim NODE_PATH=DIR/node_modules \\
         uv run --no-project --with eth-account --with pytest python -m pytest -v tests/eth
+
+On the board (the eth app installed; touches by the dev console), set TIFFIN_ETH_BOARD=frames
+(any firmware) or TIFFIN_ETH_BOARD=ledger (firmware built with ledger-compat, the gate's `ledger`
+verb) instead of TIFFIN_ETH_SIM. The account is then the device's own: the checks recover every
+signature to the address the device gave.
 """
 
 import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 
 import pytest
 
 SIM = os.environ.get("TIFFIN_ETH_SIM")
-pytestmark = pytest.mark.skipif(not SIM or not shutil.which("node") or not os.environ.get("NODE_PATH"),
-                                reason="set TIFFIN_ETH_SIM and NODE_PATH (see the module docstring)")
+BOARD = os.environ.get("TIFFIN_ETH_BOARD")
+pytestmark = pytest.mark.skipif(not (SIM or BOARD) or not shutil.which("node") or not os.environ.get("NODE_PATH"),
+                                reason="set TIFFIN_ETH_SIM or TIFFIN_ETH_BOARD, and NODE_PATH (see the module docstring)")
 eth_account = pytest.importorskip("eth_account")
 import rlp  # noqa: E402
 from eth_account import Account  # noqa: E402
@@ -81,21 +88,33 @@ def run(presence="yes"):
                "message_hash": typed.body.hex(), "txs": [unsigned(t).hex() for t in TXS],
                "sim_args": ["5eb00bbddcf069084889a8ab9155568165f5c453ccb85e70811aaed6f6da5fc1"
                             "9a5ac40b389cd370d086206dec8aa6c43daea6690f20ad3d8d48b2d2ce9e38e4", pres]}
+        if BOARD:
+            job["apdu_command"] = [sys.executable, os.path.join(HERE, "apdu_bridge.py"), BOARD,
+                                   os.path.join(HERE, "..", "..", "tools", "board"), presence]
         jf = os.path.join(d, "job.json")
         with open(jf, "w") as fh:
             json.dump(job, fh)
-        p = subprocess.run(["node", os.path.join(HERE, "ledgerjs.js"), SIM, jf], capture_output=True, text=True,
-                           timeout=120)
+        p = subprocess.run(["node", os.path.join(HERE, "ledgerjs.js"), SIM or "-", jf], capture_output=True,
+                           text=True, timeout=1200 if BOARD else 120)
         assert p.returncode == 0, p.stderr
         return json.loads(p.stdout)
 
 
 @pytest.fixture(scope="module")
 def results():
-    return run()
+    r = run()
+    global _device_address
+    _device_address = r["address"]["address"]
+    return r
+
+
+_device_address = None
 
 
 def expected_address():
+    if BOARD:
+        # the device's own account: every signature must recover to the address it gave
+        return _device_address
     Account.enable_unaudited_hdwallet_features()
     return Account.from_mnemonic(MNEMONIC, account_path="m/" + PATH).address
 
@@ -129,7 +148,7 @@ def test_transactions(results, i):
     assert Account.recover_transaction(signed(TXS[i], sig)) == expected_address()
 
 
-def test_refused_on_the_device():
+def test_refused_on_the_device(results):
     r = run("no")
     assert r["address"]["address"] == expected_address(), "no touch needed to read an address"
     for k in ("address_confirmed", "personal", "eip712"):

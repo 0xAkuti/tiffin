@@ -3,12 +3,36 @@
 // the simulator (tiffin-apps `eth_sim`). Used by test_eth.py; needs NODE_PATH with those packages.
 //
 //   node ledgerjs.js SIM JOB.json   ->  JSON results on stdout
+//
+// With job.apdu_command (argv of a program reading hex APDU lines and writing hex replies,
+// apdu_bridge.py), the APDUs go there instead: the board through the bridge.
 "use strict";
 const { spawn } = require("child_process");
 const readline = require("readline");
 const Transport = require("@ledgerhq/hw-transport").default;
 const Eth = require("@ledgerhq/hw-app-eth").default;
 const framing = require("@ledgerhq/hw-transport-webhid/lib/hid-framing").default;
+
+class LineTransport extends Transport {
+  constructor(argv) {
+    super();
+    this.proc = spawn(argv[0], argv.slice(1), { stdio: ["pipe", "pipe", "inherit"] });
+    this.lines = [];
+    this.waiters = [];
+    readline.createInterface({ input: this.proc.stdout }).on("line", l => {
+      const w = this.waiters.shift();
+      if (w) w(l); else this.lines.push(l);
+    });
+  }
+  nextLine() {
+    return this.lines.length ? Promise.resolve(this.lines.shift()) : new Promise(r => this.waiters.push(r));
+  }
+  async exchange(apdu) {
+    this.proc.stdin.write(Buffer.from(apdu).toString("hex") + "\n");
+    return Buffer.from(await this.nextLine(), "hex");
+  }
+  async close() { this.proc.stdin.end(); }
+}
 
 class SimTransport extends Transport {
   constructor(sim, args) {
@@ -39,7 +63,7 @@ class SimTransport extends Transport {
 async function main() {
   const [sim, jobFile] = process.argv.slice(2);
   const job = JSON.parse(require("fs").readFileSync(jobFile, "utf8"));
-  const t = new SimTransport(sim, job.sim_args || []);
+  const t = job.apdu_command ? new LineTransport(job.apdu_command) : new SimTransport(sim, job.sim_args || []);
   const eth = new Eth(t);
   const out = {};
   const run = async (name, fn) => {
