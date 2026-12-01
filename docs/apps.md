@@ -88,16 +88,17 @@ computer has seen that developer for that app before.
 | A download host or mirror swaps the package | signatures are checked after download; the host only carries bytes |
 | Someone publishes `io.github.0xakuti.tiffin.totp` with their own key | a different identity (no access to the real app's keys or data); `tiffin` refuses it where the user installed the real one before or an index names the real developer; host tools pin the identity |
 | A malicious index | it can only point to packages; it vouches for a developer key, which must sign the package; a user's own pins win (`--force` to change) |
-| A malicious app | its own identity and keys only, no system permissions; `docs/malicious-app.md` (21 attacks stopped) |
+| A malicious app | its own identity and keys only, no system permissions; `docs/malicious-app.md` (34 attacks stopped) |
 | Rollback to a vulnerable version | refused by the store and the CLI; RAM loads by other host programs are not (revisit 41) |
 | The developer key leaks | the thief can publish updates users accept; rotation isn't possible (identity = key). Keep it offline or in CI secrets only |
 | A pairing key is lost | pair again (a hold on the device) and unpair the lost key from any paired computer |
 | Someone takes the device and pairs their computer | they can install and remove apps, not read other apps' keys or data; erasing and restoring need a hold too |
-| A program on the computer abuses the device | it can load apps until reboot, and talk to apps; apps must treat frames as untrusted input. A touch per load (`user-presence`) is the planned fix |
+| A program on the computer abuses the device | it can load apps until reboot, and talk to apps; apps must treat frames as untrusted input, and ask for a touch for anything that uses a secret (codes, passkeys, decryptions, signatures). A touch per load is planned (revisit 6) |
 
 ## Limits
 
-- Three apps kept per device (252 KiB each; revisit 42), any number more until reboot.
+- Up to 16 apps kept per device in 1244 KiB of store (`docs/app-store.md`); how many run at once
+  depends on RAM (`tiffin list` says how much is left; five or six of Tiffin's apps).
 - No device-side approval (touch) for installs; a paired computer's signature is the approval.
 - Linux finds the device through hidraw (`tiffin doctor` prints the udev rule); macOS and Windows
   use hidapi (installed with the CLI; not yet tried on hardware).

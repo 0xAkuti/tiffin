@@ -9,6 +9,21 @@ without reflashing.
 
 Built for the Dabao Open Hardware Hackathon (deadline 2026-12-15).
 
+What runs on a Dabao today, each app isolated from the others:
+
+- **Security key**: FIDO2 with passkeys and a PIN, for websites, and for SSH logins and git
+  signing (`ecdsa-sk`).
+- **age**: decrypts files, also post-quantum ones (ML-KEM-768 + X25519, age 1.3's `age1pq1`).
+- **Authenticator**: TOTP codes; accounts stay on the device.
+- **SSH key**: an `ssh-ed25519` key behind `tiffin ssh-agent`.
+- **Yours**: the SDK builds, signs and packages an app in its own repository.
+
+Every secret is used only after a touch of the Dabao's touch pad (a BIO core runs the sensor): a
+tap approves, a double tap refuses. Kept apps run their code in place from the on-chip RRAM, so
+five or six run at once in the chip's 2 MiB of RAM. A malicious app with a valid manifest tries 34
+ways to get at the others: all stopped (`docs/malicious-app.md`). What this protects against,
+and what it doesn't: `docs/security.md`.
+
 ## Use
 
 ```sh
@@ -37,7 +52,10 @@ Make an app: `cargo install --git https://github.com/0xAkuti/tiffin-sdk cargo-ti
 | `docs/recovery.md` | `tiffin setup`: the device's keys, recovery words shown once or imported; app data backups |
 | `docs/age.md`, `docs/totp.md`, `docs/fido.md` | the apps: age, TOTP, the FIDO2 security key |
 | `docs/ssh.md` | SSH logins and git commit signing with the security key |
-| `docs/malicious-app.md` | a malicious app against the isolation: 21 attacks stopped |
+| `docs/security.md` | the threat model: what is protected, against whom, and the known gaps |
+| `docs/malicious-app.md` | a malicious app against the isolation: 34 attacks stopped |
+| `docs/ram.md` | RAM limits per app, code run from the store |
+| `docs/demo.md` | the three-minute demo, with the commands |
 | `docs/day1.md` | what the xous-core source says about isolation on this chip |
 | `docs/BUILD.md` | building the firmware, pins, Tiffin's patches to xous-core |
 | `docs/publishing.md` | pushing the repositories |
