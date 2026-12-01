@@ -29,7 +29,8 @@ INITIAL_DATA = (b"TFND" + bytes(range(256)) * 2)[:DATA_LEN // 2].ljust(DATA_LEN,
 
 
 # the store (keystore appstore.rs, format 3): directory entries, and pages after the directory
-STORE_ENTRIES, STORE_PAGES = 16, 188
+# (both ranges together; the fake doesn't split entries between them)
+STORE_ENTRIES, STORE_PAGES = 16, 188 + 122
 
 
 def store_pages(n):

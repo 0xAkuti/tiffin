@@ -39,10 +39,13 @@ computer makes its own key (`$TIFFIN_HOME/owner.key`).
 
 ## How it works
 
-**Storage** (format 3). 756 KiB at `TIFFIN_STORE_START` (`0x6024_2000`), the end of the kernel
-region, below the apps image (`bao1x-api` `offsets/dabao.rs`, `TIFFIN_STORE_RANGES`). The
-loader reserves these pages for the keystore before any process runs; the build refuses a
-kernel image that would reach them. The first page is a directory of up to 16 entries ("TFSE",
+**Storage** (format 3). Two ranges of RRAM (`bao1x-api` `offsets/dabao.rs`,
+`TIFFIN_STORE_RANGES`), 1244 KiB in all: 756 KiB at `TIFFIN_STORE_START` (`0x6024_2000`), the
+end of the kernel region, below the apps image; and 488 KiB at `TIFFIN_STORE2_START`
+(`0x6036_0000`), the top of the apps region, above the firmware apps image, which may take at
+most 384 KiB (`APP_IMAGE_MAX`; the console alone is 305 KiB). The loader reserves both ranges
+for the keystore before any process runs; the build refuses a kernel image or a firmware apps
+image that would reach them. Flashing firmware doesn't touch them. The first page is a directory of up to 16 entries ("TFSE",
 first page, pages); each entry is whole pages: a header page, then the runtime image, then its
 host part. The header (324 bytes): `"TFNS"`, format, image length, host part length,
 SHA-512(manifest ‖ image ‖ host part), the manifest, and `pad`, where the image starts in its
@@ -132,8 +135,10 @@ the store gets that less the pages it maps from there (`docs/ram.md`). fido 2.2.
 
 ## Limits
 
-- **756 KiB, 16 entries.** The kernel has about 170 KB of headroom below the store; more room
-  can come from the top of the apps region, which the firmware bundle doesn't use.
+- **1244 KiB, 16 entries; an entry doesn't span the two ranges.** Fido, totp, age, hello and
+  ramtest take about 700 KiB. The kernel has about 170 KB of headroom below the first range.
+- **The firmware apps image is limited to 384 KiB**: a developer image with the probe and the
+  malicious test app beside the console doesn't fit any more; load those with `tiffin install`.
 - **Apps loaded into RAM are mapped read-write-execute** (`docs/hot-install.md`). Stored apps
   map their read-only pages from the store, but the page where code ends and data begins (and
   everything after it) is in RAM, read-write-execute.

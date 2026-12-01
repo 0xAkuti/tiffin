@@ -25,8 +25,10 @@ tiffin dev package tiffin-evil && tiffin install tiffin-evil.tfn --ram
 ```
 
 The board's firmware has only the dev console: probe and evil take ~128 KiB of RAM all the
-time, room for one more running app. Flashing the second build would put them in the firmware
-too; load them instead.
+time, room for one more running app. They don't fit in the firmware apps image beside the
+console any more (384 KiB, the rest of the apps region is the app store: `docs/app-store.md`),
+so the second build stops at that check after building their ELFs, which is all
+`tiffin dev package` needs. Load them instead.
 
 Apps with an `apps-dabao/<app>/tiffin.app` file are signed with the developer key in
 `.keys/tiffin-dev.key` (create it with `tiffin-sign-app keygen`; never commit it). Without the key
