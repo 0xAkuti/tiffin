@@ -84,7 +84,8 @@ Built with usb-bao1x `ledger-compat` (off by default):
   touch refused every signature is `6985`.
 - The bridge's `ledger` verb (4 gate tests).
 
-Not yet tried on the board, in a browser or with `cast` (the board host is offline).
+On the board (ledger-compat build): `tests/eth` 9/9 over Ledger's framing through the bridge,
+and over frames on the default build. Not yet tried in a browser or with `cast`.
 
 ## Not supported
 
