@@ -46,7 +46,7 @@ def _allowed_url(url):
 def fetch(url, limit=MAX_DOWNLOAD, accept=None):
     if not _allowed_url(url):
         raise SourceError(f"{url}: only https downloads")
-    headers = {"User-Agent": f"tiffin-cli/{__version__}"}
+    headers = {"User-Agent": f"tiffin/{__version__}"}
     if accept:
         headers["Accept"] = accept
     token = os.environ.get("GITHUB_TOKEN")
