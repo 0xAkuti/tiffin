@@ -110,16 +110,18 @@ PB1 is a capacitive touch pad (the BIO captouch driver, on BIO pin 1). Touch the
 finger, or better, a short wire or a bit of foil on it: the waiting request is approved and the
 reply goes straight back, USB stays up, and the browser shows success on the first try.
 
-**Tap to approve, double tap to refuse.** A tap approves when it is let go and no second tap
-follows within 350 ms (a touch held 600 ms approves at once). Two taps refuse: the browser gets
+**Tap PB1 to approve; touch PC1 (or double tap PB1) to refuse.** A tap approves when it is let
+go and no second tap follows within 350 ms (a touch held 600 ms approves at once). A touch of
+the refuse pad, PC1 on the other side of the board, refuses at once, and so do two taps of PB1: the browser gets
 `OPERATION_DENIED` ("the user declined") at once instead of waiting out the timeout. The same
 gestures answer every app that asks for a touch (TOTP codes, age decryptions, SSH signatures)
 and the device's own questions (setup, erase, restore); a hold (pairing, erase) can be refused
 the same way. A hold of an age decryption or an SSH signature also unlocks that app for 5
 minutes, and a double tap with nothing waiting locks again (`touch.md`); the security key
 never uses those windows. The touch sensor runs on a BIO core; `presence.rs` decodes the gestures from its
-samples (unit tests for tap, double tap, long touch, a double tap against a hold, and an old tap
-not refusing a new request).
+samples (unit tests for tap, double tap, long touch, a double tap against a hold, an old tap
+not refusing a new request, and the refuse pad: never approving, beating a tap, locking).
+The PC1 sensor runs on a second BIO core and reports on FIFO2 (PB1's uses FIFO3).
 
 - usb-bao1x starts the sensor the first time an app waits, and calibrates it again when it was
   idle for a minute. It samples every 60 ms while someone waits; two touched samples in a row

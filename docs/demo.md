@@ -4,7 +4,7 @@ What to show, in order, with the commands. Everything runs on a Dabao plugged in
 (the bridge works too, but each request then costs a second or two). Before recording: firmware
 flashed, the computer paired (`tiffin pair`), the device set up (`tiffin setup`), age 1.3+ and
 OpenSSH installed, a TOTP account added, and tiffin-evil packaged (`docs/malicious-app.md`).
-Have a finger near the touch pad (PB1): "touch" below means a tap, "refuse" a double tap.
+Have a finger near the touch pads: "touch" below means a tap of PB1, "refuse" a touch of PC1 (or a double tap of PB1).
 
 ## 0:00 The chip and the idea (20 s)
 

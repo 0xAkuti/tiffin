@@ -12,7 +12,7 @@ quietly collect tomorrow's codes.
 tiffin install totp                                   # the app on the device, its commands here
 tiffin totp add github JBSWY3DPEHPK3PXP              # base32 secret from the service's setup page
 tiffin totp add github                                # the same; asks for the secret, not shown
-tiffin totp code                                      # touch PB1 (double tap: refuse): every account, with seconds left
+tiffin totp code                                      # touch PB1 (PC1 refuses): every account, with seconds left
 tiffin totp code github                               # the same request, one account shown
 tiffin totp list                                      # no touch
 tiffin totp remove github                             # touch PB1

@@ -4,7 +4,7 @@ The `eth` app (tiffin-apps `apps/eth`, `io.github.0xakuti.tiffin.eth`) holds an 
 speaks **Ledger's Ethereum app protocol**. With firmware built with `ledger-compat`, the Dabao shows
 up with Ledger's USB ids and a Ledger-style HID interface. Wallets that support a Ledger then
 use it without knowing it's a Dabao: MetaMask, Rabby, Ambire, Frame, Foundry (`cast --ledger`).
-Every signature waits for a touch; a double tap refuses ("rejected on the device").
+Every signature waits for a touch of PB1; a touch of PC1 (or a double tap of PB1) refuses ("rejected on the device").
 
 ```sh
 tools/xous-build dabao dabao-console --no-timestamp --kernel-feature debug-proc --feature usb-bao1x/ledger-compat
