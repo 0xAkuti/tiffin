@@ -251,6 +251,36 @@ def backup_op(st, op, body):
     return b"\x01"
 
 
+def persist(st, sig, man, up):
+    """Keeps the uploaded app (`up`: image, then host part) in the store, signed by an owner."""
+    if not st["owners"]:
+        return store_err(2)
+    ch, st["challenge"] = st["challenge"], None  # single use
+    if ch is None:
+        return store_err(8)
+    msg = b"tiffin.owner.v1\0\x01" + bytes.fromhex(ch) + hashlib.sha512(man + up).digest()
+    if not owned(st, sig, msg):
+        return store_err(1)
+    m = manifest(man)
+    image_len = st.get("upload_image", len(up))
+    code = hashlib.sha512(b"tiffin.code.v1\0" + up[4:image_len]).digest()
+    if not m["ok"] or m["perms"] & 0xFF00 or code != m["code"]:
+        return store_err(4)
+    old = [i for i, s in enumerate(st["store"]) if s and s["identity"] == m["identity"].hex()]
+    if old and st["store"][old[0]]["version"] > m["version"]:
+        return store_err(5)
+    free = [i for i, s in enumerate(st["store"]) if s is None]
+    used = sum(store_pages(s["image_len"] + s["host_len"]) for i, s in enumerate(st["store"]) if s and i not in old)
+    if not free or used + store_pages(len(up)) > STORE_PAGES:
+        return store_err(6)
+    st["store"][free[0]] = {"app_id": m["app_id"], "version": m["version"], "identity": m["identity"].hex(),
+                            "dev": m["dev"].hex(), "image": up.hex(), "manifest": man.hex(),
+                            "image_len": image_len, "host_len": len(up) - image_len}
+    for i in old:
+        st["store"][i] = None
+    return b"\x00"
+
+
 def router(st, p):
     if p == b"apps":
         # as usb-bao1x router.rs: RAM held (here: 100 KiB) and the limit, then apps that ended
@@ -269,15 +299,40 @@ def router(st, p):
     up = bytes.fromhex(st["upload"])
     if op == 0x10:
         total, image_len = struct.unpack("<II", body[:8])
-        st["upload"], st["upload_image"] = "00" * total, image_len
+        st["upload"], st["upload_image"], st["stream"] = "00" * total, image_len, None
+        return b"\x00"
+    if op == 0x28:  # as usb-bao1x manager.rs: a kept app streamed into the store
+        if st.get("old_firmware"):
+            return b"\x01"
+        total, image_len = struct.unpack("<II", body[368:376])
+        st["stream"] = {"sig": body[:64].hex(), "hash": body[64:128].hex(), "man": body[128:368].hex(),
+                        "total": total, "image_len": image_len}
+        st["upload"] = ""
         return b"\x00"
     if op == 0x11:
         off = struct.unpack("<I", body[:4])[0]
         data = body[4:]
+        if st.get("stream"):
+            if off != len(up):
+                st["stream"] = None
+                return b"\x01"
+            up += data
+            st["upload"] = up.hex()
+            s = st["stream"]
+            if len(up) < s["total"]:
+                return b"\x00"
+            st["stream"] = None
+            if hashlib.sha512(bytes.fromhex(s["man"]) + up).digest() != bytes.fromhex(s["hash"]):
+                return store_err(9)
+            st["upload_image"], st["streamed"] = s["image_len"], len(up)
+            return persist(st, bytes.fromhex(s["sig"]), bytes.fromhex(s["man"]), up)
         up = up[:off] + data + up[off + len(data):]
         st["upload"] = up.hex()
         return b"\x00"
     if op == 0x12:
+        stored = [s for s in st["store"] if s and s["manifest"] == body.hex()]
+        if stored:  # kept: started from the store
+            return start(st, bytes.fromhex(stored[0]["image"])[:stored[0]["image_len"]], body)
         return start(st, up[:st.get("upload_image", len(up))], body)
     if op == 0x13:
         hit = [a for a in st["apps"] if a["pid"] == body[0] and a["runtime"]]
@@ -329,35 +384,14 @@ def router(st, p):
             return store_err(11)
         off = struct.unpack("<I", body[1:5])[0]
         return b"\x00" + bytes.fromhex(s["image"])[off:off + 1024]
-    if op in (0x14, 0x16):
+    if op == 0x14:
+        return persist(st, body[:64], body[64:304], up)
+    if op == 0x16:
         if not st["owners"]:
             return store_err(2)
         ch, st["challenge"] = st["challenge"], None  # single use
         if ch is None:
             return store_err(8)
-        if op == 0x14:
-            sig, man = body[:64], body[64:304]
-            msg = b"tiffin.owner.v1\0\x01" + bytes.fromhex(ch) + hashlib.sha512(man + up).digest()
-            if not owned(st, sig, msg):
-                return store_err(1)
-            m = manifest(man)
-            image_len = st.get("upload_image", len(up))
-            code = hashlib.sha512(b"tiffin.code.v1\0" + up[4:image_len]).digest()
-            if not m["ok"] or m["perms"] & 0xFF00 or code != m["code"]:
-                return store_err(4)
-            old = [i for i, s in enumerate(st["store"]) if s and s["identity"] == m["identity"].hex()]
-            if old and st["store"][old[0]]["version"] > m["version"]:
-                return store_err(5)
-            free = [i for i, s in enumerate(st["store"]) if s is None]
-            used = sum(store_pages(s["image_len"] + s["host_len"]) for i, s in enumerate(st["store"]) if s and i not in old)
-            if not free or used + store_pages(len(up)) > STORE_PAGES:
-                return store_err(6)
-            st["store"][free[0]] = {"app_id": m["app_id"], "version": m["version"], "identity": m["identity"].hex(),
-                                    "dev": m["dev"].hex(), "image": up.hex(), "manifest": man.hex(),
-                                    "image_len": image_len, "host_len": len(up) - image_len}
-            for i in old:
-                st["store"][i] = None
-            return b"\x00"
         ident, sig = body[:32], body[32:96]
         msg = b"tiffin.owner.v1\0\x02" + bytes.fromhex(ch) + hashlib.sha512(ident).digest()
         if not owned(st, sig, msg):

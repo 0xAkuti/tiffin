@@ -324,6 +324,19 @@ class CliTest(unittest.TestCase):
         self.assertIn("Running", self.tiffin("list"))
         self.assertIn("Installed", self.tiffin("list", "-v"))
         self.assertEqual(self.tiffin("dev", "send", "com.example.hello", "01").strip(), b"\x00hello".hex())
+        # straight into the store, never uploaded into the device's RAM
+        self.assertEqual(st["streamed"], st["store"][0]["image_len"] + st["store"][0]["host_len"])
+
+    def test_keep_on_firmware_without_the_streamed_upload(self):
+        self.tiffin("list")
+        st = self.device()
+        st["old_firmware"] = True
+        (self.tmp / "device.json").write_text(json.dumps(st))
+        pkg = make_package(self.tmp / "hello-1.0.0.tfn", self.dev)
+        self.assertIn("Hello 1.0.0 is installed", self.tiffin("install", str(pkg), "--yes"))
+        st = self.device()
+        self.assertEqual([s["app_id"] for s in st["store"] if s], ["com.example.hello"])
+        self.assertNotIn("streamed", st)
 
     def test_ram_install_needs_no_owner(self):
         pkg = make_package(self.tmp / "hello-1.0.0.tfn", self.dev)

@@ -378,14 +378,15 @@ class Tiffin:
         t0 = time.monotonic()
         for a in same:  # the old version stops; the new one starts with the same identity and keys
             self.call(tiffinlib.unload_app, a["pid"])
-        host = p.host_part() if keep else b""
         self.ui.progress(0, len(p.image), p.title)
-        self.call(tiffinlib.upload, p.image, host)
+        if keep:  # straight into the store, signed by this computer
+            self.call(tiffinlib.upload_kept, p.image, p.manifest_bytes, key.sign, p.host_part())
+        else:
+            self.call(tiffinlib.upload, p.image)
         self.ui.progress(len(p.image), len(p.image), p.title)
         # what `tiffin update` asks again: the spec as given (an index name keeps its developer pin)
         source = None if os.path.exists(os.path.expanduser(spec)) else spec
         if keep:
-            self.call(tiffinlib.persist_uploaded, p.image, p.manifest_bytes, key.sign, host)
             self.remember(p, source, "kept")  # stored now, even if starting it fails: it starts at boot
         pid, ident = self.call(tiffinlib.start_uploaded, p.manifest_bytes)
         if ident != p.identity:

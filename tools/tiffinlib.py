@@ -414,6 +414,7 @@ def lock(transport):
 
 MGR_PERSIST, MGR_CHALLENGE, MGR_FORGET, MGR_STORE_LIST, MGR_PAIR, MGR_OWNER = 0x14, 0x15, 0x16, 0x17, 0x18, 0x19
 MGR_UNPAIR, MGR_STORE_READ = 0x25, 0x26
+MGR_PERSIST_STREAM = 0x28
 STORE_STATUS = {1: "this computer isn't paired with the Dabao", 2: "no computer is paired with the Dabao yet",
                 3: "already paired", 4: "the Dabao refused the app (its signature doesn't check out)",
                 5: "a newer version is installed", 6: "no room on the Dabao for this app (remove one first)",
@@ -431,7 +432,11 @@ def owner_message(op, challenge, digest):
 
 
 def _store(transport, payload, timeout=TIMEOUT):
-    r = transport.request(ROUTER, payload, timeout)
+    return _store_reply(transport.request(ROUTER, payload, timeout))
+
+
+def _store_reply(r):
+    """The payload of an app store reply, or RuntimeError with what went wrong."""
     if r[:1] == b"\x07" and len(r) == 5:
         code = struct.unpack("<I", r[1:5])[0]
         raise RuntimeError(STORE_STATUS.get(code, f"the Dabao said no (store error {code})"))
@@ -473,6 +478,27 @@ def persist_uploaded(transport, image, manifest, sign, host=b""):
     challenge = _store(transport, bytes([MGR_CHALLENGE]))[:32]
     sig = sign(owner_message(OWNER_PERSIST, challenge, hashlib.sha512(manifest + image + host).digest()))
     _store(transport, bytes([MGR_PERSIST]) + sig + manifest)
+
+
+def upload_kept(transport, image, manifest, sign, host=b""):
+    """Uploads an app straight into the Dabao's store (nothing of it held in RAM there); the
+    owner signs first. Firmware without the streamed upload gets `upload` + `persist_uploaded`.
+    `progress(done, total)` is called after each chunk."""
+    data = image + host
+    challenge = _store(transport, bytes([MGR_CHALLENGE]))[:32]
+    digest = hashlib.sha512(manifest + data).digest()
+    sig = sign(owner_message(OWNER_PERSIST, challenge, digest))
+    r = transport.request(ROUTER, bytes([MGR_PERSIST_STREAM]) + sig + digest + manifest
+                          + struct.pack("<II", len(data), len(image)))
+    if r == b"\x01":  # older firmware: the whole upload in RAM, then stored
+        upload(transport, image, host)
+        persist_uploaded(transport, image, manifest, sign, host)
+        return
+    _store_reply(r)
+    reqs = [(ROUTER, bytes([MGR_CHUNK]) + struct.pack("<I", off) + data[off:off + CHUNK])
+            for off in range(0, len(data), CHUNK)]
+    for r in transport.request_many(reqs):
+        _store_reply(r)
 
 
 def start_uploaded(transport, manifest):
