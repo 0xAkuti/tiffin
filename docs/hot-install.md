@@ -113,8 +113,8 @@ the freed slot and the system stopped (fixed before commit: restore with `Proces
 - **Names:** xous-names keeps a dead app's registered names; Tiffin apps use the router instead.
 - Images up to 256 KB; the laid-out span up to 512 KB.
 - **RAM.** The Dabao's 2 MiB hold the services (~1.1 MiB) and three or four apps.
-  Images are uploaded (and read from the store) into pages of their own, given back before the
-  app runs. Apps declare the RAM they need in their manifest, and the kernel holds them to it.
+  Images loaded into RAM are uploaded into pages of their own, given back before the app
+  runs; kept apps go straight into the store as they are uploaded (`docs/app-store.md`). Apps declare the RAM they need in their manifest, and the kernel holds them to it.
   The manager starts an app only if its RAM, plus what the running apps may still take, fits.
   An app that runs out ends alone, and the manager reports and restarts it: `docs/ram.md`.
 

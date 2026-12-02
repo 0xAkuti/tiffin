@@ -87,9 +87,14 @@ service's reserved range, which `AppKeyOp` refuses to every caller).
 
 **Persist** (keystore `appstore.rs`):
 
-1. The host uploads the image and host part to the app manager, asks for a challenge (32
-   random bytes, single use) and signs `"tiffin.owner.v1\0" ‖ 1 ‖ challenge ‖ SHA-512(manifest
-   ‖ image ‖ host part)` with its key.
+1. The host asks for a challenge (32 random bytes, single use), signs `"tiffin.owner.v1\0" ‖ 1 ‖
+   challenge ‖ SHA-512(manifest ‖ image ‖ host part)` with its key, and sends the signature, that
+   hash, the manifest and the lengths to the app manager (op `0x28`), then the image and host
+   part in chunks (op `0x11`). The app manager hands each chunk to the key service as it
+   arrives: nothing of the app is held in RAM (the first chunk, which carries the section table,
+   starts the store entry; the last one commits it). Firmware from before 2026-12-02 doesn't know
+   `0x28`: the CLI then uploads the whole app into the app manager's RAM and stores it with op
+   `0x14` (signature, manifest), which still works.
 2. The keystore checks that signature against every paired key *before* writing anything,
    refuses system permissions, and refuses an older `app_version` than a stored entry of the
    same identity.
@@ -116,9 +121,10 @@ running), maps the read-only pages, pins the entry and answers the identity; the
 that fails is skipped; the boot continues. `tiffin install` (which keeps the app) starts the
 new entry the same way; `tiffin install --ram` loads it into RAM.
 
-**RAM.** The manifest's `ram` covers the app as if it were loaded into RAM; an app running from
-the store gets that less the pages it maps from there (`docs/ram.md`). fido 2.2.0 declares
-336 KiB and maps 208 KiB, so it is held to 128 KiB.
+**RAM.** The manifest's `ram` (format 2) is what the app may hold beyond its image; an app running
+from the store is held to that plus the pages of its image that aren't mapped from there (data,
+bss, the start page). Format 1 manifests declared the whole app; for those it is the declared RAM
+less the mapped pages, as before (`docs/ram.md`).
 
 ## Board results (2026-11-28, single owner)
 

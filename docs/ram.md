@@ -8,7 +8,8 @@ the apps. Before this change, an app that used the last free page took the whole
 the kernel panicked in its page-fault handler (`expect("Couldn't allocate new page")`), and
 nothing reported why. Now:
 
-1. **Each app has a limit.** Its manifest declares the most RAM it may hold. The kernel refuses
+1. **Each app has a limit.** Its manifest declares the RAM it may hold beyond its code and data;
+   the app manager adds the pages its image takes in RAM. The kernel refuses
    it pages beyond that, so it runs out on its own and doesn't starve the others.
 2. **The services have a reserve.** Apps can't take the last 64 KiB, so the USB service and the
    key service can always grow.
@@ -23,19 +24,26 @@ nothing reported why. Now:
 [package.metadata.tiffin]
 id = "com.example.notes"
 permissions = ["keys", "usb-frames"]
-ram = "256K"        # code, data, stack and heap: the most the app may hold
+ram = "128K"        # heap and stacks: what the app may hold beyond its code and data
 ```
 
-`ram` is required. `cargo tiffin build` puts it in the manifest (below) and refuses a size smaller than
-the app's code and data plus two pages. To choose a size, run the app through its heaviest work
-and read `tiffin list`: the number in brackets is the most the app has held since it started.
-Add some margin, because going over the limit ends the app.
+`ram` is required, at least two pages (a page of stack and one of heap). `cargo tiffin build` puts
+it in the manifest (below). The app's code and data aren't part of it: the app manager counts the
+pages of the image that take RAM on top (data and bss when the app is kept and its code runs from
+the store; the whole image when it is loaded with `--ram`), so code growing in a new release
+doesn't eat into the heap. To choose a size, run the app through its heaviest work and read
+`tiffin list`: the number in brackets is the most the app has held since it started, code and
+data included; subtract them (`cargo tiffin build` prints their size) and add some margin,
+because going over the limit ends the app.
 
 ### In the manifest
 
 The manifest (`docs/app-identity.md`) holds the app's permissions in the 16 bits at offset 8
 and its RAM in 4 KiB pages (1-65535) in the 16 bits at offset 10, signed by the developer with
-the rest. Firmware apps declare theirs in `apps-dabao/NAME/tiffin.app` (`ram = 192K`).
+the rest. In manifest format 2 that is the RAM beyond the image; format 1 manifests (packages
+built before 2026-12-02) declared the whole app, code included, and the device still reads them
+that way. Firmware apps declare theirs in `apps-dabao/NAME/tiffin.app` (`ram = 192K`); they
+aren't held to it.
 
 ## In the kernel (`kernel/src/tiffin_ram.rs`)
 
@@ -64,15 +72,16 @@ Platform calls, for services only:
 
 ## In the app manager (usb-bao1x `manager.rs`)
 
-- **Starting an app.** It needs its declared RAM, plus what the running
+- **Starting an app.** Its limit is the pages of its image in RAM plus its declared RAM. It
+  needs that limit free, plus what the running
   apps may still take up to their limits, plus the kernel's reserve. Otherwise the manager
   refuses with `not enough memory`, and `tiffin install` says to stop an app with
   `tiffin stop`. With declared limits, a running app can't push the others out. The limit is
   set before the app's first instruction runs.
 - **Apps kept on the device run their code from the store** (`docs/app-store.md`, running in
-  place): their read-only pages are mapped from RRAM and take no RAM, so their limit is the
-  declared RAM less those pages (fido 2.2.0: 336 − 208 = 128 KiB). The manifest's `ram` still
-  covers the whole app, so the same package also runs when loaded into RAM.
+  place): their read-only pages are mapped from RRAM and take no RAM, so only their data, bss
+  and the start page count toward the limit (eth 2.1.1: 136 KiB declared; its 248 KiB of code
+  and data are mostly in RRAM). Loaded with `--ram`, the whole image counts.
 - **Every second** it takes the kernel's exit records. For each app that ended by itself, it
   hands back the app's frame listen, gives up its FIDO interface and touch wait, answers the
   host's pending requests to it with an error (`app`) instead of leaving them to time out,
