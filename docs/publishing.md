@@ -20,9 +20,13 @@ workflows and docs, `tiffin-apps/Cargo.lock` included, point there).
 4. In `tiffin-apps`, add the secret `TIFFIN_DEVELOPER_KEY` (contents of `tiffin/.keys/tiffin-dev.key`),
    then tag a release: `git tag v2026.12.01 && git push --tags`. The workflow checks that
    `index.json` names the key that signed the packages.
-5. Check from a clean machine: `pipx install git+https://github.com/0xAkuti/tiffin`,
+5. Check from a clean machine: `uv tool install tiffin` (or, before the PyPI release,
+   `uv tool install git+https://github.com/0xAkuti/tiffin`),
    `tiffin search`, `tiffin install hello --ram`.
 
 Later: publish `tiffin-manifest`, `tiffin-app`, `tiffin-package` and `cargo-tiffin` to crates.io (in that
-order), then change the template's dependency from git to `tiffin-app = "0.1"`; publish the CLI
-to PyPI as `tiffin-cli`.
+order), then change the template's dependency from git to `tiffin-app = "0.1"`.
+
+The CLI is published to PyPI as `tiffin` (its page is `README-pypi.md`): bump the version in
+`pyproject.toml` and `tools/tiffin_cli/__init__.py`, `uv build --wheel`, then
+`uv publish dist/tiffin-VERSION-py3-none-any.whl` with a PyPI token.

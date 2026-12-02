@@ -4,7 +4,7 @@ Status: working on the board (2026-11-30). The design of the whole app system is
 `docs/apps.md`.
 
 ```sh
-pipx install git+https://github.com/0xAkuti/tiffin    # tiffin (CLI and TUI), age-plugin-tiffin
+uv tool install tiffin              # tiffin (CLI and TUI), age-plugin-tiffin (PyPI)
 tiffin doctor                       # finds the device and checks everything this computer needs
 tiffin setup                        # the device's keys, once (docs/recovery.md)
 tiffin pair                         # let this computer install and remove apps (hold PB1 2 s)

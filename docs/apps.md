@@ -20,7 +20,7 @@ from an index through a (locally served) GitHub release. Security-critical: revi
 | --- | --- | --- |
 | `tiffin-sdk` | `tiffin-app` (the device API), `cargo-tiffin` (new, build, sign, verify), package format, builder image | app developers |
 | `tiffin-apps` | Tiffin's own apps (age, TOTP, hello) and their index; the example of an app repository | users; developers copy its layout |
-| `tiffin` (this) | the `tiffin` CLI and host tools (`pipx install git+…/tiffin`), the bridge, the design docs | users, the board bridge |
+| `tiffin` (this) | the `tiffin` CLI and host tools (`uv tool install tiffin`), the bridge, the design docs | users, the board bridge |
 | `xous-core` (branch `tiffin`) | the firmware: kernel, key service, USB router, app manager and store, console | device builders |
 
 The firmware holds only the system (console, and on a developer board the probe). Every app
@@ -66,7 +66,7 @@ can check a release against the source with `cargo tiffin verify`. Details:
 ## User flow
 
 ```sh
-pipx install git+https://github.com/0xAkuti/tiffin     # tiffin (CLI and TUI), age-plugin-tiffin
+uv tool install tiffin                               # tiffin (CLI and TUI), age-plugin-tiffin
 tiffin doctor                                        # finds the device; explains a udev rule if needed
 tiffin search
 tiffin install totp            # or a file, an https URL, github:OWNER/REPO[@TAG][#APP]

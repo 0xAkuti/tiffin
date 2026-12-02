@@ -28,7 +28,7 @@ and what it doesn't: `docs/security.md`.
 ## Use
 
 ```sh
-pipx install git+https://github.com/0xAkuti/tiffin     # tiffin (CLI and TUI), age-plugin-tiffin
+uv tool install tiffin                               # tiffin (CLI and TUI), age-plugin-tiffin
 tiffin doctor                                        # finds the Dabao plugged into this computer
 tiffin search
 tiffin install totp                                  # Tiffin's apps: github.com/0xAkuti/tiffin-apps
