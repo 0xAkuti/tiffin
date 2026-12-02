@@ -23,10 +23,10 @@ SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="6197", ATTRS{ma
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="6197", ATTRS{manufacturer}=="Baochip", ENV{ID_USB_INTERFACE_NUM}=="01", SYMLINK+="dabao-fido", GROUP="dabao", MODE="0660"
 
 # Xous built with usb-bao1x `ledger-compat` (Tiffin docs/eth.md): Ledger's ids 2c97:5011, matched by
-# the product string too so a real Ledger on this host is left alone. Interfaces: the
-# Ledger-compatible APDU interface 0 (/dev/dabao-ledger), frames 1, FIDO 2, the console 3.
-SUBSYSTEM=="tty", ATTRS{idVendor}=="2c97", ATTRS{idProduct}=="5011", ATTRS{product}=="Tiffin Dabao (Ledger-compatible)", ENV{ID_USB_INTERFACE_NUM}=="03", SYMLINK+="dabao", GROUP="dabao", MODE="0660", ENV{ID_MM_DEVICE_IGNORE}="1"
+# the product string too so a real Ledger on this host is left alone. The same interfaces as
+# above: 0 the frames interface, with a Ledger's descriptor and Ledger's framing too (also
+# /dev/dabao-ledger), 1 FIDO, 2 the console.
+SUBSYSTEM=="tty", ATTRS{idVendor}=="2c97", ATTRS{idProduct}=="5011", ATTRS{product}=="Tiffin Dabao (Ledger-compatible)", ENV{ID_USB_INTERFACE_NUM}=="02", SYMLINK+="dabao", GROUP="dabao", MODE="0660", ENV{ID_MM_DEVICE_IGNORE}="1"
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="2c97", ATTRS{idProduct}=="5011", ATTRS{product}=="Tiffin Dabao (Ledger-compatible)", IMPORT{builtin}="usb_id"
-SUBSYSTEM=="hidraw", ATTRS{idVendor}=="2c97", ATTRS{idProduct}=="5011", ATTRS{product}=="Tiffin Dabao (Ledger-compatible)", ENV{ID_USB_INTERFACE_NUM}=="00", SYMLINK+="dabao-ledger", GROUP="dabao", MODE="0660"
-SUBSYSTEM=="hidraw", ATTRS{idVendor}=="2c97", ATTRS{idProduct}=="5011", ATTRS{product}=="Tiffin Dabao (Ledger-compatible)", ENV{ID_USB_INTERFACE_NUM}=="01", SYMLINK+="dabao-frames", GROUP="dabao", MODE="0660"
-SUBSYSTEM=="hidraw", ATTRS{idVendor}=="2c97", ATTRS{idProduct}=="5011", ATTRS{product}=="Tiffin Dabao (Ledger-compatible)", ENV{ID_USB_INTERFACE_NUM}=="02", SYMLINK+="dabao-fido", GROUP="dabao", MODE="0660"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="2c97", ATTRS{idProduct}=="5011", ATTRS{product}=="Tiffin Dabao (Ledger-compatible)", ENV{ID_USB_INTERFACE_NUM}=="00", SYMLINK+="dabao-frames", SYMLINK+="dabao-ledger", GROUP="dabao", MODE="0660"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="2c97", ATTRS{idProduct}=="5011", ATTRS{product}=="Tiffin Dabao (Ledger-compatible)", ENV{ID_USB_INTERFACE_NUM}=="01", SYMLINK+="dabao-fido", GROUP="dabao", MODE="0660"

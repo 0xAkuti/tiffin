@@ -482,6 +482,19 @@ def test_frame_round_trip(env):
     assert fp.received == [req]
 
 
+def test_frame_over_the_ledger_compat_interface(env):
+    # Xous built with ledger-compat: the frames interface has a Ledger's descriptor (0xFFA0)
+    e, fp = frames_env(env, "xous")
+    name = os.path.basename(os.ttyname(fp.slave))
+    desc = os.path.join(os.path.realpath(os.path.join(e.board.sysfs, "class", "tty", name, "device")), "report_descriptor")
+    with open(desc, "wb") as fh:
+        fh.write(bytes([0x06, 0xA0, 0xFF, 0x09, 0x01, 0xA1, 0x01]))
+    req = make_frame(1, 7, "-", b"ping")
+    rc, last, text = gate(e, "frame", req)
+    assert rc == 0, text
+    assert fp.received == [req]
+
+
 def test_frame_rejects_bad_input(env):
     e, fp = frames_env(env, "xous")
     ok = make_frame(1, 1, "a", b"x")

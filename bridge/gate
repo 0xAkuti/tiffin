@@ -674,25 +674,29 @@ TIFFIN_HID_DESCRIPTOR_PREFIX = bytes([0x06, 0x42, 0xFF, 0x09, 0x01])
 # The FIDO interface's starts with Usage Page (FIDO Alliance 0xF1D0), Usage (U2F Authenticator).
 FIDO_HID_DESCRIPTOR_PREFIX = bytes([0x06, 0xD0, 0xF1, 0x09, 0x01])
 
-# The Ledger-compatible interface's starts with Usage Page (Vendor 0xFFA0), Usage (1).
+# The Ledger-compatible interface's starts with Usage Page (Vendor 0xFFA0), Usage (1): in Xous
+# built with ledger-compat it is the frames interface, carrying both framings (docs/eth.md).
 LEDGER_HID_DESCRIPTOR_PREFIX = bytes([0x06, 0xA0, 0xFF, 0x09, 0x01])
+FRAMES_HID_DESCRIPTOR_PREFIXES = (TIFFIN_HID_DESCRIPTOR_PREFIX, LEDGER_HID_DESCRIPTOR_PREFIX)
 
 
 def hid_descriptor_starts(cfg, path, prefix):
-    """True if the node's HID report descriptor starts with `prefix`, so the gate writes only to
-    the interface it means (never the keyboard, or one interface's data to another)."""
+    """True if the node's HID report descriptor starts with `prefix` (or one of a tuple of them),
+    so the gate writes only to the interface it means (never the keyboard, or one interface's
+    data to another)."""
     name = os.path.basename(os.path.realpath(path))
     subsystem = "hidraw" if name.startswith("hidraw") else "tty"
     desc = os.path.join(cfg.sysfs_root, "class", subsystem, name, "device", "report_descriptor")
     try:
         with open(desc, "rb") as fh:
-            return fh.read(len(prefix)) == prefix
+            head = fh.read(64)
+        return any(head.startswith(p) for p in (prefix if isinstance(prefix, tuple) else (prefix,)))
     except OSError:
         return False
 
 
 def is_tiffin_frames_hid(cfg, path):
-    return hid_descriptor_starts(cfg, path, TIFFIN_HID_DESCRIPTOR_PREFIX)
+    return hid_descriptor_starts(cfg, path, FRAMES_HID_DESCRIPTOR_PREFIXES)
 
 
 def same_usb_device(cfg, a, b):
@@ -752,7 +756,7 @@ def open_hid(cfg, path, prefix, what):
 
 
 def open_frames(cfg):
-    return open_hid(cfg, cfg.frames_device, TIFFIN_HID_DESCRIPTOR_PREFIX, "Tiffin frames interface")
+    return open_hid(cfg, cfg.frames_device, FRAMES_HID_DESCRIPTOR_PREFIXES, "Tiffin frames interface")
 
 
 def exchange(cfg, fd, data):
