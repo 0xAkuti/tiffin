@@ -29,19 +29,15 @@ Installs two commands: `tiffin` and `age-plugin-tiffin`.
 
 ## Usage
 
+Use the terminal UI:
+
 ```sh
 tiffin tui
 ```
 
-| Tab | Contents |
-| --- | --- |
-| Apps | installed apps; each opens a screen with the app's data and actions (e.g. TOTP accounts and codes) |
-| Get apps | search the app indexes, install from an index or a `.tfn` file |
-| Your Dabao | setup (recovery phrase), pairing computers, backup and restore, device check, erase |
+It covers device setup, pairing, installing and removing apps, and each app's functions.
 
-Keys: `r` refresh, `l` close touch windows, `q` quit.
-
-Everything in the TUI is also a CLI command, for scripts and terminals:
+The same operations are available as CLI commands, for scripts:
 
 | Command | Description |
 | --- | --- |
