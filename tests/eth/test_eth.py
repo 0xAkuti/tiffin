@@ -41,6 +41,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 MNEMONIC = "abandon " * 11 + "about"
 PATH = "44'/60'/0'/0/0"
 TO = "0x" + "35" * 20
+CODE = bytes(i * 7 % 256 for i in range(40 * 1024))
 TXS = [
     # legacy, EIP-155, chain 1 (EIP-155's own example)
     {"nonce": 9, "gasPrice": 20 * 10**9, "gas": 21000, "to": TO, "value": 10**18, "data": b"", "chainId": 1},
@@ -52,6 +53,11 @@ TXS = [
     # EIP-2930
     {"type": 1, "nonce": 4, "gasPrice": 10**9, "gas": 30000, "to": TO, "value": 1, "data": b"",
      "chainId": 137, "accessList": [{"address": TO, "storageKeys": ["0x" + "00" * 31 + "01"]}]},
+    # contract creation with 40 KiB of code (EIP-1559): hashed as it arrives, never buffered
+    {"type": 2, "nonce": 5, "maxPriorityFeePerGas": 10**9, "maxFeePerGas": 3 * 10**10, "gas": 10**7, "to": b"",
+     "value": 0, "data": CODE, "chainId": 11155111, "accessList": []},
+    # legacy creation: its chain id comes after the code
+    {"nonce": 6, "gasPrice": 10**9, "gas": 10**7, "to": b"", "value": 0, "data": CODE, "chainId": 11155111},
 ]
 TYPED = {
     "types": {"EIP712Domain": [{"name": "name", "type": "string"}, {"name": "chainId", "type": "uint256"}],
