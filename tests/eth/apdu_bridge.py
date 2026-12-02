@@ -43,6 +43,9 @@ def ledger_reply(hexline):
 def main():
     mode, board, answer = sys.argv[1], sys.argv[2], (sys.argv[3] if len(sys.argv) > 3 else "yes")
     t = tiffinlib.Transport(f"board:{board}")
+    # the first console line after a boot arrives behind echoed boot output and is lost: spend
+    # it on a harmless command (PROGRESS revisit 110)
+    subprocess.run([board, "console", "ver"], capture_output=True, timeout=60)
     for line in sys.stdin:
         apdu = bytes.fromhex(line.strip())
         if needs_touch(apdu):
