@@ -57,14 +57,19 @@ Built with usb-bao1x `ledger-compat` (off by default):
 
 - USB ids `2c97:5011` (Ledger, a Nano S Plus product id: wallets read the model from the high
   byte), manufacturer "Ledger", product "Tiffin Dabao (Ledger-compatible)".
-- Interfaces: 0 the Ledger-compatible HID interface (usage page `0xFFA0`, as a Ledger: some hosts
-  look for interface 0), 1 Tiffin frames, 2 FIDO, 3 the console. The USB controller gets a fifth
-  endpoint pair for it (bao1x-hal `usb-extra-endpoints`; 8 endpoint slots become 10).
-- Reports go to the one running app with the `ledger-hid` permission, like the FIDO interface
-  (`fido.rs` `HidPort`). Without the feature the interface isn't there and `ledger_recv` answers
-  `Denied`; the app then serves frames only.
+- Interfaces as in the default build: 0 the frames interface, here with a Ledger's report
+  descriptor (usage page `0xFFA0`, interface 0 as on a Ledger), 1 FIDO, 2 the console. The USB
+  controller has four IN and four OUT endpoints (its `DEVCAP` reads 4/4), all taken, so the
+  Ledger framing shares the frames interface: usb-bao1x `demux.rs` sends each report from the host
+  to one side (a report continuing an APDU, by channel and the next sequence; a Tiffin frame,
+  followed by its header's length; a sequence-0 report with tag 5 starts an APDU, which the start
+  of a frame, "BF", can't look like). Replies go out whole through the frames queue. A wallet and
+  a Tiffin program using the device at the same moment would see each other's replies.
+- Ledger reports go to the one running app with the `ledger-hid` permission, like the FIDO
+  interface (`fido.rs` `HidPort`). Without the feature `ledger_recv` answers `Denied`; the app
+  then serves frames only.
 - The bridge knows the build: `2c97:5011` counts as Xous, the udev rules name its interfaces
-  (`/dev/dabao-ledger` too), and the `ledger` verb sends one APDU in Ledger's framing.
+  (`/dev/dabao-ledger` is the frames interface too), and the `ledger` verb sends one APDU in Ledger's framing.
 
 ## Tests
 
