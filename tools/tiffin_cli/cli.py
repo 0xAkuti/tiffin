@@ -319,15 +319,14 @@ def cmd_setup(tf, a):
     if a.status:
         origin, text = tf.setup_status()
         return dump({"origin": origin, "text": text}) if a.json else print(text)
-    mode = "new" if a.new else "import" if a.import_ else "no-words" if a.no_words else None
+    mode = "new" if a.new else "import" if a.import_ else None
     if mode is None:
         tf._need_unset()
         if not tty():
-            raise TiffinError("Not a terminal", "choose: --new, --import or --no-words")
+            raise TiffinError("Not a terminal", "choose: --new or --import")
         mode = tf.ui.choose("How should the Dabao get its keys?", [
             ("new", "A new recovery phrase, shown once (recommended)"),
-            ("import", "A recovery phrase you already have"),
-            ("no-words", "No recovery phrase (nothing to write down, but no way back if it's lost)")])
+            ("import", "A recovery phrase you already have")])
         if mode is None:
             raise Cancelled()
     if mode == "new":
@@ -346,9 +345,6 @@ def cmd_setup(tf, a):
                     raise
                 print(f"  {e.msg}")
         tf.ui.ok("Your Dabao is set up from your recovery phrase.")
-    else:
-        tf.setup_no_words()
-        tf.ui.ok("Your Dabao is set up (no recovery phrase).")
 
 
 def cmd_pair(tf, a):
@@ -525,7 +521,6 @@ def parser():
     m = s.add_mutually_exclusive_group()
     m.add_argument("--new", action="store_true", help="a new recovery phrase, shown once")
     m.add_argument("--import", dest="import_", action="store_true", help="a recovery phrase you already have")
-    m.add_argument("--no-words", action="store_true", help="no recovery phrase")
     s.add_argument("--12", dest="twelve", action="store_true", help="with --new: 12 words instead of 24")
     cmd("pair", cmd_pair, "let this computer install and remove apps (hold the touch pad)")
     cmd("lock", cmd_lock, "end every touch window: apps need a touch again")

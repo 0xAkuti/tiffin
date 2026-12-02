@@ -517,12 +517,9 @@ class TiffinApp(App):
                                 then=lambda n: self.notify("Your Dabao is set up from your phrase"))
                 self.push_screen(screens.Ask("Your recovery phrase", secret=True, ok="Use it",
                                              explain="12 to 24 words, with spaces between them."), phrase)
-            elif mode == "no-words":
-                self.op("Setting up", self.tf.setup_no_words, then=lambda r: self.notify("Your Dabao is set up"))
         self.push_screen(screens.Choose("Set up your Dabao", [
             ("new", "Make a new recovery phrase (recommended)"),
-            ("import", "Use a recovery phrase I have"),
-            ("no-words", "No recovery phrase")]), chosen)
+            ("import", "Use a recovery phrase I have")]), chosen)
 
     def backup(self):
         def picked(path):

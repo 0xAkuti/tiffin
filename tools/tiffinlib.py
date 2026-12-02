@@ -324,7 +324,7 @@ WHY = {"exited": "exited", "crashed": "crashed", "out-of-ram": "ran out of RAM",
 
 MANIFEST_LEN = 240
 PERMS = [("keys", 1), ("usb-frames", 2), ("user-presence", 4), ("fido", 8), ("storage", 16), ("ledger-hid", 32),
-         ("host-console", 1 << 8), ("reset", 1 << 9), ("keystore-admin", 1 << 10)]
+         ("wallet-eth", 64), ("host-console", 1 << 8), ("reset", 1 << 9), ("keystore-admin", 1 << 10)]
 # what each permission means to an owner deciding whether to install
 PERM_HELP = {  # what each permission lets an app do, for people deciding whether to install it
     "keys": "keys of its own on the Dabao",
@@ -333,6 +333,7 @@ PERM_HELP = {  # what each permission lets an app do, for people deciding whethe
     "fido": "act as a security key for websites",
     "storage": "keep data on the Dabao (only it can read it)",
     "ledger-hid": "answer wallets as a Ledger (firmware built with ledger-compat)",
+    "wallet-eth": "your recovery phrase's Ethereum accounts (the same as in other wallets)",
     "host-console": "the console (built-in apps only)",
     "reset": "restart the Dabao (built-in apps only)",
     "keystore-admin": "raw key access (built-in apps only)",
@@ -517,8 +518,8 @@ def stored_host_part(transport, entry):
 # --- device setup: the master secret and recovery words (docs/recovery.md) ---
 
 MGR_SETUP_STATUS, MGR_SETUP_START, MGR_SETUP, MGR_SETUP_CONFIRM, MGR_RESET = 0x1a, 0x1b, 0x1c, 0x1d, 0x1e
-SETUP_GENERATE, SETUP_IMPORT, SETUP_NO_WORDS = 1, 2, 3
-ORIGINS = {0: "not set up", 2: "recovery phrase", 3: "recovery phrase", 4: "no recovery phrase"}
+SETUP_GENERATE, SETUP_IMPORT = 1, 2
+ORIGINS = {0: "not set up", 2: "recovery phrase", 3: "recovery phrase"}
 TOUCH_TIMEOUT = 40.0  # the device waits 30 s for a touch
 
 

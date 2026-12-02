@@ -436,6 +436,7 @@ class SetupTest(unittest.TestCase):
 
     PHRASE = ("hamster diagram private dutch cause delay private meat slide toddler razor book happy fancy gospel "
               "tennis maple dilemma loan word shrug inflict delay length")
+    ABANDON = "abandon " * 11 + "about"
     ENTROPY = bytes.fromhex("68a79eaca2324873eacc50cb9c6eca8cc68ea5d936f98787c60c7ebc74e6ce7c")
 
     def setUp(self):
@@ -456,9 +457,12 @@ class SetupTest(unittest.TestCase):
     device = CliTest.device
 
     def master_of(self, entropy):
+        # HKDF of the phrase's BIP39 seed, computed independently of the fake device
         from cryptography.hazmat.primitives import hashes
         from cryptography.hazmat.primitives.kdf.hkdf import HKDF
-        return HKDF(hashes.SHA256(), 32, b"tiffin.master.v1", b"").derive(entropy).hex()
+        from tiffin_cli import bip39
+        seed = hashlib.pbkdf2_hmac("sha512", " ".join(bip39.to_words(entropy)).encode(), b"mnemonic", 2048)
+        return HKDF(hashes.SHA256(), 32, b"tiffin.master.v2", b"").derive(seed).hex()
 
     def owner(self):
         from tiffin_cli.state import public_key
@@ -473,7 +477,7 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(self.device()["master"], self.master_of(self.ENTROPY))
         self.assertIn("Recovery phrase", self.tiffin("setup", "status"))
         self.assertIn("already set up", self.tiffin("setup", "--import", "--yes", stdin=self.PHRASE + "\n", ok=False))
-        self.assertIn("already set up", self.tiffin("setup", "--no-words", "--yes", ok=False))
+        self.assertIn("already set up", self.tiffin("setup", "--new", "--yes", ok=False))
 
     def test_import_takes_short_phrases_and_prefixes(self):
         words = "legal winner thank year wave sausage worth useful legal winner thank yellow".split()
@@ -485,23 +489,24 @@ class SetupTest(unittest.TestCase):
         self.assertIn("checksum", self.tiffin("setup", "--import", "--yes", stdin=bad + "\n", ok=False))
         self.assertEqual(self.device()["origin"], 0)
 
-    def test_reset_then_setup_without_words(self):
+    def test_reset_then_setup_again(self):
         self.tiffin("setup", "--import", "--yes", stdin=self.PHRASE + "\n")
         self.assertIn("Erased", self.tiffin("reset", "--yes"))
         d = self.device()
         self.assertEqual((d["origin"], d["master"], set(bytes.fromhex(d["data"]))), (0, None, {0}))
-        self.tiffin("setup", "--no-words", "--yes")
-        self.assertIn("No recovery phrase", self.tiffin("setup", "status"))
+        self.tiffin("setup", "--import", "--yes", stdin=self.PHRASE + "\n")
+        self.assertIn("Recovery phrase", self.tiffin("setup", "status"))
+        self.assertIn("unrecognized arguments", self.tiffin("setup", "--no-words", "--yes", ok=False))
 
     def test_reset_needs_the_owner(self):
-        self.tiffin("setup", "--no-words", "--yes")
+        self.tiffin("setup", "--import", "--yes", stdin=self.PHRASE + "\n")
         (self.tmp / "home" / "owner.key").write_bytes(b"\x02" * 32)
         self.assertIn("isn't paired", self.tiffin("reset", "--yes", ok=False))
-        self.assertEqual(self.device()["origin"], 4)
+        self.assertEqual(self.device()["origin"], 3)
 
     def test_generated_phrase_is_stored_only_when_confirmed(self):
         from tiffin_cli import bip39
-        self.tiffin("setup", "--no-words", "--yes")  # makes the owner
+        self.tiffin("setup", "--import", "--yes", stdin=self.PHRASE + "\n")  # makes the owner
         key = self.owner()
         t = tiffinlib.Transport()
         tiffinlib.SetupSession(t).reset(key.sign)
@@ -522,18 +527,18 @@ class SetupTest(unittest.TestCase):
         self.assertEqual((d["origin"], d["master"]), (2, self.master_of(entropy)))
 
     def test_setup_needs_the_owner_signature_and_a_fresh_challenge(self):
-        self.tiffin("setup", "--no-words", "--yes")
+        self.tiffin("setup", "--import", "--yes", stdin=self.PHRASE + "\n")
         key = self.owner()
         t = tiffinlib.Transport()
         tiffinlib.SetupSession(t).reset(key.sign)
         other = Ed25519PrivateKey.from_private_bytes(b"\x03" * 32)
         with self.assertRaisesRegex(RuntimeError, "isn't paired"):
-            tiffinlib.SetupSession(t).setup(tiffinlib.SETUP_NO_WORDS, other.sign)
+            tiffinlib.SetupSession(t).setup(tiffinlib.SETUP_IMPORT, other.sign, self.ENTROPY)
         s = tiffinlib.SetupSession(t)
-        s.setup(tiffinlib.SETUP_NO_WORDS, key.sign)
+        s.setup(tiffinlib.SETUP_IMPORT, key.sign, self.ENTROPY)
         tiffinlib.SetupSession(t).reset(key.sign)
         with self.assertRaisesRegex(RuntimeError, "out of order"):
-            s.setup(tiffinlib.SETUP_NO_WORDS, key.sign)  # the session was used
+            s.setup(tiffinlib.SETUP_IMPORT, key.sign, self.ENTROPY)  # the session was used
 
 
     def set_data(self, data):
@@ -568,14 +573,14 @@ class SetupTest(unittest.TestCase):
         self.assertIn("cut short", self.tiffin("restore", str(self.tmp / "short.tfb"), "--yes", ok=False))
         # the same words on a new device open it; other words don't
         self.tiffin("reset", "--yes")
-        self.tiffin("setup", "--no-words", "--yes")
+        self.tiffin("setup", "--import", "--yes", stdin=self.ABANDON + "\n")
         self.assertIn("belongs to another Dabao", self.tiffin("restore", str(path), "--yes", ok=False))
         self.tiffin("reset", "--yes")
         self.tiffin("setup", "--import", "--yes", stdin=self.PHRASE + "\n")
         self.tiffin("restore", str(path), "--yes")
 
     def test_backup_needs_the_owner_and_keys(self):
-        self.tiffin("setup", "--no-words", "--yes")
+        self.tiffin("setup", "--import", "--yes", stdin=self.PHRASE + "\n")
         self.tiffin("reset", "--yes")
         self.assertIn("isn't set up yet", self.tiffin("backup", str(self.tmp / "x"), ok=False))
         (self.tmp / "home" / "owner.key").write_bytes(b"\x02" * 32)

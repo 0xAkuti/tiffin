@@ -31,7 +31,7 @@ RESERVED = {"list", "lock", "search", "info", "install", "update", "remove", "st
             "restore", "doctor", "pair", "computers", "index", "run", "tui", "dev", "help", "version", "passkeys",
             "ssh-agent"}
 # how the device's keys were made (`tiffinlib.ORIGINS`), for people
-KEYS_TEXT = {0: "Not set up", 2: "Recovery phrase", 3: "Recovery phrase", 4: "No recovery phrase"}
+KEYS_TEXT = {0: "Not set up", 2: "Recovery phrase", 3: "Recovery phrase"}
 PLACE_TEXT = {"kept": "Installed", "ram": "Until restart", "firmware": "Built in"}
 WHY_TEXT = {"exited": "Stopped", "crashed": "Crashed", "out-of-ram": "Out of memory", "ended": "Stopped"}
 
@@ -670,16 +670,6 @@ class Tiffin:
         n = len(entropy) * 3 // 4
         del entropy
         return n
-
-    def setup_no_words(self):
-        self._need_unset()
-        key = self.paired_key(pair_if_needed=True)
-        self.ui.warn("Without a recovery phrase, losing the Dabao loses every key and all app data for good.")
-        if not self.ui.confirm("Set up without a recovery phrase?", danger=True):
-            raise Cancelled()
-        s = self.call(tiffinlib.SetupSession)
-        self.ui.touch("set up its keys")
-        self._session(s.setup, tiffinlib.SETUP_NO_WORDS, key.sign)
 
     def _session(self, fn, *a):
         try:

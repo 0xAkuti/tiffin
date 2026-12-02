@@ -101,6 +101,14 @@ def hkdf(salt, ikm, info=b""):
     return HKDF(hashes.SHA256(), 32, salt, info).derive(ikm)
 
 
+def master_of(entropy):
+    """As the key service: the master of Tiffin's keys from the phrase's BIP39 seed."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools"))
+    from tiffin_cli import bip39
+    seed = hashlib.pbkdf2_hmac("sha512", " ".join(bip39.to_words(entropy)).encode(), b"mnemonic", 2048)
+    return hkdf(b"tiffin.master.v2", seed)
+
+
 def setup_op(st, op, body):
     """0x1a-0x1e: as keystore setup.rs and the manager (touch assumed)."""
     from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
@@ -123,7 +131,7 @@ def setup_op(st, op, body):
         entropy, key = bytes.fromhex(p["entropy"]), bytes.fromhex(p["key"])
         if body[:32] != hkdf(key, entropy, b"tiffin.setup.confirm"):
             return store_err(13)
-        st["master"], st["origin"] = hkdf(b"tiffin.master.v1", entropy).hex(), 2
+        st["master"], st["origin"] = master_of(entropy).hex(), 2
         return b"\x00"
     s, st["setup"], st["pending"] = st["setup"], None, None  # single use
     if s is None:
@@ -159,10 +167,7 @@ def setup_op(st, op, body):
             entropy = AESGCMSIV(key).decrypt(bytes(12), sealed[:n + 16], None)
         except Exception:
             return store_err(7)
-        st["master"], st["origin"] = hkdf(b"tiffin.master.v1", entropy).hex(), 3
-        return b"\x00"
-    if mode == 3:
-        st["master"], st["origin"] = os.urandom(32).hex(), 4
+        st["master"], st["origin"] = master_of(entropy).hex(), 3
         return b"\x00"
     return store_err(7)
 
