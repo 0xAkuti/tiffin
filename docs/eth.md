@@ -84,7 +84,8 @@ Built with usb-bao1x `ledger-compat` (off by default):
   touch refused every signature is `6985`.
 - The bridge's `ledger` verb (4 gate tests).
 
-On the board (eth 2.0.0, accounts from the device's recovery phrase): `tests/eth` 9/9 over
+On the board (eth 2.1.0: 11/11 over Ledger's framing, with two 20 KiB contract creations;
+eth 2.0.0, accounts from the device's recovery phrase): `tests/eth` 9/9 over
 Ledger's framing (ledger-compat build) and over frames (default build); on a board set up with
 the test phrase, the address is the one eth-account derives from it (`TIFFIN_ETH_PHRASE=abandon`). Not yet tried in a browser or with `cast`.
 
