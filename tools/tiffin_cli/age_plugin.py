@@ -7,7 +7,7 @@ for files that must stay secret against future quantum computers, an `age1pq1...
 recipient (ML-KEM-768 + X25519, age v1.3). To decrypt, age runs this plugin, which hands each
 X25519 or mlkem768x25519 stanza to the device. The device opens the stanza and returns only the
 16-byte file key; the private keys never leave it. One identity file serves both. Since app
-2.3 the device gives a file key only after a touch (a double tap refuses).
+2.3 the device gives a file key only after a touch (a touch of PC1 refuses).
 
     age-plugin-tiffin --identity > tiffin.txt     # ask the device; prints identity and recipients
     age -r age1... -o file.age file          # anyone encrypts, plain age
@@ -301,7 +301,7 @@ def touch_message(left):
     if left:
         mins = f"{(left + 59) // 60} more min" if left > 60 else f"{left} more s"
         return f"The Dabao is unlocked for age ({mins}; tiffin lock ends it)".encode()
-    return b"Touch the Dabao to decrypt (hold 2 s: no more touches for 5 minutes; double tap refuses)"
+    return b"Touch the Dabao to decrypt (hold 2 s: no more touches for 5 minutes; PC1 refuses)"
 
 
 def recipient_v1(inp, out):

@@ -172,7 +172,7 @@ Other checks on the board:
   bridge (`board:`); a run on a Linux host with the board attached is still to do. Linux
   only (hidraw); macOS and Windows need hidapi.
 - **A touch per file, or a window.** Since app 2.3.0 every file key needs a touch (the stanza
-  is opened first, so a file for another key asks for nothing); a double tap refuses (`refused
+  is opened first, so a file for another key asks for nothing); a touch of PC1 refuses (`refused
   on the Dabao`). Since 2.4.0 a 2-second hold instead of a tap unlocks the app for 5 minutes, so
   a script can decrypt a folder; during that time any program on the computer can get file keys
   from it (`touch.md`). `tiffin lock` ends it.

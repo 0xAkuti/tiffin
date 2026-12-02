@@ -10,7 +10,9 @@ says how much it approves; PC1 only ever says no.
 | **Tap** | approves the one request that waits |
 | **Hold, 2 s** | approves the most important things: pairing a computer, erasing, restoring a backup. For an age decryption or an SSH signature it also **unlocks** that app for 5 minutes |
 | **Touch PC1** | refuses the request that waits, at once (a wait for a hold too). With nothing waiting, it **locks**: every unlocked app needs a touch again. It never approves anything |
-| **Double tap PB1** | the same as touching PC1, for one-handed use |
+
+A tap of PB1 approves as soon as the touch registers (two samples, about 120 ms), except for a
+request a hold can unlock (age, SSH), where it approves when let go. There is no double tap.
 
 The PROG button approves one request, like a tap. It can't hold or unlock anything, because a
 press disconnects USB (`fido.md`).
@@ -38,7 +40,7 @@ While an app is unlocked, the Dabao answers its touch waits at once. It works li
   SDK). age (2.4.0) does for file keys, ssh (1.2.0) for signatures. The security key (FIDO)
   never does: websites expect a touch per sign-in. TOTP doesn't need it, because one touch
   already gives every code.
-- **ends** after 5 minutes, on `tiffin lock` (or `l` in `tiffin tui`), on a touch of PC1 or a double tap while
+- **ends** after 5 minutes, on `tiffin lock` (or `l` in `tiffin tui`), on a touch of PC1 while
   nothing waits, and at a restart of the Dabao.
 - **is decided on the Dabao.** The computer can't open a window, make one longer or start one
   for another app. A computer can only close windows: anyone may send the lock, because it only
@@ -65,7 +67,7 @@ That stays a possible later step (PROGRESS revisit list).
 - **usb-bao1x `presence.rs`** (pure logic, unit tests): one wait at a time. A wait an app marked
   as one a window may cover is answered at once if that app's window is open. Otherwise a touch
   is a tap only once let go, so it can't be the start of a hold, and a touch held for 2 s opens
-  the window. While a window is open, the pads keep being sampled so PC1 or a double tap can lock.
+  the window. While a window is open, the pads keep being sampled so a touch of PC1 can lock.
 - **The reply to the app** says how the wait was approved (a touch, a hold that opened the
   window, the open window) and the time left. age and ssh pass that on to the computer, so the
   age plugin and `tiffin ssh-agent` can say "unlocked for 5 minutes".

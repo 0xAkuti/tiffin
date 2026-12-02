@@ -126,7 +126,7 @@ class TermUI(UI):
 
     def touch(self, what, hold=False):
         how = "Hold your finger on the Dabao's touch pad for 2 seconds" if hold else "Touch the Dabao's touch pad"
-        print(OUT.cyan(f"{how} to {what} (double tap to refuse) …"), flush=True)
+        print(OUT.cyan(f"{how} to {what} (touch PC1 to refuse) …"), flush=True)
 
     def progress(self, done, total, what):
         if done == 0 and not self.quiet:
@@ -196,7 +196,7 @@ def cmd_list(tf, a):
         else:
             print("No apps yet: tiffin search, then tiffin install NAME")
     if any(x.get("touch_left") for x in s.apps):
-        print(OUT.dim("Unlocked apps answer without a touch until then. tiffin lock (or a double tap) ends it now."))
+        print(OUT.dim("Unlocked apps answer without a touch until then. tiffin lock (or a touch of PC1) ends it now."))
     if s.ram_room is not None:
         print(OUT.dim(f"Room for more apps: {s.ram_room // 1024} KiB of RAM"))
     if not s.origin:

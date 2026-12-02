@@ -110,17 +110,16 @@ PB1 is a capacitive touch pad (the BIO captouch driver, on BIO pin 1). Touch the
 finger, or better, a short wire or a bit of foil on it: the waiting request is approved and the
 reply goes straight back, USB stays up, and the browser shows success on the first try.
 
-**Tap PB1 to approve; touch PC1 (or double tap PB1) to refuse.** A tap approves when it is let
-go and no second tap follows within 350 ms (a touch held 600 ms approves at once). A touch of
-the refuse pad, PC1 on the other side of the board, refuses at once, and so do two taps of PB1: the browser gets
+**Tap PB1 to approve; touch PC1 to refuse.** A tap approves as soon as it registers (two touched
+samples in a row). A touch of the refuse pad, PC1 on the other side of the board, refuses at once: the browser gets
 `OPERATION_DENIED` ("the user declined") at once instead of waiting out the timeout. The same
 gestures answer every app that asks for a touch (TOTP codes, age decryptions, SSH signatures)
 and the device's own questions (setup, erase, restore); a hold (pairing, erase) can be refused
 the same way. A hold of an age decryption or an SSH signature also unlocks that app for 5
-minutes, and a double tap with nothing waiting locks again (`touch.md`); the security key
+minutes (a tap there approves when let go), and a touch of PC1 with nothing waiting locks again (`touch.md`); the security key
 never uses those windows. The touch sensor runs on a BIO core; `presence.rs` decodes the gestures from its
-samples (unit tests for tap, double tap, long touch, a double tap against a hold, an old tap
-not refusing a new request, and the refuse pad: never approving, beating a tap, locking).
+samples (unit tests for tap, hold, a touch counting once, and the refuse pad: never approving,
+beating a touch of PB1 in the same tick, locking).
 The PC1 sensor runs on a second BIO core and reports on FIFO2 (PB1's uses FIFO3).
 
 - usb-bao1x starts the sensor the first time an app waits, and calibrates it again when it was
@@ -131,7 +130,7 @@ The PC1 sensor runs on a second BIO core and reports on FIFO2 (PB1's uses FIFO3)
 - A touch while nothing waits approves nothing (one still held when the next wait begins
   counts, once). A touch leaves no extra approval: there is no reconnect to cover.
 - With touch in use, the dev console's `touch` command says the pin is busy.
-- The dev console simulates: `press` (approve), `press hold`, `press no` (a double tap). With
+- The dev console simulates: `press` (approve), `press hold`, `press no` (a touch of PC1). With
   nothing waiting, `press` approves and `press no` refuses the next request within 30 s (the
   bridge can't send a command while a request waits); presses add up, four at most, one per
   request.

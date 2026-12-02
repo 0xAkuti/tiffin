@@ -17,7 +17,7 @@ the board tests. Limits carry their number in the project's revisit list (`PROGR
 
 | Attacker | What they can do | What they can't | Details |
 | --- | --- | --- | --- |
-| **Malware on the computer** (talks to the Dabao over USB) | ask apps for things that need no touch (list TOTP account names, a security key's info); load a validly signed app until reboot; use the device as much as the owner lets it | read any key or record; get a passkey signature, a TOTP code, an age file key or an SSH signature without a touch of the Dabao (a double tap refuses), except age file keys and SSH signatures in the 5 minutes after the owner unlocked those apps with a hold (`touch.md`); keep an app across reboots, pair itself, erase or restore (pairing, erase and restore need a 2-second hold) | `fido.md`, `totp.md`, `age.md`, `ssh.md`, `app-store.md` |
+| **Malware on the computer** (talks to the Dabao over USB) | ask apps for things that need no touch (list TOTP account names, a security key's info); load a validly signed app until reboot; use the device as much as the owner lets it | read any key or record; get a passkey signature, a TOTP code, an age file key or an SSH signature without a touch of the Dabao (a touch of PC1 refuses), except age file keys and SSH signatures in the 5 minutes after the owner unlocked those apps with a hold (`touch.md`); keep an app across reboots, pair itself, erase or restore (pairing, erase and restore need a 2-second hold) | `fido.md`, `totp.md`, `age.md`, `ssh.md`, `app-store.md` |
 | **A malicious or buggy app** on the device, with a valid manifest of its own | its own keys and records, frames to its own computer-side program | read another app's keys, records or memory; map the key store, crypto engines, DMA, the store or app data; write its own code; lend or send code pages; end, start or map into other processes; fake a touch; take the FIDO interface or wait for touches without the permissions. 34 of 34 attacks stopped on the board | `malicious-app.md`, `day1.md` |
 | **An app published under someone else's name** | publish `io.github.0xakuti.tiffin.totp` signed by another key | get the real app's keys or data (another developer key is another identity); be taken for it: the CLI pins developer keys, the USB router refuses an ambiguous name | `apps.md`, `usb-router.md` |
 | **The developer whose key signs an app** (or a thief of that key) | publish an update the owner installs, which gets the app's keys | install it without a paired computer; reach other developers' apps | `apps.md` |
@@ -35,7 +35,7 @@ the board tests. Limits carry their number in the project's revisit list (`PROGR
   process ID only says which verified identity sent a message. Runtime apps can't get system
   permissions; only the signed firmware grants those.
 - **Touches.** The touch pad (a BIO core runs the capacitive sensor) is the only approval: a tap
-  approves, a double tap refuses, a hold approves the most important things (or unlocks age or
+  approves, a touch of PC1 refuses, a hold approves the most important things (or unlocks age or
   ssh for 5 minutes, decided on the device; `touch.md`). No app can fake one
   (`host-console` only), and one request waits at a time (`fido.md`).
 - **Code that can't change under an identity.** A kept app's code is mapped read-only from the

@@ -4,7 +4,7 @@ What to show, in order, with the commands. Everything runs on a Dabao plugged in
 (the bridge works too, but each request then costs a second or two). Before recording: firmware
 flashed, the computer paired (`tiffin pair`), the device set up (`tiffin setup`), age 1.3+ and
 OpenSSH installed, a TOTP account added, and tiffin-evil packaged (`docs/malicious-app.md`).
-Have a finger near the touch pads: "touch" below means a tap of PB1, "refuse" a touch of PC1 (or a double tap of PB1).
+Have a finger near the touch pads: "touch" below means a tap of PB1, "refuse" a touch of PC1.
 
 ## 0:00 The chip and the idea (20 s)
 
@@ -33,7 +33,7 @@ age -d -i tiffin.txt note.age                     # this time refuse: "refused o
 ssh-keygen -Y sign -n git -f ~/.ssh/id_dabao.pub commit.txt   # security key as a git signer: touch
 ```
 
-Optional: sign in to webauthn.io with a passkey (touch), then double-tap on a second try: the
+Optional: sign in to webauthn.io with a passkey (touch), then touch PC1 on a second try: the
 browser says the request was declined.
 
 ## 1:55 A malicious app (55 s)
