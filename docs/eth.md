@@ -25,11 +25,11 @@ On Linux the browser and `cast` need access to the device: Ledger's udev rules (
 | `B0 01` | app name and version | "Ethereum" 1.9.18 |
 | `E0 06` | configuration | blind signing allowed, 1.9.18 |
 | `E0 02` | address of a BIP 32 path | P1 01 ("verify on device") waits for a touch |
-| `E0 04` | sign a transaction (RLP in 255-byte chunks) | legacy, EIP-2930, EIP-1559; a touch |
-| `E0 08` | sign a personal message | a touch |
+| `E0 04` | sign a transaction (RLP in 255-byte chunks) | legacy and typed (EIP-2718), any size up to 1 MiB (hashed as it arrives: contract creation); a touch |
+| `E0 08` | sign a personal message | any size; a touch |
 | `E0 0C` P2 00 | sign EIP-712 from the domain and message hashes | a touch |
-| `E0 0A 12 14 16 22 26-3A` | token, plugin, NFT, name and network information for clear signing | accepted, ignored (no screen) |
-| others (full EIP-712, ETH 2, privacy) | | `6D00`, not supported |
+| `E0 0A 12 14 16 22-32 36-3A` | token, plugin, NFT, name, network and Safe account information for clear signing | accepted, ignored (no screen) |
+| others (full EIP-712, challenge, EIP-7702 authorization, ETH 2, privacy) | | `6D00`, not supported |
 
 - **Version 1.9.18** is just below the version (1.9.19) where wallets stream whole EIP-712
   messages to the device; below it they send the two hashes.
