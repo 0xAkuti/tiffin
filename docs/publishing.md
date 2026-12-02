@@ -1,26 +1,30 @@
 # Publishing the repositories
 
-`tiffin`, `tiffin-sdk` and `tiffin-apps` are ready to push to `github.com/0xAkuti` (the URLs in code,
+`tiffin`, `tiffin-sdk`, `tiffin-apps` and `tiffin-web` are ready to push to `github.com/0xAkuti` (the URLs in code,
 workflows and docs, `tiffin-apps/Cargo.lock` included, point there).
 
-1. Create the three repositories under `0xAkuti`.
+1. Create the four repositories under `0xAkuti`.
 2. For another account (a fork), replace the account in the URLs only (`tiffinlib` has constants
    such as `OWNER_PERSIST`, and generic examples say `OWNER/REPO`):
 
    ```sh
    A=<account>
-   for r in tiffin tiffin-sdk tiffin-apps; do
+   for r in tiffin tiffin-sdk tiffin-apps tiffin-web; do
        git -C $r grep -lE '(github\.com|github|githubusercontent\.com)[:/]0xAkuti/' |
            (cd $r && xargs sed -i -E "s#(github\.com|github|githubusercontent\.com)([:/])0xAkuti/#\1\2$A/#g")
    done
    ```
 
 3. Push `tiffin-sdk` first (`tiffin-apps` depends on its commits as recorded in `Cargo.lock`), then
-   `tiffin-apps`, then `tiffin`.
+   `tiffin-apps`, then `tiffin`, then `tiffin-web`.
 4. In `tiffin-apps`, add the secret `TIFFIN_DEVELOPER_KEY` (contents of `tiffin/.keys/tiffin-dev.key`),
    then tag a release: `git tag v2026.12.01 && git push --tags`. The workflow checks that
    `index.json` names the key that signed the packages.
-5. Check from a clean machine: `uv tool install tiffin` (or, before the PyPI release,
+5. In `tiffin-web`, turn on Pages (Settings › Pages › Source: GitHub Actions). Its `pages`
+   workflow mirrors the latest `tiffin-apps` release next to the site (browsers can't download
+   release assets) and publishes `https://0xakuti.github.io/tiffin-web/`; it reruns every 6 hours
+   to pick up new releases.
+6. Check from a clean machine: `uv tool install tiffin` (or, before the PyPI release,
    `uv tool install git+https://github.com/0xAkuti/tiffin`),
    `tiffin search`, `tiffin install hello --ram`.
 

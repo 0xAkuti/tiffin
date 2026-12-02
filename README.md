@@ -37,6 +37,10 @@ tiffin install age && age-plugin-tiffin --identity > tiffin.txt
 tiffin tui                                           # all of it, full screen
 ```
 
+Or in the browser, nothing to install: [tiffin-web](https://github.com/0xAkuti/tiffin-web)
+(Chrome or Edge, over WebHID) installs and manages apps, runs their screens, decrypts and encrypts
+with age, and sets up, pairs and backs up the Dabao.
+
 Make an app: `cargo install --git https://github.com/0xAkuti/tiffin-sdk cargo-tiffin`, then
 `cargo tiffin new` (`tiffin-sdk/docs/developer-guide.md`).
 
