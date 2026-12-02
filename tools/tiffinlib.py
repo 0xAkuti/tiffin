@@ -351,10 +351,10 @@ def parse_manifest(m):
     if len(m) != MANIFEST_LEN:
         raise ValueError(f"manifest is {len(m)} bytes, not {MANIFEST_LEN}")
     fmt, version, word, id_len = struct.unpack_from("<4I", m, 0)
-    # permissions in the low 16 bits, the app's RAM in 4 KiB pages above (docs/ram.md): format 2
-    # counts it beyond the app's code and data, format 1 the whole app
+    # permissions in the low 16 bits, the app's RAM beyond its code and data in 4 KiB pages above
+    # (format 2, docs/ram.md)
     perms, ram = word & 0xFFFF, (word >> 16) * 4096
-    if fmt not in (1, 2) or not 1 <= id_len <= 64 or not ram:
+    if fmt != 2 or not 1 <= id_len <= 64 or not ram:
         raise ValueError("unsupported manifest")
     app_id = m[16:16 + id_len].decode("ascii")
     d = {"format": fmt, "version": version, "permissions": perms, "ram": ram, "app_id": app_id,
@@ -412,7 +412,7 @@ def lock(transport):
 
 # --- app store (docs/app-store.md) ---
 
-MGR_PERSIST, MGR_CHALLENGE, MGR_FORGET, MGR_STORE_LIST, MGR_PAIR, MGR_OWNER = 0x14, 0x15, 0x16, 0x17, 0x18, 0x19
+MGR_CHALLENGE, MGR_FORGET, MGR_STORE_LIST, MGR_PAIR, MGR_OWNER = 0x15, 0x16, 0x17, 0x18, 0x19
 MGR_UNPAIR, MGR_STORE_READ = 0x25, 0x26
 MGR_PERSIST_STREAM = 0x28
 STORE_STATUS = {1: "this computer isn't paired with the Dabao", 2: "no computer is paired with the Dabao yet",
@@ -463,7 +463,7 @@ def unpair(transport, pubkey, sign):
 
 
 def upload(transport, image, host=b""):
-    """Uploads a runtime image and its host part (kept with the app if it is persisted)."""
+    """Uploads a runtime image to load into RAM (`start_uploaded`)."""
     data = image + host
     reqs = [bytes([MGR_BEGIN]) + struct.pack("<II", len(data), len(image))]
     reqs += [bytes([MGR_CHUNK]) + struct.pack("<I", off) + data[off:off + CHUNK] for off in range(0, len(data), CHUNK)]
@@ -472,28 +472,15 @@ def upload(transport, image, host=b""):
             raise RuntimeError(MGR_STATUS.get(r[0] if r else -1, "no answer from the Dabao"))
 
 
-def persist_uploaded(transport, image, manifest, sign, host=b""):
-    """Stores the uploaded image and host part; `sign(message) -> 64-byte signature` with a
-    paired computer's key."""
-    challenge = _store(transport, bytes([MGR_CHALLENGE]))[:32]
-    sig = sign(owner_message(OWNER_PERSIST, challenge, hashlib.sha512(manifest + image + host).digest()))
-    _store(transport, bytes([MGR_PERSIST]) + sig + manifest)
-
-
 def upload_kept(transport, image, manifest, sign, host=b""):
     """Uploads an app straight into the Dabao's store (nothing of it held in RAM there); the
-    owner signs first. Firmware without the streamed upload gets `upload` + `persist_uploaded`.
-    `progress(done, total)` is called after each chunk."""
+    owner signs first."""
     data = image + host
     challenge = _store(transport, bytes([MGR_CHALLENGE]))[:32]
     digest = hashlib.sha512(manifest + data).digest()
     sig = sign(owner_message(OWNER_PERSIST, challenge, digest))
     r = transport.request(ROUTER, bytes([MGR_PERSIST_STREAM]) + sig + digest + manifest
                           + struct.pack("<II", len(data), len(image)))
-    if r == b"\x01":  # older firmware: the whole upload in RAM, then stored
-        upload(transport, image, host)
-        persist_uploaded(transport, image, manifest, sign, host)
-        return
     _store_reply(r)
     reqs = [(ROUTER, bytes([MGR_CHUNK]) + struct.pack("<I", off) + data[off:off + CHUNK])
             for off in range(0, len(data), CHUNK)]

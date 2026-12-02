@@ -44,9 +44,9 @@ manifest (dabao-console) simply have no tag. All integers little-endian:
 
 | Offset | Size | Field |
 | --- | --- | --- |
-| 0 | 4 | `format`: 2; 1 in manifests built before 2026-12-02 (only the meaning of the RAM differs) |
+| 0 | 4 | `format` = 2 (format 1, whose RAM covered the whole app, is no longer accepted) |
 | 4 | 4 | `app_version` (monotonic, for anti-rollback) |
-| 8 | 4 | `permissions` (bit field requested by the developer, see below) in the low 16 bits, and the app's RAM in 4 KiB pages in the high 16: beyond its code and data in format 2, the whole app in format 1 (`docs/ram.md`) |
+| 8 | 4 | `permissions` (bit field requested by the developer, see below) in the low 16 bits, and the app's RAM in 4 KiB pages in the high 16: what it may hold beyond its code and data (`docs/ram.md`) |
 | 12 | 4 | `app_id_len` |
 | 16 | 64 | `app_id`, zero padded |
 | 80 | 32 | `dev_pubkey` |

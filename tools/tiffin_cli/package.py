@@ -178,12 +178,9 @@ class Package:
         f.append(("Developer", self.developer[:8].hex()))
         names = tiffinlib.perm_names(self.permissions)
         f.append(("It can", "; ".join(tiffinlib.PERM_HELP.get(n, n) for n in names) or "nothing special"))
-        if self.m["format"] == 1:  # the whole app
-            f.append(("Memory", f"up to {self.ram // 1024} KiB"))
-        else:
-            span = image_span(self.image)
-            f.append(("Memory", f"up to {self.ram // 1024} KiB besides its code and data"
-                                + (f" ({span // 1024} KiB)" if span else "")))
+        span = image_span(self.image)
+        f.append(("Memory", f"up to {self.ram // 1024} KiB besides its code and data"
+                            + (f" ({span // 1024} KiB)" if span else "")))
         if self.adapter in ADAPTERS:
             f.append(("Use", ADAPTERS[self.adapter]["use"]))
         elif self.cli:

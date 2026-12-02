@@ -74,7 +74,7 @@ def manifest(m):
     # libs/tiffin-manifest: RAM in 4 KiB pages above 16 bits of permissions
     perms, ram = word & 0xFFFF, (word >> 16) * 4096
     return {"app_id": app_id.decode(), "version": version, "perms": perms, "dev": dev, "code": code,
-            "ok": fmt in (1, 2) and ram > 0 and verify(dev, sig, msg), "identity": ident, "ram": ram}
+            "ok": fmt == 2 and ram > 0 and verify(dev, sig, msg), "identity": ident, "ram": ram}
 
 
 def store_err(code):
@@ -299,15 +299,13 @@ def router(st, p):
     up = bytes.fromhex(st["upload"])
     if op == 0x10:
         total, image_len = struct.unpack("<II", body[:8])
-        st["upload"], st["upload_image"], st["stream"] = "00" * total, image_len, None
+        st["upload"], st["upload_image"], st["stream"], st["loaded"] = "00" * total, image_len, None, True
         return b"\x00"
     if op == 0x28:  # as usb-bao1x manager.rs: a kept app streamed into the store
-        if st.get("old_firmware"):
-            return b"\x01"
         total, image_len = struct.unpack("<II", body[368:376])
         st["stream"] = {"sig": body[:64].hex(), "hash": body[64:128].hex(), "man": body[128:368].hex(),
                         "total": total, "image_len": image_len}
-        st["upload"] = ""
+        st["upload"], st["loaded"] = "", None
         return b"\x00"
     if op == 0x11:
         off = struct.unpack("<I", body[:4])[0]
@@ -330,10 +328,12 @@ def router(st, p):
         st["upload"] = up.hex()
         return b"\x00"
     if op == 0x12:
+        if st.pop("loaded", None):  # an upload: loaded into RAM
+            return start(st, up[:st.get("upload_image", len(up))], body)
         stored = [s for s in st["store"] if s and s["manifest"] == body.hex()]
-        if stored:  # kept: started from the store
-            return start(st, bytes.fromhex(stored[0]["image"])[:stored[0]["image_len"]], body)
-        return start(st, up[:st.get("upload_image", len(up))], body)
+        if not stored:
+            return b"\x01"
+        return start(st, bytes.fromhex(stored[0]["image"])[:stored[0]["image_len"]], body)
     if op == 0x13:
         hit = [a for a in st["apps"] if a["pid"] == body[0] and a["runtime"]]
         if not hit:
@@ -384,8 +384,6 @@ def router(st, p):
             return store_err(11)
         off = struct.unpack("<I", body[1:5])[0]
         return b"\x00" + bytes.fromhex(s["image"])[off:off + 1024]
-    if op == 0x14:
-        return persist(st, body[:64], body[64:304], up)
     if op == 0x16:
         if not st["owners"]:
             return store_err(2)

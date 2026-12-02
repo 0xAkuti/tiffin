@@ -164,10 +164,10 @@ class CliTest(unittest.TestCase):
         self.assertIn("Checked    signed by its developer", out)
         self.assertNotIn("doesn't say how much RAM", out)
         self.assertIn("unsupported manifest", self.tiffin("info", str(make_package(self.tmp / "o.tfn", self.dev, ram=0)), ok=False))
-        # format 1 (the whole app) is still read; format 3 isn't
-        old = self.tiffin("info", str(make_package(self.tmp / "f1.tfn", self.dev, ram=320 * 1024, fmt=1)))
-        self.assertIn("Memory     up to 320 KiB\n", old)
-        self.assertIn("unsupported manifest", self.tiffin("info", str(make_package(self.tmp / "f3.tfn", self.dev, fmt=3)), ok=False))
+        # only format 2 (RAM beyond the code): not format 1 (the whole app)
+        for fmt in (1, 3):
+            bad = make_package(self.tmp / f"f{fmt}.tfn", self.dev, fmt=fmt)
+            self.assertIn("unsupported manifest", self.tiffin("info", str(bad), ok=False))
         self.tiffin("install", str(p), "--ram", "--yes")
         out = self.tiffin("list")
         self.assertRegex(self.tiffin("list", "-v"), r"Hello +com\.example\.hello +1\.0\.0 .* 100 \(150\) / 320 ")
@@ -326,17 +326,6 @@ class CliTest(unittest.TestCase):
         self.assertEqual(self.tiffin("dev", "send", "com.example.hello", "01").strip(), b"\x00hello".hex())
         # straight into the store, never uploaded into the device's RAM
         self.assertEqual(st["streamed"], st["store"][0]["image_len"] + st["store"][0]["host_len"])
-
-    def test_keep_on_firmware_without_the_streamed_upload(self):
-        self.tiffin("list")
-        st = self.device()
-        st["old_firmware"] = True
-        (self.tmp / "device.json").write_text(json.dumps(st))
-        pkg = make_package(self.tmp / "hello-1.0.0.tfn", self.dev)
-        self.assertIn("Hello 1.0.0 is installed", self.tiffin("install", str(pkg), "--yes"))
-        st = self.device()
-        self.assertEqual([s["app_id"] for s in st["store"] if s], ["com.example.hello"])
-        self.assertNotIn("streamed", st)
 
     def test_ram_install_needs_no_owner(self):
         pkg = make_package(self.tmp / "hello-1.0.0.tfn", self.dev)

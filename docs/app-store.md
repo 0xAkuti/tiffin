@@ -92,9 +92,8 @@ service's reserved range, which `AppKeyOp` refuses to every caller).
    hash, the manifest and the lengths to the app manager (op `0x28`), then the image and host
    part in chunks (op `0x11`). The app manager hands each chunk to the key service as it
    arrives: nothing of the app is held in RAM (the first chunk, which carries the section table,
-   starts the store entry; the last one commits it). Firmware from before 2026-12-02 doesn't know
-   `0x28`: the CLI then uploads the whole app into the app manager's RAM and stores it with op
-   `0x14` (signature, manifest), which still works.
+   starts the store entry; the last one commits it). The older op `0x14`, which stored an upload
+   held whole in RAM, is gone.
 2. The keystore checks that signature against every paired key *before* writing anything,
    refuses system permissions, and refuses an older `app_version` than a stored entry of the
    same identity.
@@ -123,8 +122,8 @@ new entry the same way; `tiffin install --ram` loads it into RAM.
 
 **RAM.** The manifest's `ram` (format 2) is what the app may hold beyond its image; an app running
 from the store is held to that plus the pages of its image that aren't mapped from there (data,
-bss, the start page). Format 1 manifests declared the whole app; for those it is the declared RAM
-less the mapped pages, as before (`docs/ram.md`).
+bss, the start page; `docs/ram.md`). Store format 4 (directory version 3) holds only such apps:
+firmware with it starts with an empty store, and apps are installed again.
 
 ## Board results (2026-11-28, single owner)
 

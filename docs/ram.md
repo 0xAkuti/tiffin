@@ -40,9 +40,8 @@ because going over the limit ends the app.
 
 The manifest (`docs/app-identity.md`) holds the app's permissions in the 16 bits at offset 8
 and its RAM in 4 KiB pages (1-65535) in the 16 bits at offset 10, signed by the developer with
-the rest. In manifest format 2 that is the RAM beyond the image; format 1 manifests (packages
-built before 2026-12-02) declared the whole app, code included, and the device still reads them
-that way. Firmware apps declare theirs in `apps-dabao/NAME/tiffin.app` (`ram = 192K`); they
+the rest: the RAM beyond the image (manifest format 2; format 1, which declared the whole app,
+is refused, and packages built with it must be built again). Firmware apps declare theirs in `apps-dabao/NAME/tiffin.app` (`ram = 192K`); they
 aren't held to it.
 
 ## In the kernel (`kernel/src/tiffin_ram.rs`)
