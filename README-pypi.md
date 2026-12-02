@@ -1,11 +1,15 @@
 # tiffin
 
-The command line and terminal UI for [Tiffin](https://github.com/0xAkuti/tiffin): isolated
-security apps on the [Dabao](https://baochip.com/dabao-intro/) (Baochip-1x). Install apps on
-your Dabao without reflashing, use them from your computer, and keep its keys and data safe.
+Command-line tool and terminal UI for [Tiffin](https://github.com/0xAkuti/tiffin), an app
+platform for the [Dabao](https://baochip.com/dabao-intro/) board (Baochip-1x, Xous). It installs,
+removes and runs Tiffin apps on a Dabao over USB.
 
-Each app runs as its own process on the device, with its own keys, and uses a secret only after
-you touch the board: a tap of the PB1 pad approves, a touch of PC1 refuses.
+## Requirements
+
+- A Dabao running Tiffin firmware ([build](https://github.com/0xAkuti/tiffin/blob/main/docs/BUILD.md)).
+- Python 3.9 or later.
+- Linux: read/write access to the device's hidraw node. `tiffin doctor --udev-rule` prints a udev rule.
+- macOS, Windows: hidapi (installed as a dependency).
 
 ## Install
 
@@ -13,51 +17,55 @@ you touch the board: a tap of the PB1 pad approves, a touch of PC1 refuses.
 uv tool install tiffin
 ```
 
-This gives you two commands: `tiffin`, and `age-plugin-tiffin` for [age](https://age-encryption.org).
-To try it without installing: `uvx tiffin doctor`.
+Installs two commands: `tiffin` and `age-plugin-tiffin`.
 
-You need a Dabao running the Tiffin firmware
-([building it](https://github.com/0xAkuti/tiffin/blob/main/docs/BUILD.md)), plugged into this
-computer. On Linux, `tiffin doctor --udev-rule` prints the udev rule that lets your user open
-it; macOS and Windows use hidapi, installed with the package.
+## Commands
 
-## Use
-
-```sh
-tiffin doctor                     # finds the Dabao and checks what this computer needs
-tiffin setup                      # the device's keys, once (recovery words shown once, or imported)
-tiffin pair                       # let this computer install and remove apps (hold PB1 for 2 s)
-tiffin search                     # apps in your indexes
-tiffin install totp               # kept on the device, with its commands here
-tiffin totp add github            # an app's own commands
-tiffin totp code                  # touch PB1 when asked
-tiffin list                       # what runs, and the RAM each app holds
-tiffin tui                        # all of it, full screen
-```
-
-Tiffin's own apps ([tiffin-apps](https://github.com/0xAkuti/tiffin-apps); SSH key and Ethereum
-install from a `.tfn` package until they are in the index):
-
-| App | What it does on your computer |
+| Command | Description |
 | --- | --- |
-| Security key | passkeys and FIDO2 for websites; SSH logins and git signing with `ecdsa-sk` keys |
-| age | `age -d -i identity.txt` decrypts with a key that stays on the Dabao, post-quantum (`age1pq1`) too: `age-plugin-tiffin --identity > identity.txt` |
-| Authenticator | TOTP codes: `tiffin totp code` |
-| SSH key | an `ssh-ed25519` key: `tiffin ssh-agent` |
-| Ethereum | your recovery phrase's accounts, signed with a touch; with firmware built with `ledger-compat`, wallets use it as a Ledger |
+| `tiffin doctor` | find the device, check host and device requirements |
+| `tiffin setup` | create or import the device's recovery phrase (once) |
+| `tiffin pair` | authorize this computer to install and remove apps (2 s hold of PB1) |
+| `tiffin search`, `tiffin info SOURCE` | list apps in the configured indexes, show a package |
+| `tiffin install SOURCE` | install an app; `--ram`: until the next restart only |
+| `tiffin remove APP`, `tiffin stop APP` | remove an app, stop it until the next restart |
+| `tiffin list` | running and installed apps, RAM per app |
+| `tiffin lock` | close all touch windows |
+| `tiffin backup FILE`, `tiffin restore FILE` | app data, encrypted to the device |
+| `tiffin APP COMMAND` | an app's own commands, e.g. `tiffin totp code` |
+| `tiffin tui` | terminal UI for all of the above |
 
-A 2-second hold of PB1 unlocks age or SSH signing for 5 minutes, so a folder of files or a
-rebase doesn't need a touch each; `tiffin lock` or a touch of PC1 ends it.
+`SOURCE` is an app name from an index, a `.tfn` file, an https URL, or `github:OWNER/REPO`. All
+commands take `--help`; `--json` prints machine-readable output.
 
-Install sources: an app name from an index, a `.tfn` package file, an https URL, or
-`github:OWNER/REPO` (a release's package). `tiffin install … --ram` runs an app only until the
-Dabao restarts. Every command has `--help`; `--json` prints data for scripts.
+## Apps
 
-## More
+| App | Host side |
+| --- | --- |
+| Security key (FIDO2) | browsers; `ecdsa-sk` keys for SSH and git signing |
+| age | `age-plugin-tiffin --identity > id.txt`, then `age -d -i id.txt`; X25519 and `age1pq1` |
+| Authenticator (TOTP) | `tiffin totp add NAME`, `tiffin totp code` |
+| SSH key (Ed25519) | `tiffin ssh-agent` |
+| Ethereum | Ledger protocol (firmware built with `ledger-compat`) |
 
-- [The `tiffin` command](https://github.com/0xAkuti/tiffin/blob/main/docs/tiffin-cli.md)
-- [Touches and touch windows](https://github.com/0xAkuti/tiffin/blob/main/docs/touch.md)
-- [What it protects against](https://github.com/0xAkuti/tiffin/blob/main/docs/security.md)
-- [Writing your own app](https://github.com/0xAkuti/tiffin-sdk/blob/main/docs/developer-guide.md)
+Source and releases: [tiffin-apps](https://github.com/0xAkuti/tiffin-apps). The index lists age,
+fido, hello and totp; SSH key and Ethereum install from `.tfn` files.
 
-Apache-2.0.
+## Touch
+
+Every use of an app's secret waits for a touch on the device:
+
+- PB1: tap approves. A 2 s hold is required for pairing, reset and restore; for age and SSH it
+  also approves further requests from that app for 5 minutes.
+- PC1: refuses the waiting request. With no request waiting, closes all touch windows.
+
+## Documentation
+
+- [CLI](https://github.com/0xAkuti/tiffin/blob/main/docs/tiffin-cli.md)
+- [Touch](https://github.com/0xAkuti/tiffin/blob/main/docs/touch.md)
+- [Security model](https://github.com/0xAkuti/tiffin/blob/main/docs/security.md)
+- [App SDK](https://github.com/0xAkuti/tiffin-sdk/blob/main/docs/developer-guide.md)
+
+## License
+
+Apache-2.0
