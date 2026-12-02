@@ -10,7 +10,7 @@ Every signature waits for a touch of PB1; a touch of PC1 refuses ("rejected on t
 tools/xous-build dabao dabao-console --no-timestamp --kernel-feature debug-proc --feature usb-bao1x/ledger-compat
 tools/board flash-build                          # or flash the three UF2s locally
 tiffin install tiffin-eth-1.0.0.tfn
-# MetaMask / Rabby: add a hardware wallet, choose Ledger, pick "Tiffin Dabao (Ledger-compatible)"
+# MetaMask / Rabby: add a hardware wallet, choose Ledger, pick "Tiffin Dabao"
 cast wallet address --ledger                     # the account at m/44'/60'/0'/0/0
 cast send --ledger --rpc-url $RPC 0x... --value 0.01ether   # touch the Dabao
 ```
@@ -56,7 +56,7 @@ ever get keys derived for them.
 Built with usb-bao1x `ledger-compat` (off by default):
 
 - USB ids `2c97:5011` (Ledger, a Nano S Plus product id: wallets read the model from the high
-  byte), manufacturer "Ledger", product "Tiffin Dabao (Ledger-compatible)".
+  byte), manufacturer "Ledger", product "Tiffin Dabao".
 - Interfaces as in the default build: 0 the frames interface, here with a Ledger's report
   descriptor (usage page `0xFFA0`, interface 0 as on a Ledger), 1 FIDO, 2 the console. The USB
   controller has four IN and four OUT endpoints (its `DEVCAP` reads 4/4), all taken, so the
