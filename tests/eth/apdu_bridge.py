@@ -19,9 +19,40 @@ import tiffinlib  # noqa: E402
 APP_ID = "io.github.0xakuti.tiffin.eth"
 
 
-def needs_touch(apdu):
-    cla, ins, p1 = apdu[0], apdu[1], apdu[2]
-    return cla == 0xE0 and (ins in (0x04, 0x08, 0x0C) or (ins == 0x02 and p1 == 1))
+def tx_length(b):
+    """A transaction's total length from its start: a type byte below 0x80, then an RLP list."""
+    t = 1 if b[0] < 0x80 else 0
+    first = b[t]
+    if first >= 0xf8:
+        n = first - 0xf7
+        return t + 1 + n + int.from_bytes(b[t + 1:t + 1 + n], "big")
+    return t + 1 + first - 0xc0
+
+
+class Touches:
+    """Which APDUs wait for a touch: an address to confirm, EIP-712, and the chunk that completes
+    a transaction or a personal message (the app answers the chunks before it at once). One
+    simulated press per wait: presses add up on the device and expire 30 s after the last."""
+
+    def __init__(self):
+        self.left = 0  # bytes of the transaction or message still to come
+
+    def needs(self, apdu):
+        cla, ins, p1, data = apdu[0], apdu[1], apdu[2], apdu[5:]
+        if cla != 0xE0:
+            return False
+        if ins in (0x02, 0x0C):
+            return ins == 0x0C or p1 == 1
+        if ins not in (0x04, 0x08):
+            return False
+        if p1 == 0:
+            data = data[1 + 4 * data[0]:]
+            if ins == 0x08:
+                self.left, data = struct.unpack(">I", data[:4])[0], data[4:]
+            else:
+                self.left = tx_length(data)
+        self.left -= len(data)
+        return self.left <= 0
 
 
 def ledger_reports(apdu):
@@ -46,9 +77,10 @@ def main():
     # the first console line after a boot arrives behind echoed boot output and is lost: spend
     # it on a harmless command (PROGRESS revisit 110)
     subprocess.run([board, "console", "ver"], capture_output=True, timeout=60)
+    touches = Touches()
     for line in sys.stdin:
         apdu = bytes.fromhex(line.strip())
-        if needs_touch(apdu):
+        if touches.needs(apdu):
             subprocess.run([board, "console", "press"] + (["no"] if answer == "no" else []),
                            capture_output=True, timeout=60)
         if mode == "frames":
