@@ -58,9 +58,14 @@ def frame_find(buf, seq):
 
 
 VENDOR_ID, PRODUCT_ID = 0x1D50, 0x6197  # Xous on a Dabao (bootloader: 0x6196)
-LEDGER_COMPAT_IDS = (0x2C97, 0x5011)  # Xous built with ledger-compat (docs/eth.md): frames are interface 1
 USAGE_PAGE = 0xFF42  # the Tiffin frames interface (vendor-defined HID)
 DESCRIPTOR_PREFIX = bytes.fromhex("0642ff0901")  # Usage Page 0xFF42, Usage 1
+# Xous built with ledger-compat (docs/eth.md): Ledger's ids, and the frames interface (0) has a
+# Ledger's descriptor and carries Ledger's framing too. Told from a real Ledger by the product name.
+LEDGER_COMPAT_IDS = (0x2C97, 0x5011)
+LEDGER_COMPAT_USAGE_PAGE = 0xFFA0
+LEDGER_COMPAT_PREFIX = bytes.fromhex("06a0ff0901")
+LEDGER_COMPAT_PRODUCT = "Tiffin Dabao"
 SYSFS_HIDRAW = "/sys/class/hidraw"
 
 
@@ -76,8 +81,9 @@ def find_devices(sysfs=SYSFS_HIDRAW):
         for n in sorted(os.listdir(sysfs)):
             try:
                 with open(os.path.join(sysfs, n, "device", "report_descriptor"), "rb") as fh:
-                    if fh.read(len(DESCRIPTOR_PREFIX)) == DESCRIPTOR_PREFIX:
-                        found.append(f"hid:/dev/{n}")
+                    head = fh.read(len(DESCRIPTOR_PREFIX))
+                if head == DESCRIPTOR_PREFIX or (head == LEDGER_COMPAT_PREFIX and _ledger_compat_hidraw(sysfs, n)):
+                    found.append(f"hid:/dev/{n}")
             except OSError:
                 pass
         return found
@@ -88,7 +94,19 @@ def find_devices(sysfs=SYSFS_HIDRAW):
     found = ["usb:" + d["path"].hex() for d in hid.enumerate(VENDOR_ID, PRODUCT_ID)
              if d.get("usage_page") == USAGE_PAGE or (not d.get("usage_page") and d.get("interface_number") == 0)]
     return found + ["usb:" + d["path"].hex() for d in hid.enumerate(*LEDGER_COMPAT_IDS)
-                    if d.get("usage_page") == USAGE_PAGE or (not d.get("usage_page") and d.get("interface_number") == 1)]
+                    if LEDGER_COMPAT_PRODUCT in (d.get("product_string") or "")
+                    and (d.get("usage_page") == LEDGER_COMPAT_USAGE_PAGE
+                         or (not d.get("usage_page") and d.get("interface_number") == 0))]
+
+
+def _ledger_compat_hidraw(sysfs, n):
+    """The hidraw node is a Dabao's ledger-compat frames interface, not a real Ledger's."""
+    try:
+        with open(os.path.join(sysfs, n, "device", "uevent")) as fh:
+            ev = fh.read()
+    except OSError:
+        return False
+    return f"HID_ID=0003:{LEDGER_COMPAT_IDS[0]:08X}:{LEDGER_COMPAT_IDS[1]:08X}" in ev and LEDGER_COMPAT_PRODUCT in ev
 
 
 class _HidrawConn:

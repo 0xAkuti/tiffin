@@ -606,6 +606,15 @@ class Discovery(unittest.TestCase):
             (d / "report_descriptor").write_bytes(bytes.fromhex(desc))
         self.assertEqual(tiffinlib.find_devices(str(root)), ["hid:/dev/hidraw3"])
 
+    def test_finds_the_ledger_compat_build_not_a_ledger(self):
+        root = Path(tempfile.mkdtemp())
+        for name, product in (("hidraw1", "Ledger Nano S Plus"), ("hidraw2", "Ledger Tiffin Dabao (Ledger-compatible)")):
+            d = root / name / "device"
+            d.mkdir(parents=True)
+            (d / "report_descriptor").write_bytes(bytes.fromhex("06a0ff0901a101"))
+            (d / "uevent").write_text(f"HID_ID=0003:00002C97:00005011\nHID_NAME={product}\n")
+        self.assertEqual(tiffinlib.find_devices(str(root)), ["hid:/dev/hidraw2"])
+
     def test_explicit_transport(self):
         t = tiffinlib.Transport("hid:/dev/hidraw7")
         self.assertEqual(t.resolve(), "hid:/dev/hidraw7")
