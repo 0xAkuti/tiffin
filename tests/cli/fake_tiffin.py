@@ -74,7 +74,7 @@ def manifest(m):
     # libs/tiffin-manifest: RAM in 4 KiB pages above 16 bits of permissions
     perms, ram = word & 0xFFFF, (word >> 16) * 4096
     return {"app_id": app_id.decode(), "version": version, "perms": perms, "dev": dev, "code": code,
-            "ok": fmt == 1 and ram > 0 and verify(dev, sig, msg), "identity": ident, "ram": ram}
+            "ok": fmt in (1, 2) and ram > 0 and verify(dev, sig, msg), "identity": ident, "ram": ram}
 
 
 def store_err(code):

@@ -55,14 +55,14 @@ NOTES_CLI = {
 
 
 def make_package(path, dev, app_id="com.example.hello", version="1.0.0", perms=3, code=b"code", tamper=None,
-                 ram=256 * 1024, cli=None, adapter=None, title="Hello", screen=None):
+                 ram=256 * 1024, cli=None, adapter=None, title="Hello", screen=None, fmt=2):
     """A package like `cargo tiffin build` writes (format 3; the image is not a real program)."""
     major, minor, patch = map(int, version.split("."))
     app_version = major * 1_000_000 + minor * 1000 + patch
     image = b"TFNI" + struct.pack("<II", 0x10000, 0) + code
     code_hash = hashlib.sha512(b"tiffin.code.v1\0" + image[4:]).digest()
     aid = app_id.encode()
-    head = struct.pack("<4I", 1, app_version, perms | (ram // 4096) << 16, len(aid))
+    head = struct.pack("<4I", fmt, app_version, perms | (ram // 4096) << 16, len(aid))
     msg = b"tiffin.app.v1\0" + head + aid + raw(dev) + code_hash
     man = head + aid.ljust(64, b"\0") + raw(dev) + code_hash + dev.sign(msg)
     identity = hashlib.sha512(b"tiffin.id.v1\0" + raw(dev) + struct.pack("<I", len(aid)) + aid).digest()[:32]
@@ -164,6 +164,10 @@ class CliTest(unittest.TestCase):
         self.assertIn("Checked    signed by its developer", out)
         self.assertNotIn("doesn't say how much RAM", out)
         self.assertIn("unsupported manifest", self.tiffin("info", str(make_package(self.tmp / "o.tfn", self.dev, ram=0)), ok=False))
+        # format 1 (the whole app) is still read; format 3 isn't
+        old = self.tiffin("info", str(make_package(self.tmp / "f1.tfn", self.dev, ram=320 * 1024, fmt=1)))
+        self.assertIn("Memory     up to 320 KiB\n", old)
+        self.assertIn("unsupported manifest", self.tiffin("info", str(make_package(self.tmp / "f3.tfn", self.dev, fmt=3)), ok=False))
         self.tiffin("install", str(p), "--ram", "--yes")
         out = self.tiffin("list")
         self.assertRegex(self.tiffin("list", "-v"), r"Hello +com\.example\.hello +1\.0\.0 .* 100 \(150\) / 320 ")

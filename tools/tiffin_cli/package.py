@@ -6,6 +6,7 @@ and version), and package.sig over all six (`cargo tiffin build`).
 import hashlib
 import json
 import re
+import struct
 import zipfile
 
 import tiffinlib
@@ -43,6 +44,18 @@ def _ed25519_verify(pubkey, sig, msg):
         return True
     except (InvalidSignature, ValueError):
         return False
+
+
+def image_span(image):
+    """RAM an image's code and data take when loaded into RAM (tiffin-sdk `image_span`): its
+    first section's page to its last section's end, and a page of start code. 0 if it has no
+    sections."""
+    if len(image) < 12 or not (n := struct.unpack_from("<I", image, 8)[0]) or len(image) < 12 + 8 * n:
+        return 0
+    first = struct.unpack_from("<I", image, 12)[0]
+    last, sf = struct.unpack_from("<II", image, 12 + 8 * (n - 1))
+    lo, hi = first & ~0xFFF, (last + (sf & 0xFFFFFF) + 0xFFF) & ~0xFFF
+    return max(hi - lo, 0) + 4096
 
 
 def image_code_hash(image):
@@ -165,7 +178,12 @@ class Package:
         f.append(("Developer", self.developer[:8].hex()))
         names = tiffinlib.perm_names(self.permissions)
         f.append(("It can", "; ".join(tiffinlib.PERM_HELP.get(n, n) for n in names) or "nothing special"))
-        f.append(("Memory", f"up to {self.ram // 1024} KiB"))
+        if self.m["format"] == 1:  # the whole app
+            f.append(("Memory", f"up to {self.ram // 1024} KiB"))
+        else:
+            span = image_span(self.image)
+            f.append(("Memory", f"up to {self.ram // 1024} KiB besides its code and data"
+                                + (f" ({span // 1024} KiB)" if span else "")))
         if self.adapter in ADAPTERS:
             f.append(("Use", ADAPTERS[self.adapter]["use"]))
         elif self.cli:

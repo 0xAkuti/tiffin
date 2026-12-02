@@ -351,9 +351,10 @@ def parse_manifest(m):
     if len(m) != MANIFEST_LEN:
         raise ValueError(f"manifest is {len(m)} bytes, not {MANIFEST_LEN}")
     fmt, version, word, id_len = struct.unpack_from("<4I", m, 0)
-    # permissions in the low 16 bits, the app's RAM in 4 KiB pages above (docs/ram.md)
+    # permissions in the low 16 bits, the app's RAM in 4 KiB pages above (docs/ram.md): format 2
+    # counts it beyond the app's code and data, format 1 the whole app
     perms, ram = word & 0xFFFF, (word >> 16) * 4096
-    if fmt != 1 or not 1 <= id_len <= 64 or not ram:
+    if fmt not in (1, 2) or not 1 <= id_len <= 64 or not ram:
         raise ValueError("unsupported manifest")
     app_id = m[16:16 + id_len].decode("ascii")
     d = {"format": fmt, "version": version, "permissions": perms, "ram": ram, "app_id": app_id,

@@ -92,7 +92,7 @@ class TuiTest(unittest.IsolatedAsyncioTestCase):
             pick.query_one("#path", Input).value = str(pkg)
             await self.click(pilot, "#ok")
             preview = await self.wait_for(pilot, screens.Preview)
-            self.assertIn(("Memory", "up to 256 KiB"), preview.facts)
+            self.assertIn(("Memory", "up to 256 KiB besides its code and data"), preview.facts)
             await self.click(pilot, "#keep")
             await self.wait_for(pilot, screens.Confirm)  # pair this computer first
             await self.click(pilot, "#yes")
