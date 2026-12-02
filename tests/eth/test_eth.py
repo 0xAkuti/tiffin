@@ -11,8 +11,10 @@ and messages.
 
 On the board (the eth app installed; touches by the dev console), set TIFFIN_ETH_BOARD=frames
 (any firmware) or TIFFIN_ETH_BOARD=ledger (firmware built with ledger-compat, the gate's `ledger`
-verb) instead of TIFFIN_ETH_SIM. The account is then the device's own: the checks recover every
-signature to the address the device gave.
+verb) instead of TIFFIN_ETH_SIM. The account is the device's recovery phrase's: with
+TIFFIN_ETH_PHRASE=abandon (a board set up with the test phrase "abandon ... about") it must be that
+phrase's address, as in every wallet; otherwise every signature must recover to the address the
+device gave.
 """
 
 import json
@@ -112,8 +114,8 @@ _device_address = None
 
 
 def expected_address():
-    if BOARD:
-        # the device's own account: every signature must recover to the address it gave
+    if BOARD and os.environ.get("TIFFIN_ETH_PHRASE") != "abandon":
+        # the device's own phrase: every signature must recover to the address it gave
         return _device_address
     Account.enable_unaudited_hdwallet_features()
     return Account.from_mnemonic(MNEMONIC, account_path="m/" + PATH).address
