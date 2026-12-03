@@ -183,8 +183,16 @@ class Main(Screen):
                         yield Button(compact=True, label="Erase…", id="erase", variant="error")
         yield Footer()
 
+    def computers_table(self):
+        """The paired computers' table, with its columns: the first look at the device can fill
+        it before on_mount ran."""
+        t = self.query_one("#computers", DataTable)
+        if not t.columns:
+            t.add_columns("Computer", "Key", "")
+        return t
+
     def on_mount(self):
-        self.query_one("#computers", DataTable).add_columns("Computer", "Key", "")
+        self.computers_table()
         self.query_one("#orphans").display = False
         self.query_one("#banner").display = False
         self.query_one("#apps-empty").display = False
@@ -247,7 +255,7 @@ class Main(Screen):
             "This computer is paired: it can install and remove apps." if s.paired else
             "This computer isn't paired. Pair it to install and remove apps.")
         self.query_one("#pair").display = not s.paired
-        t = self.query_one("#computers", DataTable)
+        t = self.computers_table()
         t.clear()
         for k in s.computers:
             name = s.computer_names.get(k) or ("This computer" if k == s.this_computer else "Unnamed computer")
