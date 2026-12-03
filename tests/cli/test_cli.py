@@ -242,6 +242,13 @@ class CliTest(unittest.TestCase):
         self.tiffin("remove", "com.example.notes", "--yes")
         self.assertIn("Unknown command 'notes'", self.tiffin("notes", "list", ok=False))
 
+    def test_empty_text_only_with_min_0(self):
+        from tiffin_cli.appcli import CommandError, parse_arg
+        self.assertEqual(parse_arg({"name": "user", "type": "text", "min": 0, "max": 4}, ""), (b"", ""))
+        for a in ({"name": "n", "type": "text"}, {"name": "n", "type": "text", "min": 1, "max": 4}):
+            with self.assertRaises(CommandError):
+                parse_arg(a, "")
+
     def test_malformed_commands_are_refused(self):
         bad = dict(NOTES_CLI, commands=[{"name": "add", "request": [{"u8": "missing"}]}])
         out = self.tiffin("info", str(self.notes_pkg(cli=bad)), ok=False)

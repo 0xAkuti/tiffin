@@ -51,7 +51,7 @@ reply = { each = [{ str8 = "name" }, { u32 = "code" }, { u8 = "digits" }, { u16 
           show = "{name:24} {code:0digits}  ({left}s)", empty = "no accounts" }
 ```
 
-- **Arguments**: `text` (UTF-8, `min`/`max` bytes), `int` (`min`/`max`), `base32` and `hex` (bytes,
+- **Arguments**: `text` (UTF-8, `min`/`max` bytes; empty only with `min = 0`), `int` (`min`/`max`), `base32` and `hex` (bytes,
   `min`/`max`), `choice` (names to numbers). Positional unless `option = true` (`--name VALUE`).
   `default` fills in a missing one. `secret = true` asks for a missing value without showing it.
   `many = true` (the last argument, text) takes the rest. With `filter = FIELD`, those values

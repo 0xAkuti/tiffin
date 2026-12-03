@@ -290,8 +290,9 @@ def parse_arg(a, raw):
     name = a["name"]
     if t == "text":
         b = raw.encode()
-        if (lo is not None and len(b) < lo) or (hi is not None and len(b) > hi) or not b:
-            raise CommandError(f"{name}: {lo or 1}-{hi if hi is not None else 255} bytes")
+        # empty only when the app says so (min = 0), e.g. an optional username
+        if (lo is not None and len(b) < lo) or (hi is not None and len(b) > hi) or (not b and lo != 0):
+            raise CommandError(f"{name}: {1 if lo is None else lo}-{hi if hi is not None else 255} bytes")
         return b, raw
     if t == "int":
         try:
