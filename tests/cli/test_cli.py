@@ -465,6 +465,10 @@ class CliTest(unittest.TestCase):
                                           "size": 2048, "sha256": "00" * 32}]}
         (self.tmp / "index.json").write_text(json.dumps(idx))
         self.assertIn("2027.01.01 is out", self.tiffin("firmware", "--from", str(self.tmp / "index.json")))
+        # later builds of the same day count, as numbers (.10 after .9)
+        idx["releases"] = [dict(idx["releases"][0], version=v) for v in ("2026.12.03.9", "2026.12.03.10", "2026.12.03.x")]
+        (self.tmp / "index.json").write_text(json.dumps(idx))
+        self.assertIn("2026.12.03.10 is out", self.tiffin("firmware", "--from", str(self.tmp / "index.json")))
         self.assertIn("doesn't match its release", self.tiffin("firmware", "update", "--from", str(self.tmp / "index.json"),
                                                                "--yes", ok=False))
 

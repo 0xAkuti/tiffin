@@ -74,6 +74,11 @@ def _cap(e):
     return s[:1].upper() + s[1:]
 
 
+def firmware_order(version):
+    """A firmware version (`2026.12.03`, a later build that day `2026.12.03.2`) as numbers to compare."""
+    return tuple(int(x) for x in re.findall(r"\d+", str(version)))
+
+
 @dataclasses.dataclass
 class Snapshot:
     """What the Dabao runs and keeps, as this computer sees it."""
@@ -157,10 +162,10 @@ class Tiffin:
             raise TiffinError(f"No firmware list: {e}")
         if not isinstance(idx, dict) or idx.get("format") != 1 or not isinstance(idx.get("releases"), list):
             raise TiffinError("Not a Tiffin firmware list")
-        ok = [r for r in idx["releases"] if isinstance(r, dict) and re.fullmatch(r"\d{4}\.\d{2}\.\d{2}", str(r.get("version")))
+        ok = [r for r in idx["releases"] if isinstance(r, dict) and re.fullmatch(r"\d{4}\.\d{2}\.\d{2}(\.\d+)?", str(r.get("version")))
               and r.get("build") in ("default", "ledger") and isinstance(r.get("file"), str) and ".." not in r["file"]
               and isinstance(r.get("size"), int) and re.fullmatch(r"[0-9a-f]{64}", str(r.get("sha256")))]
-        return sorted(ok, key=lambda r: r["version"], reverse=True), source
+        return sorted(ok, key=lambda r: firmware_order(r["version"]), reverse=True), source
 
     def firmware_file(self, release, base):
         """The release's UF2 file, checked against its size and SHA-256."""
@@ -188,7 +193,7 @@ class Tiffin:
             if not pick:
                 raise TiffinError("No firmware in the list")
             rel = pick[0]
-            if running and rel["version"] <= running[0] and not force:
+            if running and firmware_order(rel["version"]) <= firmware_order(running[0]) and not force:
                 self.ui.info(f"Tiffin {running[0]} is the newest")
                 return None
             data, what = self.firmware_file(rel, base), f"Tiffin {rel['version']}"

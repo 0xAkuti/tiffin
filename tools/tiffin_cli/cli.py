@@ -44,7 +44,7 @@ import tiffinlib
 
 from . import __version__
 from .errors import Cancelled, TiffinError
-from .ops import RESERVED, UDEV_RULE, Tiffin, ram_text
+from .ops import RESERVED, UDEV_RULE, Tiffin, firmware_order, ram_text
 from .ui import UI
 
 
@@ -434,7 +434,7 @@ def cmd_firmware(tf, a):
         print("Tiffin firmware from before 2026-12-03 (it doesn't say its version): tiffin firmware update")
         return
     print(f"Tiffin {s.firmware[0]}" + (" (wallet build)" if s.firmware[1] == "ledger" else ""))
-    if newest and newest["version"] > s.firmware[0]:
+    if newest and firmware_order(newest["version"]) > firmware_order(s.firmware[0]):
         print(OUT.yellow(f"{newest['version']} is out: tiffin firmware update"))
     elif newest:
         print(OUT.dim("Up to date"))
