@@ -32,6 +32,7 @@ A source is a `.tfn` file, an https URL, `github:OWNER/REPO[@TAG][#APP]` (a GitH
 | `update [APP_ID...]` | newer releases of apps installed from a source |
 | `remove APP_ID [--keep-data]`, `stop APP_ID\|PID` | uninstall, with its data on the device unless kept (a touch); stop until the next boot (frees its RAM) |
 | `usage` | what uses the device's RAM and storage: the firmware, each app, data left by removed apps |
+| `firmware [update [--from LIST\|FILE] [--build B] [--wait] \| start straight\|wait]` | the firmware's version and updates; whether the bootloader waits at every start (`firmware.md`) |
 | `sync [PKG...]` | set up this computer for the apps already on the device (also done by itself: below) |
 | `APP COMMAND ...`, `run APP_ID COMMAND ...` | an app's declared commands (`tiffin APP help`) |
 | `setup [status] [--new [--12] \| --import \| --no-words]` | the device's keys, once |
