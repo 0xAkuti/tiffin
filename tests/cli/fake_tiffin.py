@@ -487,6 +487,12 @@ def handle(st, target, payload):
         return 2, nostr_app(payload)
     if app_id == "io.github.0xakuti.tiffin.eth" and payload[:1] == b"\x01":
         return 2, eth_accounts(payload)
+    if app_id == "io.github.0xakuti.tiffin.passwords":
+        return 2, passwords_app(st, payload)
+    if app_id == "io.github.0xakuti.tiffin.dice":
+        return 2, dice_app(st, payload)
+    if app_id == "io.github.0xakuti.tiffin.blackjack":
+        return 2, blackjack_app(st, payload)
     return 2, (b"\x00hello" if payload[:1] == b"\x01" else b"\x01")
 
 
@@ -548,6 +554,191 @@ def eth_accounts(p):
         addr = "0x" + hashlib.sha256(path.encode()).hexdigest()[:40]
         out += struct.pack("<I", n) + bytes([len(path)]) + path.encode() + bytes([len(addr)]) + addr.encode()
     return out
+
+
+def _text(b, i, lo, hi):
+    """A length-prefixed UTF-8 text at b[i] (lo-hi bytes): (text, next index), or None."""
+    if i >= len(b) or not lo <= b[i] <= hi or i + 1 + b[i] > len(b):
+        return None
+    try:
+        return b[i + 1:i + 1 + b[i]].decode(), i + 1 + b[i]
+    except UnicodeDecodeError:
+        return None
+
+
+def _t8(s):
+    return bytes([len(s.encode())]) + s.encode()
+
+
+PW_SETS = [(1, "abcdefghijklmnopqrstuvwxyz"), (2, "ABCDEFGHIJKLMNOPQRSTUVWXYZ"), (4, "0123456789"), (8, "!#$%&*+-=?@^_")]
+
+
+def _make_password(n, classes):
+    import secrets
+    sets = [cs for bit, cs in PW_SETS if classes & bit]
+    if not sets or classes & ~0x0F or not 8 <= n <= 64:
+        return None
+    while True:
+        pw = "".join(secrets.choice("".join(sets)) for _ in range(n))
+        if all(any(c in cs for c in pw) for cs in sets):
+            return pw
+
+
+def passwords_app(st, p):
+    """The passwords app (tiffin-passwords-core `handle`); every touch approved."""
+    db = st.setdefault("passwords", {})
+    op = p[:1]
+    if op == b"\x01" and len(p) == 1:
+        return b"\x00" + b"".join(_t8(n) + _t8(u) for n, (u, _) in sorted(db.items()))
+    if op == b"\x05" and len(p) == 3:
+        pw = _make_password(p[1], p[2])
+        return b"\x01" if pw is None else b"\x00" + _t8(pw)
+    name = _text(p, 1, 1, 24)
+    if op == b"\x02" and name:
+        user = _text(p, name[1], 0, 40)
+        if not user or len(p) < user[1] + 2:
+            return b"\x01"
+        n, classes, given = p[user[1]], p[user[1] + 1], p[user[1] + 2:]
+        if name[0] in db:
+            return b"\x02"
+        if len(db) >= 30:
+            return b"\x04"
+        pw = given.decode() if n == 0 and 1 <= len(given) <= 64 else _make_password(n, classes) if not given else None
+        if pw is None:
+            return b"\x01"
+        db[name[0]] = [user[0], pw]
+        return b"\x00" + _t8(pw)
+    if op in (b"\x03", b"\x04") and name and name[1] == len(p):
+        if name[0] not in db:
+            return b"\x03"
+        if op == b"\x04":
+            del db[name[0]]
+            return b"\x00"
+        return b"\x00" + _t8(db[name[0]][0]) + _t8(db[name[0]][1])
+    return b"\x01"
+
+
+GAME_KEY = 7  # the P-256 scalar of the fake dice and blackjack apps
+
+
+def _p256():
+    from cryptography.hazmat.primitives.asymmetric import ec
+    return ec.derive_private_key(GAME_KEY, ec.SECP256R1())
+
+
+def _p256_public():
+    pub = _p256().public_key().public_numbers()
+    return pub.x.to_bytes(32, "big") + pub.y.to_bytes(32, "big")
+
+
+def _p256_sign(msg):
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
+    r, s = decode_dss_signature(_p256().sign(msg, ec.ECDSA(hashes.SHA256())))
+    return r.to_bytes(32, "big") + s.to_bytes(32, "big")
+
+
+def dice_app(st, p):
+    """The dice app (tiffin-fair `dice`)."""
+    import secrets
+    d = st.setdefault("dice", {"session": secrets.token_hex(8), "rolls": 0})
+    if p == b"\x01":
+        return b"\x00" + _p256_public()
+    if len(p) >= 3 and p[0] in (2, 3) and 1 <= p[1] <= 10 and 2 <= p[2] <= 100:
+        count, sides, nonce = p[1], p[2], p[3:]
+        dice = bytes(secrets.randbelow(sides) + 1 for _ in range(count))
+        if p[0] == 3 and not nonce:
+            text = " + ".join(map(str, dice)) + (f" = {sum(dice)}" if count > 1 else "")
+            return b"\x00" + text.encode()
+        if p[0] == 2 and len(nonce) <= 32:
+            d["rolls"] += 1
+            head = bytes.fromhex(d["session"]) + struct.pack("<I", d["rolls"]) + bytes([sides, count]) + dice
+            sig = _p256_sign(b"tiffin.dice.v1\0" + head + bytes([len(nonce)]) + nonce)
+            return b"\x00" + head + sig
+    return b"\x01"
+
+
+def _bj_total(cards):
+    t = sum(1 if c % 13 == 0 else 10 if c % 13 >= 9 else c % 13 + 1 for c in cards)
+    soft = any(c % 13 == 0 for c in cards) and t + 10 <= 21
+    return t + 10 if soft else t
+
+
+def _bj_natural(cards):
+    return len(cards) == 2 and _bj_total(cards) == 21
+
+
+def blackjack_app(st, p):
+    """The blackjack app (tiffin-fair `blackjack`): the same deck, signatures and rules. A
+    `deck` in the state (52 card numbers) deals that deck next, for tests."""
+    import secrets
+    g = st.setdefault("blackjack", {"chips": 100, "hands": 0, "hand": None})
+    h = g["hand"]
+    playing = h is not None and h["outcome"] == 0
+
+    def settle():
+        p_, (pn, dn) = _bj_total(h["player"]), (_bj_natural(h["player"]), _bj_natural(h["dealer"]))
+        if p_ <= 21 and not pn and not dn:
+            while _bj_total(h["dealer"]) < 17:
+                h["dealer"].append(h["deck"][h["next"]])
+                h["next"] += 1
+        d = _bj_total(h["dealer"])
+        bet = h["bet"]
+        h["outcome"], h["paid"] = ((4, 0) if p_ > 21 else (3, bet) if pn and dn else (2, bet + bet * 3 // 2) if pn
+                                   else (4, 0) if dn else (1, 2 * bet) if d > 21 or p_ > d else (3, bet) if p_ == d
+                                   else (4, 0))
+        g["chips"] += h["paid"]
+
+    if p == b"\x01":
+        return b"\x00" + _p256_public()
+    if p[:1] == b"\x03" and len(p) == 21:
+        bet = struct.unpack_from("<I", p, 1)[0]
+        if playing:
+            return b"\x02"
+        if not 1 <= bet <= g["chips"]:
+            return b"\x04"
+        deck = g.pop("deck", None) or secrets.SystemRandom().sample(range(52), 52)
+        salt = secrets.token_bytes(16)
+        commit = hashlib.sha256(b"tiffin.deck.v1\0" + salt + bytes(deck)).digest()
+        g["hands"] += 1
+        g["chips"] -= bet
+        sig = _p256_sign(b"tiffin.blackjack.v1\0" + struct.pack("<I", g["hands"]) + p[5:] + commit)
+        h = g["hand"] = {"no": g["hands"], "bet": bet, "seed": p[5:].hex(), "salt": salt.hex(), "deck": deck,
+                         "commit": commit.hex(), "sig": sig.hex(), "next": 4, "player": [deck[0], deck[2]],
+                         "dealer": [deck[1], deck[3]], "outcome": 0, "paid": 0}
+        if _bj_natural(h["player"]) or _bj_natural(h["dealer"]):
+            settle()
+    elif p in (b"\x04", b"\x05", b"\x06"):
+        if not playing:
+            return b"\x03"
+        if p == b"\x06":
+            if len(h["player"]) != 2 or g["chips"] < h["bet"]:
+                return b"\x04"
+            g["chips"] -= h["bet"]
+            h["bet"] *= 2
+        if p != b"\x05":
+            h["player"].append(h["deck"][h["next"]])
+            h["next"] += 1
+        if p != b"\x04" or _bj_total(h["player"]) >= 21:
+            settle()
+    elif p == b"\x07":
+        if playing:
+            return b"\x02"
+        if g["chips"]:
+            return b"\x04"
+        g["chips"] = 100
+    elif p != b"\x02":
+        return b"\x01"
+    out = b"\x00" + struct.pack("<II", g["chips"], g["hands"])
+    if h is None:
+        return out + b"\x00"
+    over = h["outcome"] != 0
+    dealer = h["dealer"] if over else h["dealer"][:1]
+    out += bytes([2 if over else 1]) + struct.pack("<IIBI", h["no"], h["bet"], h["outcome"], h["paid"])
+    out += bytes.fromhex(h["seed"] + h["commit"] + h["sig"])
+    out += bytes([len(h["player"])]) + bytes(h["player"]) + bytes([len(dealer)]) + bytes(dealer)
+    return out + (bytes.fromhex(h["salt"]) + bytes(h["deck"]) if over else b"")
 
 
 MAX_PAYLOAD = 2048  # tiffin-frames
