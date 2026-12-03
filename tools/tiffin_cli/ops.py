@@ -195,6 +195,16 @@ class Tiffin:
         self.install_firmware(data, wait=wait, progress=lambda d, t: self.ui.progress(d, t, "firmware"))
         return what
 
+    def boot_from_bootloader(self):
+        """Tells a Dabao waiting in its bootloader to start its firmware (as PROG does)."""
+        port = boot1.find_port()
+        if port is None:
+            raise TiffinError("No Dabao is waiting in its bootloader")
+        try:
+            boot1.Boot1(boot1.SerialPort(port)).boot()
+        except (boot1.Boot1Error, OSError) as e:
+            raise TiffinError(_cap(e), "tiffin doctor --udev-rule shows the rule this user needs for its port")
+
     def set_boot_wait(self, on):
         """Whether the Dabao waits in its bootloader at every start (a 2-second hold). Off: it
         starts Tiffin straight away."""
@@ -969,7 +979,7 @@ class Tiffin:
                 _sysfs(d, "idVendor") == "1d50" and _sysfs(d, "idProduct") == "6196"
                 for d in os.listdir("/sys/bus/usb/devices"))
             checks.append(Check("Dabao", False, "not found",
-                                "it is waiting in its bootloader: press PROG to start it" if boot
+                                "it is waiting in its bootloader: tiffin firmware boot (or press PROG)" if boot
                                 else "plug it in and let it start"))
         for spec in found:
             if spec.startswith("hid:") and not os.access(spec[4:], os.R_OK | os.W_OK):

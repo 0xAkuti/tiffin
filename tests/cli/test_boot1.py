@@ -75,6 +75,11 @@ class Boot1Test(unittest.TestCase):
         b.boot()
         self.assertTrue(port.booted)
 
+    def test_boot_alone_starts_the_firmware(self):
+        port = FakeBoot1()
+        boot1.Boot1(port).boot()
+        self.assertTrue(port.booted)
+
     def test_a_block_that_never_takes_stops_before_booting(self):
         class Deaf(FakeBoot1):
             def command(self, line):

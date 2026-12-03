@@ -17,10 +17,13 @@ the file to the bridge's `flash` verb.
 tiffin firmware                      # version, build, whether a newer one is out, how it starts
 tiffin firmware update               # the newest of the build it runs; --from LIST|FILE.uf2, --build, --wait
 tiffin firmware start straight|wait  # whether the bootloader waits at every start (a hold of PB1)
+tiffin firmware boot                 # a Dabao waiting in its bootloader: start the firmware (as PROG does)
 ```
 
 In the web app: **Install Tiffin on a Dabao** on the start page (a Dabao without Tiffin), and
-**Firmware** on the Dabao page (update, and the *Start Tiffin straight away* switch).
+**Firmware** on the Dabao page (update, and the *Start Tiffin straight away* switch). When the
+Dabao is waiting in its bootloader (a port this site was allowed before), the disconnected screen
+offers **Start Tiffin** (`boot`) and **Install firmware**.
 
 1. A running Tiffin restarts into its bootloader after a 2-second hold of PB1 (manager op
    `0x2c` mode 2, owner-signed; it turns the bootloader's wait on and restarts a moment later).

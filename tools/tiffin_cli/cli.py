@@ -19,7 +19,7 @@ Your Dabao
   lock                       end touch windows: apps need a touch again
   computers [rename|unpair]  the computers paired with it
   usage                      what uses its memory and storage
-  firmware [update|start]    its firmware: version, updates, starting straight away or waiting
+  firmware [ACTION]          its firmware: version; update, start straight|wait, boot
   passkeys [remove SITE|pin] passkeys on it, and the security key's PIN
   backup FILE, restore FILE  save and restore app data (passkeys, accounts)
   reset                      erase its keys and app data
@@ -394,6 +394,10 @@ def cmd_computers(tf, a):
 
 
 def cmd_firmware(tf, a):
+    if a.action == "boot":
+        tf.boot_from_bootloader()
+        tf.ui.ok("Tiffin is starting")
+        return
     if a.action == "start":
         if a.how not in ("straight", "wait"):
             raise TiffinError("How should it start?", "tiffin firmware start straight|wait")
@@ -617,7 +621,7 @@ def parser():
     s.add_argument("name", nargs="*", help="rename: its new name")
     cmd("usage", cmd_usage, "what uses the Dabao's memory and storage")
     s = cmd("firmware", cmd_firmware, "the Dabao's firmware: version, updates, how it starts")
-    s.add_argument("action", nargs="?", choices=["status", "update", "start"], default="status")
+    s.add_argument("action", nargs="?", choices=["status", "update", "start", "boot"], default="status")
     s.add_argument("how", nargs="?", help="start: straight (the default) or wait (in the bootloader, for developers)")
     s.add_argument("--from", dest="source", help="update: a firmware list (index.json, path or https URL) or a .uf2 file")
     s.add_argument("--build", choices=["default", "ledger"], help="update: which build (default: the one it runs)")
