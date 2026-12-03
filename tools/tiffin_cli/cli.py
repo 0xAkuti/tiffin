@@ -299,8 +299,8 @@ def cmd_update(tf, a):
 
 def cmd_remove(tf, a):
     # data a removed app left: `tiffin usage` lists it by identity
-    hit = [i for i in tf.app_data() or {} if i.startswith(a.app.lower())] \
-        if all(c in "0123456789abcdef" for c in a.app.lower()) and len(a.app) >= 8 else []
+    hit = [o["identity"] for o in tf.usage()["orphans"] if o["identity"].startswith(a.app.lower())] \
+        if all(c in "0123456789abcdef" for c in a.app.lower()) and len(a.app) >= 8 and tf.app_data() else []
     if len(hit) == 1:
         if not tf.ui.confirm(f"Delete the data of app {hit[0][:16]}? It can't come back.", danger=True):
             raise Cancelled()

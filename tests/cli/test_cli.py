@@ -404,6 +404,12 @@ class CliTest(unittest.TestCase):
         self.assertIn("Removed app " + ident[:16], self.tiffin("usage"))
         self.tiffin("remove", ident[:12], "--yes")
         self.assertEqual(self.device()["app_data"], {})
+        # an installed app's data isn't "left": remove ID doesn't touch it
+        self.tiffin("install", str(make_package(self.tmp / "a.tfn", self.dev, title="Greeter")), "--yes")
+        self.put_data(ident, 1)
+        self.tiffin("remove", ident[:12], "--yes", ok=False)
+        self.assertEqual(self.device()["app_data"], {ident: 1})
+        self.tiffin("remove", "hello", "--yes")
         # no touch: the data stays and it says so
         self.tiffin("install", str(make_package(self.tmp / "a.tfn", self.dev, title="Greeter")), "--yes")
         self.put_data(ident, 1)
