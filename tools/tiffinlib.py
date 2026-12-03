@@ -282,11 +282,20 @@ def device_apps(transport, stopped=None, info=None):
     ram_limit: bytes or None, ram_peak: the most it held, bytes or None, touch_left: seconds left in
     its touch window, or None if none is open). Apps that ended by themselves go into `stopped` if given (dicts:
     app_id, version, why, ram, code, identity, restart_in: seconds or None). `info`, if given, gets
-    "room": the RAM a new app could be given now (bytes), when the device says."""
+    "room": the RAM a new app could be given now (bytes), "firmware": (version, build) and
+    "bootwait": whether boot1 waits at every start, when the device says."""
     text = transport.request(ROUTER, b"apps").decode("ascii", "replace")
     apps = []
     for line in text.splitlines():
         f = line.split(" ")
+        if f[:2] == ["-", "firmware"] and len(f) == 4:
+            if info is not None:
+                info["firmware"] = (f[2], f[3])
+            continue
+        if f[:2] == ["-", "bootwait"] and len(f) == 3:
+            if info is not None:
+                info["bootwait"] = f[2] == "1"
+            continue
         if f[:2] == ["-", "room"] and len(f) == 3:
             if info is not None:
                 info["room"] = int(f[2])
@@ -430,7 +439,9 @@ def lock(transport):
 MGR_CHALLENGE, MGR_FORGET, MGR_STORE_LIST, MGR_PAIR, MGR_OWNER = 0x15, 0x16, 0x17, 0x18, 0x19
 MGR_UNPAIR, MGR_STORE_READ = 0x25, 0x26
 MGR_PERSIST_STREAM = 0x28
-MGR_RENAME, MGR_WIPE_DATA, MGR_USAGE = 0x29, 0x2a, 0x2b
+MGR_RENAME, MGR_WIPE_DATA, MGR_USAGE, MGR_BOOT = 0x29, 0x2a, 0x2b, 0x2c
+# how the Dabao starts (`boot`): boot1 boots straight on, waits at every start, or restart into it now
+BOOT_NO_WAIT, BOOT_WAIT, BOOT_RESTART = 0, 1, 2
 NAME_LEN = 32  # a paired computer's name: UTF-8, zero-padded
 STORE_STATUS = {1: "this computer isn't paired with the Dabao", 2: "no computer is paired with the Dabao yet",
                 3: "already paired", 4: "the Dabao refused the app (its signature doesn't check out)",
@@ -440,7 +451,7 @@ STORE_STATUS = {1: "this computer isn't paired with the Dabao", 2: "no computer 
                 13: "the words didn't match; nothing was changed", 14: "the Dabao isn't set up yet",
                 15: "this backup belongs to another Dabao, or is damaged"}
 OWNER_PERSIST, OWNER_REMOVE, OWNER_SETUP, OWNER_RESET, OWNER_BACKUP, OWNER_RESTORE, OWNER_UNPAIR = 1, 2, 3, 4, 5, 6, 7
-OWNER_RENAME, OWNER_WIPE_DATA = 8, 9
+OWNER_RENAME, OWNER_WIPE_DATA, OWNER_BOOT = 8, 9, 10
 MAX_HOST_PART = 8192
 STORE_READ_MAX = 1024  # bytes one MGR_STORE_READ answers (a frame takes 2048)
 
@@ -515,6 +526,14 @@ def wipe_data(transport, identity, sign):
     challenge = _store(transport, bytes([MGR_CHALLENGE]))[:32]
     sig = sign(owner_message(OWNER_WIPE_DATA, challenge, hashlib.sha512(identity).digest()))
     _store(transport, bytes([MGR_WIPE_DATA]) + identity + sig, TOUCH_TIMEOUT)
+
+
+def boot(transport, mode, sign):
+    """Changes how the Dabao starts (signed, then a 2-second hold of PB1); whether boot1 now
+    waits. BOOT_RESTART: it restarts into boot1 a moment after answering."""
+    challenge = _store(transport, bytes([MGR_CHALLENGE]))[:32]
+    sig = sign(owner_message(OWNER_BOOT, challenge, hashlib.sha512(b"tiffin.boot.v1" + bytes([mode])).digest()))
+    return _store(transport, bytes([MGR_BOOT, mode]) + sig, TOUCH_TIMEOUT)[0] == 1
 
 
 def usage(transport):

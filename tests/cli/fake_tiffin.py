@@ -290,6 +290,7 @@ def router(st, p):
                  for a in st["apps"]]
         lines += [f"- stopped {s['app_id']} {s['version']} {s['why']} {s['ram']} {s['code']} {s['identity']} "
                   f"{s['restart']}\n" for s in st.get("stopped", [])]
+        lines += [f"- firmware {st.get('firmware', '2026.12.03')} ledger\n", f"- bootwait {int(st.get('bootwait', True))}\n"]
         return "".join(lines).encode()
     op, body = p[0], p[1:]
     if 0x1a <= op <= 0x1e:
@@ -391,6 +392,23 @@ def router(st, p):
             return store_err(4)
         st.setdefault("app_data", {}).pop(ident.hex(), None)
         return b"\x00"
+    if op == 0x2c:  # how it starts: alone, whether boot1 waits; else signed and held
+        if not body:
+            return bytes([0, int(st.get("bootwait", True))])
+        if len(body) != 65 or body[0] > 2:
+            return b"\x01"
+        ch, st["challenge"] = st["challenge"], None
+        if ch is None:
+            return store_err(8)
+        if st.get("no_touch"):
+            return b"\x08"
+        if not owned(st, body[1:], b"tiffin.owner.v1\0\x0a" + bytes.fromhex(ch)
+                     + hashlib.sha512(b"tiffin.boot.v1" + body[:1]).digest()):
+            return store_err(1)
+        st["bootwait"] = body[0] != 0
+        if body[0] == 2:
+            st["restarted_into_boot1"] = True
+        return bytes([0, int(st["bootwait"])])
     if op == 0x2b:  # usage, as usb-bao1x manager.rs
         stored = [s for s in st["store"] if s]
         used = 1 + sum(store_pages(s["image_len"] + s["host_len"]) for s in stored)

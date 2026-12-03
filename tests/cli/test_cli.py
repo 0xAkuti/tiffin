@@ -430,6 +430,27 @@ class CliTest(unittest.TestCase):
         self.assertIn("Memory (RAM)", out)
         self.assertIn("Firmware (fixed)", out)
 
+    def test_firmware_status_and_how_it_starts(self):
+        self.tiffin("pair")
+        out = self.tiffin("firmware", "--from", str(self.tmp / "none.json"))
+        self.assertIn("Tiffin 2026.12.03 (wallet build)", out)
+        self.assertIn("Waits in its bootloader", out)
+        self.tiffin("firmware", "start", "straight")
+        self.assertFalse(self.device()["bootwait"])
+        self.assertIn("Starts Tiffin straight away", self.tiffin("firmware", "--from", str(self.tmp / "none.json")))
+        info = json.loads(self.tiffin("firmware", "--json", "--from", str(self.tmp / "none.json")))
+        self.assertEqual((info["version"], info["boot_wait"]), ("2026.12.03", False))
+        # a newer release, listed; its file must match the list
+        sys.path.insert(0, str(Path(__file__).parent))
+        from test_boot1 import uf2
+        (self.tmp / "fw.uf2").write_bytes(uf2(4))
+        idx = {"format": 1, "releases": [{"version": "2027.01.01", "build": "ledger", "file": "fw.uf2",
+                                          "size": 2048, "sha256": "00" * 32}]}
+        (self.tmp / "index.json").write_text(json.dumps(idx))
+        self.assertIn("2027.01.01 is out", self.tiffin("firmware", "--from", str(self.tmp / "index.json")))
+        self.assertIn("doesn't match its release", self.tiffin("firmware", "update", "--from", str(self.tmp / "index.json"),
+                                                               "--yes", ok=False))
+
     def test_computers_have_names(self):
         self.tiffin("pair", "--name", "Work laptop")
         self.assertIn("Work laptop", self.tiffin("computers"))

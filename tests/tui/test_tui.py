@@ -131,6 +131,8 @@ class TuiTest(unittest.IsolatedAsyncioTestCase):
             t = self.app.main.query_one("#computers", DataTable)
             self.assertEqual(str(t.get_row_at(0)[2]), "this computer")
             self.assertEqual(str(t.get_row_at(0)[0]), socket.gethostname().split(".")[0])
+            self.assertIn("Tiffin 2026.12.03 (wallet build)", self.text(self.app.main, "#firmware"))
+            self.assertFalse(self.app.main.query_one("#straight").value)  # the fake waits in boot1
             await self.click(pilot, "#usage-go")
             await self.settle(pilot)
             self.assertIn("Memory", self.text(self.app.main, "#usage"))

@@ -16,7 +16,7 @@ from textual import on, work
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import Screen
-from textual.widgets import (Button, Collapsible, DataTable, Footer, Input, ListItem, ListView, Static,
+from textual.widgets import (Button, Collapsible, DataTable, Footer, Input, ListItem, ListView, Static, Switch,
                              TabbedContent, TabPane)
 
 from .. import __version__
@@ -162,6 +162,12 @@ class Main(Screen):
                     with Horizontal(classes="bar"):
                         yield Button(compact=True, label="Show", id="usage-go")
                         yield Button(compact=True, label="Delete removed apps' data", id="orphans", variant="error")
+                    yield Static("Firmware", classes="section")
+                    yield Static("", id="firmware", classes="hint")
+                    with Horizontal(classes="bar"):
+                        yield Button(compact=True, label="Update firmware…", id="fw-update")
+                        yield Static("Start Tiffin straight away ", classes="hint")
+                        yield Switch(value=True, id="straight", animate=False)
                     yield Static("Backup", classes="section")
                     yield Static("A sealed copy of your apps' data, for a new or erased Dabao.", classes="hint")
                     with Horizontal(classes="bar"):
@@ -249,6 +255,18 @@ class Main(Screen):
         t.display = bool(s.computers)
         self.query_one("#unpair").display = bool(s.computers)
         self.query_one("#rename").display = bool(s.computers) and s.paired
+        fw = self.query_one("#firmware", Static)
+        if s.firmware:
+            fw.update(f"Tiffin {s.firmware[0]}" + (" (wallet build)" if s.firmware[1] == "ledger" else "") + ". "
+                      + ("It waits in its bootloader at every start until PROG is pressed." if s.boot_wait else
+                         "Installing firmware needs a hold of PB1, or PROG held while plugging in."))
+        else:
+            fw.update("Firmware from before 2026-12-03: update it to see more.")
+        sw = self.query_one("#straight", Switch)
+        sw.disabled = s.boot_wait is None or not s.paired
+        if s.boot_wait is not None and sw.value != (not s.boot_wait):
+            self._quiet_switch = True
+            sw.value = not s.boot_wait
 
     def show_sources(self):
         urls = self.app.tf.home.index_urls()
@@ -338,6 +356,9 @@ class Main(Screen):
                     if name and name.strip():
                         app.op("Renaming", app.tf.rename, k[:16], name.strip(), then=lambda r: app.notify("Renamed"))
                 app.push_screen(screens.Ask("What should the Dabao call this computer?", value=old, ok="Rename"), named)
+        elif b == "fw-update":
+            app.op("Updating the firmware", app.tf.update_firmware,
+                   then=lambda what: app.notify(f"{what} installed; the Dabao is starting" if what else "Up to date"))
         elif b == "usage-go":
             app.op("Reading", app.tf.usage, then=self.show_usage, refresh=False)
         elif b == "orphans":
@@ -370,6 +391,16 @@ class Main(Screen):
         elif b == "erase":
             app.op("Erasing", app.tf.reset, then=lambda r: app.notify(
                 "Erased. Unplug the Dabao and plug it back in, then set it up.", timeout=15))
+
+    @on(Switch.Changed, "#straight")
+    def straight_changed(self, e):
+        if getattr(self, "_quiet_switch", False):
+            self._quiet_switch = False
+            return
+        app = self.app
+        app.op("Changing how it starts", app.tf.set_boot_wait, not e.value,
+               then=lambda waits: app.notify("It waits in its bootloader at every start" if waits else
+                                             "Tiffin starts straight away"))
 
     def show_usage(self, u):
         def kib(n):

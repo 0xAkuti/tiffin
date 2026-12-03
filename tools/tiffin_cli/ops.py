@@ -7,15 +7,19 @@ Nothing here prints or reads input: questions, progress and touch prompts go thr
 Words: what people see says what happens ("Hold the touch pad"), not how ("owner signature").
 """
 import dataclasses
+import hashlib
+import json
 import os
+import re
 import shutil
 import socket
 import sys
 import time
+import urllib.parse
 
 import tiffinlib
 
-from . import __version__, appcli, passkeys, sources
+from . import __version__, appcli, boot1, passkeys, sources
 from .errors import Cancelled, TiffinError
 from .package import ADAPTERS, Package, PackageError, host_tool_line, open_host_part
 from .state import Home, public_key
@@ -26,11 +30,16 @@ MAX_COMPUTERS = 4
 UDEV_RULE = ('# Dabao boards running Tiffin: the logged-in user may use them (tiffin CLI and app host tools)\n'
              'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="6197", TAG+="uaccess"\n'
              '# firmware built with ledger-compat (docs/eth.md): Ledger\'s ids; wallets reach it as a Ledger\n'
-             'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="2c97", ATTRS{idProduct}=="5011", TAG+="uaccess"\n')
+             'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="2c97", ATTRS{idProduct}=="5011", TAG+="uaccess"\n'
+             '# its bootloader (boot1), for installing firmware: the serial port, kept away from ModemManager\n'
+             'SUBSYSTEM=="tty", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="6196", TAG+="uaccess", '
+             'ENV{ID_MM_DEVICE_IGNORE}="1"\n')
+# where the firmware list is (the web app serves it; TIFFIN_FIRMWARE_INDEX or a path overrides)
+FIRMWARE_INDEX = "https://0xakuti.github.io/tiffin-web/firmware/index.json"
 # names an app's commands can't take: tiffin's own commands (cli.py keeps this in step)
 RESERVED = {"list", "lock", "search", "info", "install", "update", "remove", "stop", "sync", "setup", "reset", "backup",
             "restore", "doctor", "pair", "computers", "index", "run", "tui", "dev", "help", "version", "passkeys",
-            "ssh-agent", "usage"}
+            "ssh-agent", "usage", "firmware"}
 # how the device's keys were made (`tiffinlib.ORIGINS`), for people
 KEYS_TEXT = {0: "Not set up", 2: "Recovery phrase", 3: "Recovery phrase"}
 PLACE_TEXT = {"kept": "Installed", "ram": "Until restart", "firmware": "Built in"}
@@ -78,6 +87,8 @@ class Snapshot:
     origin: int
     keys_text: str
     transport: str
+    firmware: object = None   # (version, build) of Tiffin's firmware, None if it doesn't say
+    boot_wait: object = None  # whether boot1 waits at every start, None if the firmware doesn't say
 
     def to_json(self):
         return dataclasses.asdict(self)
@@ -131,6 +142,111 @@ class Tiffin:
         except RuntimeError as e:
             raise TiffinError(_cap(e))
 
+    # --- firmware (docs/firmware.md) ---
+
+    def firmware_releases(self, source=None):
+        """(releases, base) from a firmware list (index.json: a path or an https URL); `base`
+        resolves each release's file."""
+        source = source or os.environ.get("TIFFIN_FIRMWARE_INDEX") or FIRMWARE_INDEX
+        try:
+            raw = open(source, "rb").read() if os.path.exists(source) else sources.fetch(source)
+            idx = json.loads(raw)
+        except (OSError, ValueError, sources.SourceError) as e:
+            raise TiffinError(f"No firmware list: {e}")
+        if not isinstance(idx, dict) or idx.get("format") != 1 or not isinstance(idx.get("releases"), list):
+            raise TiffinError("Not a Tiffin firmware list")
+        ok = [r for r in idx["releases"] if isinstance(r, dict) and re.fullmatch(r"\d{4}\.\d{2}\.\d{2}", str(r.get("version")))
+              and r.get("build") in ("default", "ledger") and isinstance(r.get("file"), str) and ".." not in r["file"]
+              and isinstance(r.get("size"), int) and re.fullmatch(r"[0-9a-f]{64}", str(r.get("sha256")))]
+        return sorted(ok, key=lambda r: r["version"], reverse=True), source
+
+    def firmware_file(self, release, base):
+        """The release's UF2 file, checked against its size and SHA-256."""
+        if os.path.exists(base):
+            data = open(os.path.join(os.path.dirname(base), release["file"]), "rb").read()
+        else:
+            data = sources.fetch(urllib.parse.urljoin(base, release["file"]), limit=release["size"])
+        if len(data) != release["size"] or hashlib.sha256(data).hexdigest() != release["sha256"]:
+            raise TiffinError("The firmware download doesn't match its release: not installing it")
+        return data
+
+    def update_firmware(self, source=None, build=None, wait=False, force=False):
+        """Installs the newest firmware of the build it runs (or `build`) from a list, or a .uf2
+        file (`source`); asks first. Returns what it installed, or None if it was up to date."""
+        if source and source.endswith(".uf2"):
+            data, what = open(os.path.expanduser(source), "rb").read(), os.path.basename(source)
+        else:
+            releases, base = self.firmware_releases(source)
+            try:
+                s = self.snapshot()
+            except TiffinError:
+                s = None  # in its bootloader, or no Tiffin yet
+            running = s.firmware if s else None
+            pick = [r for r in releases if r["build"] == (build or (running[1] if running else "default"))] or releases
+            if not pick:
+                raise TiffinError("No firmware in the list")
+            rel = pick[0]
+            if running and rel["version"] <= running[0] and not force:
+                self.ui.info(f"Tiffin {running[0]} is the newest")
+                return None
+            data, what = self.firmware_file(rel, base), f"Tiffin {rel['version']}"
+        if not self.ui.confirm(f"Install {what}? Apps, their data, keys and paired computers stay."):
+            raise Cancelled()
+        self.install_firmware(data, wait=wait, progress=lambda d, t: self.ui.progress(d, t, "firmware"))
+        return what
+
+    def set_boot_wait(self, on):
+        """Whether the Dabao waits in its bootloader at every start (a 2-second hold). Off: it
+        starts Tiffin straight away."""
+        key = self.paired_key()
+        self.ui.touch("wait in the bootloader at every start" if on else "start Tiffin straight away", hold=True)
+        return self.call(tiffinlib.boot, tiffinlib.BOOT_WAIT if on else tiffinlib.BOOT_NO_WAIT, key.sign)
+
+    def install_firmware(self, data, wait=False, progress=None):
+        """Installs firmware (UF2 bytes) through the bootloader: a running Tiffin restarts into it
+        first (a 2-second hold); else the Dabao must be in its bootloader (PROG held while plugging
+        in). `wait`: boot1 keeps waiting at every start; else Tiffin starts straight away."""
+        blocks = boot1.uf2_blocks(data)
+        spec = self._spec or os.environ.get("TIFFIN_TRANSPORT") or ""
+        if spec.startswith("board:"):
+            return self._flash_through_bridge(spec[6:], data)
+        port = boot1.find_port()
+        if port is None:
+            try:
+                running = self.t.resolve()
+            except TiffinError:
+                running = None
+            if running is None:
+                raise TiffinError("No Dabao in its bootloader", "unplug it, hold PROG, plug it in, then try again")
+            key = self.paired_key()
+            self.ui.touch("restart into the bootloader to install firmware", hold=True)
+            self.call(tiffinlib.boot, tiffinlib.BOOT_RESTART, key.sign)
+            self._t = None
+            port = boot1.wait_for_port(20)
+            if port is None:
+                raise TiffinError("The Dabao didn't come back in its bootloader", "unplug it, hold PROG, plug it in, then try again")
+        try:
+            b = boot1.Boot1(boot1.SerialPort(port))
+            b.start()
+            if progress:
+                progress(0, len(blocks))
+            b.flash(blocks, progress)
+            b.boot_wait(wait)
+            b.boot()
+        except (boot1.Boot1Error, OSError) as e:
+            raise TiffinError(_cap(e), "the Dabao stays in its bootloader: try again")
+
+    def _flash_through_bridge(self, tool, data):
+        """The development bridge flashes itself (its `flash` verb; the board keeps waiting in boot1)."""
+        import subprocess
+        import tempfile
+        with tempfile.NamedTemporaryFile(suffix=".uf2") as fh:
+            fh.write(data)
+            fh.flush()
+            r = subprocess.run([tool, "flash", fh.name], capture_output=True)
+        if r.returncode:
+            raise TiffinError("The bridge couldn't flash the board", (r.stderr or r.stdout).decode(errors="replace").strip()[-300:])
+
     def lock(self):
         """Closes every touch window (docs/touch.md); how many were open."""
         return self.call(tiffinlib.lock)
@@ -180,7 +296,8 @@ class Tiffin:
         return Snapshot(apps=apps, stopped=[s for s in stopped if s["identity"] not in running], stored_idle=idle,
                         stored_count=len(stored), ram_room=info.get("room"), computers=owners,
                         computer_names=dict(named), this_computer=mine, paired=mine in owners,
-                        origin=origin, keys_text=KEYS_TEXT.get(origin, str(origin)), transport=self.t.resolve())
+                        origin=origin, keys_text=KEYS_TEXT.get(origin, str(origin)), transport=self.t.resolve(),
+                        firmware=info.get("firmware"), boot_wait=info.get("bootwait"))
 
     @staticmethod
     def _host_for(rec, identity_prefix, version):

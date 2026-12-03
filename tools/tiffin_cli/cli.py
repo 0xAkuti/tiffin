@@ -19,6 +19,7 @@ Your Dabao
   lock                       end touch windows: apps need a touch again
   computers [rename|unpair]  the computers paired with it
   usage                      what uses its memory and storage
+  firmware [update|start]    its firmware: version, updates, starting straight away or waiting
   passkeys [remove SITE|pin] passkeys on it, and the security key's PIN
   backup FILE, restore FILE  save and restore app data (passkeys, accounts)
   reset                      erase its keys and app data
@@ -392,6 +393,42 @@ def cmd_computers(tf, a):
         print(OUT.dim("This computer isn't one of them: tiffin pair"))
 
 
+def cmd_firmware(tf, a):
+    if a.action == "start":
+        if a.how not in ("straight", "wait"):
+            raise TiffinError("How should it start?", "tiffin firmware start straight|wait")
+        waits = tf.set_boot_wait(a.how == "wait")
+        tf.ui.ok("The Dabao waits in its bootloader at every start" if waits else "Tiffin starts straight away")
+        return
+    if a.action == "update":
+        what = tf.update_firmware(a.source, a.build, a.wait, a.force)
+        if what:
+            tf.ui.ok(f"{what} installed; the Dabao is starting" + (" (it waits in its bootloader: press PROG)" if a.wait else ""))
+        else:
+            print(OUT.dim("--force installs it again"))
+        return
+    s = tf.snapshot()
+    try:
+        releases, _ = tf.firmware_releases(a.source)
+    except TiffinError:
+        releases = []
+    newest = next((r for r in releases if s.firmware and r["build"] == s.firmware[1]), None)
+    if a.json:
+        return dump({"version": s.firmware[0] if s.firmware else None, "build": s.firmware[1] if s.firmware else None,
+                     "boot_wait": s.boot_wait, "newest": newest["version"] if newest else None})
+    if not s.firmware:
+        print("Tiffin firmware from before 2026-12-03 (it doesn't say its version): tiffin firmware update")
+        return
+    print(f"Tiffin {s.firmware[0]}" + (" (wallet build)" if s.firmware[1] == "ledger" else ""))
+    if newest and newest["version"] > s.firmware[0]:
+        print(OUT.yellow(f"{newest['version']} is out: tiffin firmware update"))
+    elif newest:
+        print(OUT.dim("Up to date"))
+    if s.boot_wait is not None:
+        print("Starts Tiffin straight away" if not s.boot_wait else
+              "Waits in its bootloader at every start until PROG is pressed (tiffin firmware start straight)")
+
+
 def kib(n):
     return f"{(n + 1023) // 1024} KiB" if n < 1024 * 1024 else f"{n / 1048576:.1f} MiB"
 
@@ -579,6 +616,13 @@ def parser():
     s.add_argument("key", nargs="?", help="a computer's name, the start of its key, or: this")
     s.add_argument("name", nargs="*", help="rename: its new name")
     cmd("usage", cmd_usage, "what uses the Dabao's memory and storage")
+    s = cmd("firmware", cmd_firmware, "the Dabao's firmware: version, updates, how it starts")
+    s.add_argument("action", nargs="?", choices=["status", "update", "start"], default="status")
+    s.add_argument("how", nargs="?", help="start: straight (the default) or wait (in the bootloader, for developers)")
+    s.add_argument("--from", dest="source", help="update: a firmware list (index.json, path or https URL) or a .uf2 file")
+    s.add_argument("--build", choices=["default", "ledger"], help="update: which build (default: the one it runs)")
+    s.add_argument("--wait", action="store_true", help="update: keep waiting in the bootloader at every start")
+    s.add_argument("--force", action="store_true", help="update: install even if it isn't newer")
     s = cmd("passkeys", cmd_passkeys, "the passkeys on the Dabao, and the security key's PIN")
     s.add_argument("action", nargs="?", choices=["list", "remove", "pin"], default="list")
     s.add_argument("site", nargs="?", help="remove: the website, as listed")
