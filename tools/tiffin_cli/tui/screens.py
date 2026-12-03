@@ -80,6 +80,10 @@ class TypeWord(Ask):
         super().dismiss(result is not None and result.strip() == self.word)
 
 
+# removing an app: its data goes too unless kept
+REMOVE_CHOICES = [("remove", "Remove it and its data"), ("remove-keep", "Remove it, keep its data")]
+
+
 class Choose(Dialog):
     def __init__(self, question, options):
         super().__init__()

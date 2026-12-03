@@ -9,6 +9,7 @@ Words: what people see says what happens ("Hold the touch pad"), not how ("owner
 import dataclasses
 import os
 import shutil
+import socket
 import sys
 import time
 
@@ -29,7 +30,7 @@ UDEV_RULE = ('# Dabao boards running Tiffin: the logged-in user may use them (ti
 # names an app's commands can't take: tiffin's own commands (cli.py keeps this in step)
 RESERVED = {"list", "lock", "search", "info", "install", "update", "remove", "stop", "sync", "setup", "reset", "backup",
             "restore", "doctor", "pair", "computers", "index", "run", "tui", "dev", "help", "version", "passkeys",
-            "ssh-agent"}
+            "ssh-agent", "usage"}
 # how the device's keys were made (`tiffinlib.ORIGINS`), for people
 KEYS_TEXT = {0: "Not set up", 2: "Recovery phrase", 3: "Recovery phrase"}
 PLACE_TEXT = {"kept": "Installed", "ram": "Until restart", "firmware": "Built in"}
@@ -71,6 +72,7 @@ class Snapshot:
     stored_count: int
     ram_room: object      # RAM a new app could be given now (bytes), None if the device doesn't say
     computers: list       # paired computers' keys (hex)
+    computer_names: dict  # their names, by key ('' if unnamed)
     this_computer: str    # this computer's key (hex), '' if it has none
     paired: bool          # this computer is one of them
     origin: int
@@ -137,7 +139,8 @@ class Tiffin:
         stopped, info = [], {}
         apps = self.call(tiffinlib.device_apps, stopped, info)
         stored = self.call(tiffinlib.stored_apps)
-        owners = [k.hex() for k in self.call(tiffinlib.owners)]
+        named = [(k.hex(), n) for k, n in self.call(tiffinlib.named_owners)]
+        owners = [k for k, _ in named]
         origin = self.call(tiffinlib.setup_status)
         self.learn_from_device(stored)
         kept = {s["identity"][:8].hex() for s in stored}
@@ -175,7 +178,8 @@ class Tiffin:
                          "title": (rec.get("host") or {}).get("title") or fallback_title(s["app_id"])})
         mine = self.my_key()
         return Snapshot(apps=apps, stopped=[s for s in stopped if s["identity"] not in running], stored_idle=idle,
-                        stored_count=len(stored), ram_room=info.get("room"), computers=owners, this_computer=mine, paired=mine in owners,
+                        stored_count=len(stored), ram_room=info.get("room"), computers=owners,
+                        computer_names=dict(named), this_computer=mine, paired=mine in owners,
                         origin=origin, keys_text=KEYS_TEXT.get(origin, str(origin)), transport=self.t.resolve())
 
     @staticmethod
@@ -300,12 +304,18 @@ class Tiffin:
         return public_key(k).hex() if k else ""
 
     def computers(self):
-        """[(key hex, is this computer)] of the paired computers."""
+        """[(key hex, is this computer, name)] of the paired computers ('' if unnamed)."""
         mine = self.my_key()
-        return [(k.hex(), k.hex() == mine) for k in self.call(tiffinlib.owners)]
+        return [(k.hex(), k.hex() == mine, n) for k, n in self.call(tiffinlib.named_owners)]
 
-    def pair(self):
-        """Pairs this computer (a hold on the Dabao). Returns its key (hex)."""
+    @staticmethod
+    def default_name():
+        """What this computer is called when it pairs: its host name."""
+        return socket.gethostname().split(".")[0] or "Computer"
+
+    def pair(self, name=None):
+        """Pairs this computer under `name` (default: its host name) with a hold on the Dabao.
+        Returns its key (hex)."""
         k = self.home.owner_key(required=False) or self.home.create_owner_key()
         pub = public_key(k)
         owners = self.call(tiffinlib.owners)
@@ -314,20 +324,40 @@ class Tiffin:
         if len(owners) >= MAX_COMPUTERS:
             raise TiffinError(f"The Dabao is paired with {MAX_COMPUTERS} computers already", "unpair one first")
         self.ui.touch("pair this computer", hold=True)
-        self.call(tiffinlib.pair, pub)
+        self.call(tiffinlib.pair, pub, name if name is not None else self.default_name())
         return pub.hex()
 
-    def unpair(self, which):
-        """Unpairs the computer whose key starts with `which` ('this': this one)."""
-        key = self.paired_key()
-        owners = self.call(tiffinlib.owners)
-        target = public_key(key) if which == "this" else next((o for o in owners if o.hex().startswith(which)), None)
-        if target is None or target not in owners:
+    def _computer(self, which, owners):
+        """The paired computer `which` names: 'this', the start of its key, or its name."""
+        if which == "this":
+            mine = self.my_key()
+            hit = [k for k, _ in owners if k.hex() == mine]
+        else:
+            hit = [k for k, n in owners if n and n.casefold() == which.casefold()] or \
+                  [k for k, _ in owners if k.hex().startswith(which.lower())]
+        if not hit:
             raise TiffinError("No such paired computer", "tiffin computers")
-        name = "this computer" if target == public_key(key) else target.hex()[:16]
+        if len(hit) > 1:
+            raise TiffinError(f"{which} could be more than one computer", "give more of its key")
+        return hit[0]
+
+    def unpair(self, which):
+        """Unpairs the computer `which` names ('this', the start of its key, or its name)."""
+        key = self.paired_key()
+        owners = self.call(tiffinlib.named_owners)
+        target = self._computer(which, owners)
+        name = "this computer" if target == public_key(key) else (dict(owners)[target] or target.hex()[:16])
         if not self.ui.confirm(f"Unpair {name}?", danger=True):
             raise Cancelled()
         self.call(tiffinlib.unpair, target, key.sign)
+
+    def rename(self, which, name):
+        """Names the paired computer `which` names."""
+        key = self.paired_key()
+        target = self._computer(which, self.call(tiffinlib.named_owners))
+        if not tiffinlib.name_bytes(name).strip(b"\0"):
+            raise TiffinError("Give it a name")
+        self.call(tiffinlib.rename, target, name, key.sign)
 
     def paired_key(self, pair_if_needed=False):
         """This computer's key, paired with the Dabao. Pairs it first if asked (a hold)."""
@@ -369,7 +399,7 @@ class Tiffin:
             raise TiffinError(f"A newer {p.title} ({semver(newest)}) is installed; not going back to {p.version}")
         what = "Update" if same or stored else "Install"
         self.ui.info(f"{what} {p.title} {p.version}" + ("" if keep else " until the Dabao restarts"))
-        p.describe(out=self.ui.info)
+        p.describe(out=self.ui.info, index_name=getattr(r, "pin_name", None) if r.pin == p.developer.hex() else None)
         if r.source:
             self.ui.info(f"  {'From':10} {r.label}")
         if ask and not self.ui.confirm(f"{what} {p.title}?"):
@@ -411,7 +441,16 @@ class Tiffin:
     def title_of(self, app_id):
         return self.host_of(app_id).get("title") or fallback_title(app_id)
 
-    def remove(self, app_id):
+    def app_data(self):
+        """{identity hex: slots} of every app's data on the Dabao; None if its firmware doesn't say."""
+        try:
+            return self.call(tiffinlib.usage)["app_data"]
+        except TiffinError:
+            return None
+
+    def remove(self, app_id, keep_data=False):
+        """Removes an app, and its data on the Dabao unless `keep_data` (a touch). Returns
+        whether data was deleted."""
         stored = [s for s in self.call(tiffinlib.stored_apps) if s["app_id"] == app_id]
         running = [a for a in self.call(tiffinlib.device_apps) if a["app_id"] == app_id]
         title = self.title_of(app_id)
@@ -419,17 +458,63 @@ class Tiffin:
             if running:
                 raise TiffinError(f"{title} is built into the Dabao's firmware")
             raise TiffinError(f"{title} isn't on the Dabao")
-        self.ui.info(f"Its data stays on the Dabao: installing {title} again brings it back.")
-        if not self.ui.confirm(f"Remove {title}?", danger=True):
+        # the whole identity: from the store, or what this computer recorded at install
+        rec_ident = ((self.home.installed().get(app_id) or {}).get("host") or {}).get("identity", "")
+        idents = {s["identity"].hex() for s in stored} | {rec_ident for a in running
+                                                          if a["runtime"] and rec_ident.startswith(a["identity"])}
+        data = self.app_data() or {}
+        to_wipe = [] if keep_data else [i for i in idents if data.get(i)]
+        if to_wipe:
+            self.ui.info("Its data on the Dabao is deleted too, after a touch of PB1 (--keep-data leaves it).")
+        elif keep_data and any(data.get(i) for i in idents):
+            self.ui.info(f"Its data stays on the Dabao: installing {title} again brings it back.")
+        if not self.ui.confirm(f"Remove {title} and delete its data?" if to_wipe else f"Remove {title}?", danger=True):
             raise Cancelled()
-        if stored:
-            key = self.paired_key(pair_if_needed=True)
-            for s in stored:
-                self.call(tiffinlib.forget_app, s["identity"], key.sign)
+        key = self.paired_key(pair_if_needed=True) if stored or to_wipe else None
+        for s in stored:
+            self.call(tiffinlib.forget_app, s["identity"], key.sign)
         for a in running:
             if a["runtime"]:
                 self.call(tiffinlib.unload_app, a["pid"])
         self.home.forget(app_id)
+        for i in to_wipe:
+            self.wipe_data(i, key)
+        return bool(to_wipe)
+
+    def wipe_data(self, identity_hex, key=None):
+        """Deletes the data an app (by identity) keeps on the Dabao: a touch of PB1."""
+        key = key or self.paired_key(pair_if_needed=True)
+        self.ui.touch("delete the app's data")
+        self.call(tiffinlib.wipe_data, bytes.fromhex(identity_hex), key.sign)
+
+    def usage(self):
+        """What uses the Dabao's RAM and storage: tiffinlib.usage, with `apps`: [{title, key,
+        ram, stored, data}] for every app (running, installed or with data left), `system`: RAM the
+        firmware and services hold, `orphans`: [{identity, data}] of data no installed app owns."""
+        u = self.call(tiffinlib.usage)
+        s = self.snapshot()
+        slot = u["data"][2] if "data" in u else 512
+        rows, seen = [], set()
+        everything = [dict(a, kind="running") for a in s.apps] + [dict(a, kind="stopped") for a in s.stopped] \
+            + [dict(a, kind="idle") for a in s.stored_idle]
+        inst = self.home.installed()
+        for a in everything:
+            ident = a["identity"]
+            if ident in seen:
+                continue
+            seen.add(ident)
+            full = next((i for i in u["app_data"] if i.startswith(ident)), None)
+            rec_ident = ((inst.get(a.get("app_id") or "") or {}).get("host") or {}).get("identity", "")
+            rows.append({"title": a["title"], "app_id": a.get("app_id"), "key": ident,
+                         "place": a.get("place", "kept"), "ram": a.get("ram") if a["kind"] == "running" else None,
+                         "stored": u["apps"].get(ident, 0), "data": u["app_data"].get(full, 0) * slot if full else 0,
+                         "identity": full or (rec_ident if rec_ident.startswith(ident) else "")})
+        known = {r["identity"] for r in rows if r["identity"]}
+        orphans = [{"identity": i, "data": n * slot} for i, n in u["app_data"].items()
+                   if i not in known and not any(i.startswith(k) for k in seen)]
+        total, free = u.get("ram", (0, 0))
+        held = sum(r["ram"] or 0 for r in rows)
+        return dict(u, apps=rows, orphans=orphans, system=max(total - free - held, 0))
 
     def stop(self, which):
         """Stops installed apps matching an app id or PID until the Dabao restarts; returns them."""

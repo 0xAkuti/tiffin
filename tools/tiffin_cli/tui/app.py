@@ -6,6 +6,7 @@ Three tabs: your apps (each opens its own screen, `appview.py`), getting apps, a
 calls run one at a time in a worker thread, and the core's questions become dialogs
 (`bridge.py`). The view refreshes by itself while nothing else happens.
 """
+import functools
 import os
 import threading
 import time
@@ -154,7 +155,13 @@ class Main(Screen):
                     yield DataTable(id="computers", cursor_type="row", show_header=False)
                     with Horizontal(classes="bar"):
                         yield Button(compact=True, label="Pair", id="pair", variant="primary")
+                        yield Button(compact=True, label="Rename…", id="rename")
                         yield Button(compact=True, label="Unpair", id="unpair")
+                    yield Static("Memory and storage", classes="section")
+                    yield Static("What the firmware and each app take.", id="usage", classes="hint")
+                    with Horizontal(classes="bar"):
+                        yield Button(compact=True, label="Show", id="usage-go")
+                        yield Button(compact=True, label="Delete removed apps' data", id="orphans", variant="error")
                     yield Static("Backup", classes="section")
                     yield Static("A sealed copy of your apps' data, for a new or erased Dabao.", classes="hint")
                     with Horizontal(classes="bar"):
@@ -171,7 +178,8 @@ class Main(Screen):
         yield Footer()
 
     def on_mount(self):
-        self.query_one("#computers", DataTable).add_columns("Computer", "Key")
+        self.query_one("#computers", DataTable).add_columns("Computer", "Key", "")
+        self.query_one("#orphans").display = False
         self.query_one("#banner").display = False
         self.query_one("#apps-empty").display = False
         self.show_sources()
@@ -236,9 +244,11 @@ class Main(Screen):
         t = self.query_one("#computers", DataTable)
         t.clear()
         for k in s.computers:
-            t.add_row("This computer" if k == s.this_computer else "Another computer", k[:16], key=k)
+            name = s.computer_names.get(k) or ("This computer" if k == s.this_computer else "Unnamed computer")
+            t.add_row(name, k[:16], "this computer" if k == s.this_computer else "", key=k)
         t.display = bool(s.computers)
         self.query_one("#unpair").display = bool(s.computers)
+        self.query_one("#rename").display = bool(s.computers) and s.paired
 
     def show_sources(self):
         urls = self.app.tf.home.index_urls()
@@ -259,10 +269,10 @@ class Main(Screen):
             return
 
         def chosen(what):
-            if what == "remove":
-                app.op(f"Removing {a['title']}", app.tf.remove, a["app_id"],
-                       then=lambda r: app.notify(f"{a['title']} removed"))
-        app.push_screen(screens.Choose(f"{a['title']}: {card.sub}", [("remove", "Remove it")]), chosen)
+            if what in ("remove", "remove-keep"):
+                app.op(f"Removing {a['title']}", functools.partial(app.tf.remove, keep_data=what == "remove-keep"),
+                       a["app_id"], then=lambda r: app.notify(f"{a['title']} removed"))
+        app.push_screen(screens.Choose(f"{a['title']}: {card.sub}", screens.REMOVE_CHOICES), chosen)
 
     # --- getting apps ---
 
@@ -318,6 +328,30 @@ class Main(Screen):
             app.setup()
         elif b == "pair":
             app.op("Pairing", app.tf.pair, then=lambda r: app.notify("This computer is paired"))
+        elif b == "rename":
+            t = self.query_one("#computers", DataTable)
+            if t.row_count:
+                k = t.coordinate_to_cell_key((t.cursor_row, 0)).row_key.value
+                old = (app.snap.computer_names.get(k) if app.snap else "") or ""
+
+                def named(name):
+                    if name and name.strip():
+                        app.op("Renaming", app.tf.rename, k[:16], name.strip(), then=lambda r: app.notify("Renamed"))
+                app.push_screen(screens.Ask("What should the Dabao call this computer?", value=old, ok="Rename"), named)
+        elif b == "usage-go":
+            app.op("Reading", app.tf.usage, then=self.show_usage, refresh=False)
+        elif b == "orphans":
+            left = getattr(self, "_orphans", [])
+
+            def wipe_all():
+                for o in left:
+                    app.tf.wipe_data(o["identity"])
+                return len(left)
+            app.push_screen(screens.Confirm(f"Delete the data of {len(left)} removed app{'s' if len(left) != 1 else ''}? "
+                                            "It can't come back.", True),
+                            lambda yes: yes and app.op("Deleting", wipe_all, then=lambda n: (
+                                app.notify("Deleted"), app.op("Reading", app.tf.usage, then=self.show_usage,
+                                                              refresh=False))))
         elif b == "unpair":
             t = self.query_one("#computers", DataTable)
             if t.row_count:
@@ -336,6 +370,26 @@ class Main(Screen):
         elif b == "erase":
             app.op("Erasing", app.tf.reset, then=lambda r: app.notify(
                 "Erased. Unplug the Dabao and plug it back in, then set it up.", timeout=15))
+
+    def show_usage(self, u):
+        def kib(n):
+            return f"{(n + 1023) // 1024} KiB" if n < 1048576 else f"{n / 1048576:.1f} MiB"
+        total, free = u.get("ram", (0, 0))
+        st_total, st_used = u.get("store", (0, 0))
+        slots, used, slot = u.get("data", (0, 0, 512))
+        lines = [f"[b]Memory[/b]  {kib(total - free)} of {kib(total)} used ({kib(free)} free)",
+                 f"  Firmware and services  {kib(u['system'])}"]
+        lines += [f"  {r['title']}  {kib(r['ram'])}" for r in u["apps"] if r["ram"]]
+        lines += [f"[b]Storage[/b]  apps {kib(st_used)} of {kib(st_total)} · app data {kib(used * slot)} of "
+                  f"{kib(slots * slot)}" + (f" · firmware {kib(u['rram'][1])} (fixed)" if "rram" in u else "")]
+        for r in u["apps"]:
+            parts = ([f"code {kib(r['stored'])}"] if r["stored"] else []) + ([f"data {kib(r['data'])}"] if r["data"] else [])
+            if parts:
+                lines.append(f"  {r['title']}  " + " · ".join(parts))
+        lines += [f"  [yellow]Removed app {o['identity'][:16]}[/yellow]  data {kib(o['data'])}" for o in u["orphans"]]
+        self.query_one("#usage", Static).update("\n".join(lines))
+        self._orphans = u["orphans"]
+        self.query_one("#orphans").display = bool(u["orphans"])
 
     def show_checks(self, checks):
         if checks is None:
@@ -468,8 +522,9 @@ class TiffinApp(App):
         def got(r):
             if r is None:
                 return
-            _, p, warnings = r
-            facts = p.facts() + [("Note", w) for w in warnings]
+            res, p, warnings = r
+            named = res.pin_name if res.pin == p.developer.hex() else None
+            facts = p.facts(named) + [("Note", w) for w in warnings]
 
             def chosen(how):
                 if how:

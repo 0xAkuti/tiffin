@@ -346,9 +346,14 @@ def router(st, p):
     if op == 0x15:
         st["challenge"] = os.urandom(32).hex()
         return b"\x00" + bytes.fromhex(st["challenge"])
-    if op == 0x19:
-        return b"\x00" + bytes([len(st["owners"]), 0, 0, 0]) + b"".join(bytes.fromhex(k) for k in st["owners"])
+    if op == 0x19:  # keys, then their names (32 bytes each)
+        names = st.setdefault("names", {})
+        keys = b"".join(bytes.fromhex(k) for k in st["owners"]).ljust(128, b"\0")
+        return (b"\x00" + bytes([len(st["owners"]), 0, 0, 0]) + keys
+                + b"".join(bytes.fromhex(names.get(k, "00" * 32)) for k in st["owners"]).ljust(128, b"\0"))
     if op == 0x18:  # pair: the device waits for a hold of PB1 (always given here)
+        if len(body) not in (32, 64):
+            return b"\x01"
         if st.get("no_touch"):
             return b"\x08"
         key = body[:32].hex()
@@ -356,7 +361,45 @@ def router(st, p):
             if len(st["owners"]) >= 4:
                 return store_err(6)
             st["owners"].append(key)
+            st.setdefault("names", {})[key] = body[32:64].ljust(32, b"\0").hex()
         return b"\x00"
+    if op == 0x29:  # rename a paired computer
+        if len(body) != 128:
+            return b"\x01"
+        key, name, sig = body[:32], body[32:64], body[64:128]
+        ch, st["challenge"] = st["challenge"], None
+        if ch is None:
+            return store_err(8)
+        if not owned(st, sig, b"tiffin.owner.v1\0\x08" + bytes.fromhex(ch) + hashlib.sha512(key + name).digest()):
+            return store_err(1)
+        if key.hex() not in st["owners"]:
+            return store_err(11)
+        st.setdefault("names", {})[key.hex()] = name.hex()
+        return b"\x00"
+    if op == 0x2a:  # wipe an app's data: owner-signed, then a touch; never while it runs
+        if len(body) != 96:
+            return b"\x01"
+        ident, sig = body[:32], body[32:96]
+        ch, st["challenge"] = st["challenge"], None
+        if ch is None:
+            return store_err(8)
+        if st.get("no_touch"):
+            return b"\x08"
+        if not owned(st, sig, b"tiffin.owner.v1\0\x09" + bytes.fromhex(ch) + hashlib.sha512(ident).digest()):
+            return store_err(1)
+        if any(a["identity"] == ident.hex() for a in st["apps"]):
+            return store_err(4)
+        st.setdefault("app_data", {}).pop(ident.hex(), None)
+        return b"\x00"
+    if op == 0x2b:  # usage, as usb-bao1x manager.rs
+        stored = [s for s in st["store"] if s]
+        used = 1 + sum(store_pages(s["image_len"] + s["host_len"]) for s in stored)
+        app_data = st.setdefault("app_data", {})
+        lines = [f"ram {2048 * 1024} {600 * 1024}", f"rram {0x3DA000} {0x3DA000 - (STORE_PAGES + 1) * 4096 - DATA_LEN}",
+                 f"store {(STORE_PAGES + 1) * 4096} {used * 4096}", f"data 128 {sum(app_data.values())} 512"]
+        lines += [f"app {s['identity'][:16]} {store_pages(s['image_len'] + s['host_len']) * 4096}" for s in stored]
+        lines += [f"appdata {k} {n}" for k, n in app_data.items()]
+        return b"\x00" + "".join(x + "\n" for x in lines).encode()
     if op == 0x25:  # unpair
         key, sig = body[:32], body[32:96]
         ch, st["challenge"] = st["challenge"], None
@@ -367,6 +410,7 @@ def router(st, p):
         if key.hex() not in st["owners"]:
             return store_err(11)
         st["owners"].remove(key.hex())
+        st.setdefault("names", {}).pop(key.hex(), None)
         return b"\x00"
     if op == 0x17:  # as usb-bao1x manager.rs: from a slot on, "+" when more didn't fit
         text = ""

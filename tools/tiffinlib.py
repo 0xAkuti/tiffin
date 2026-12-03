@@ -325,19 +325,34 @@ WHY = {"exited": "exited", "crashed": "crashed", "out-of-ram": "ran out of RAM",
 MANIFEST_LEN = 240
 PERMS = [("keys", 1), ("usb-frames", 2), ("user-presence", 4), ("fido", 8), ("storage", 16), ("ledger-hid", 32),
          ("wallet-eth", 64), ("host-console", 1 << 8), ("reset", 1 << 9), ("keystore-admin", 1 << 10)]
-# what each permission means to an owner deciding whether to install
-PERM_HELP = {  # what each permission lets an app do, for people deciding whether to install it
-    "keys": "keys of its own on the Dabao",
-    "usb-frames": "talk to programs on this computer",
-    "user-presence": "ask you to touch the Dabao",
-    "fido": "act as a security key for websites",
-    "storage": "keep data on the Dabao (only it can read it)",
-    "ledger-hid": "answer wallets as a Ledger (firmware built with ledger-compat)",
-    "wallet-eth": "your recovery phrase's Ethereum accounts (the same as in other wallets)",
-    "host-console": "the console (built-in apps only)",
-    "reset": "restart the Dabao (built-in apps only)",
-    "keystore-admin": "raw key access (built-in apps only)",
+# what each permission lets an app do, for people deciding whether to install it (the web app's
+# manifest.ts has the same words): a short title and a line under it
+PERM_TITLE = {
+    "keys": "Own keys", "usb-frames": "Computer access", "user-presence": "Touch approval", "fido": "Security key",
+    "storage": "Storage", "ledger-hid": "Wallet connection", "wallet-eth": "Ethereum accounts",
+    "host-console": "Console", "reset": "Restart", "keystore-admin": "All keys",
 }
+PERM_HELP = {
+    "keys": "Keys from your recovery phrase that only this app can use",
+    "usb-frames": "Programs on this computer can send it requests",
+    "user-presence": "Can ask you to touch the Dabao to approve something",
+    "fido": "Signs you in to websites with passkeys",
+    "storage": "Keeps data on the Dabao, sealed so only it can read it",
+    "ledger-hid": "Wallet apps and websites can use it as a hardware wallet",
+    "wallet-eth": "Uses the Ethereum accounts of your recovery phrase",
+    "host-console": "Uses the Dabao's console (built-in apps only)",
+    "reset": "Can restart the Dabao (built-in apps only)",
+    "keystore-admin": "Raw access to the Dabao's keys (built-in apps only)",
+}
+# worth a second look: they reach money or every key
+SENSITIVE_PERMS = {"wallet-eth", "keystore-admin"}
+
+
+def perm_line(name):
+    """`Title: what it means` for a permission (`!` before a sensitive one)."""
+    return ("! " if name in SENSITIVE_PERMS else "") + f"{PERM_TITLE.get(name, name)}: {PERM_HELP.get(name, 'unknown')}"
+
+
 SYSTEM_PERMS = 0xFF00
 
 
@@ -415,6 +430,8 @@ def lock(transport):
 MGR_CHALLENGE, MGR_FORGET, MGR_STORE_LIST, MGR_PAIR, MGR_OWNER = 0x15, 0x16, 0x17, 0x18, 0x19
 MGR_UNPAIR, MGR_STORE_READ = 0x25, 0x26
 MGR_PERSIST_STREAM = 0x28
+MGR_RENAME, MGR_WIPE_DATA, MGR_USAGE = 0x29, 0x2a, 0x2b
+NAME_LEN = 32  # a paired computer's name: UTF-8, zero-padded
 STORE_STATUS = {1: "this computer isn't paired with the Dabao", 2: "no computer is paired with the Dabao yet",
                 3: "already paired", 4: "the Dabao refused the app (its signature doesn't check out)",
                 5: "a newer version is installed", 6: "no room on the Dabao for this app (remove one first)",
@@ -423,6 +440,7 @@ STORE_STATUS = {1: "this computer isn't paired with the Dabao", 2: "no computer 
                 13: "the words didn't match; nothing was changed", 14: "the Dabao isn't set up yet",
                 15: "this backup belongs to another Dabao, or is damaged"}
 OWNER_PERSIST, OWNER_REMOVE, OWNER_SETUP, OWNER_RESET, OWNER_BACKUP, OWNER_RESTORE, OWNER_UNPAIR = 1, 2, 3, 4, 5, 6, 7
+OWNER_RENAME, OWNER_WIPE_DATA = 8, 9
 MAX_HOST_PART = 8192
 STORE_READ_MAX = 1024  # bytes one MGR_STORE_READ answers (a frame takes 2048)
 
@@ -447,13 +465,72 @@ def _store_reply(r):
 
 def owners(transport):
     """The paired computers' public keys."""
+    return [k for k, _ in named_owners(transport)]
+
+
+def named_owners(transport):
+    """[(public key, name)] of the paired computers; the name is "" if none was given (or the
+    firmware keeps no names)."""
     r = _store(transport, bytes([MGR_OWNER]))
-    return [r[4 + 32 * i:36 + 32 * i] for i in range(r[0])]
+    at = 4 + 32 * 4
+    return [(r[4 + 32 * i:36 + 32 * i], _name_of(r[at + NAME_LEN * i:at + NAME_LEN * (i + 1)])) for i in range(r[0])]
 
 
-def pair(transport, pubkey):
-    """Pairs a computer; the device waits for a hold of PB1 (2 s)."""
-    _store(transport, bytes([MGR_PAIR]) + pubkey, TOUCH_TIMEOUT)
+def _name_of(b):
+    return b.split(b"\0", 1)[0].decode("utf-8", "replace")
+
+
+def name_bytes(name):
+    """A computer's name as the Dabao keeps it: UTF-8, at most 32 bytes (cut at a character),
+    zero-padded; control characters dropped."""
+    text = "".join(c for c in (name or "").strip() if c.isprintable())
+    b = text.encode()
+    while len(b) > NAME_LEN:
+        text = text[:-1]
+        b = text.encode()
+    return b.ljust(NAME_LEN, b"\0")
+
+
+def pair(transport, pubkey, name=""):
+    """Pairs a computer under a name; the device waits for a hold of PB1 (2 s)."""
+    try:
+        _store(transport, bytes([MGR_PAIR]) + pubkey + name_bytes(name), TOUCH_TIMEOUT)
+    except RuntimeError as e:
+        if str(e) != MGR_STATUS[1]:
+            raise
+        # firmware from before names
+        _store(transport, bytes([MGR_PAIR]) + pubkey, TOUCH_TIMEOUT)
+
+
+def rename(transport, pubkey, name, sign):
+    """Names a paired computer (signed by a paired computer)."""
+    nb = name_bytes(name)
+    challenge = _store(transport, bytes([MGR_CHALLENGE]))[:32]
+    sig = sign(owner_message(OWNER_RENAME, challenge, hashlib.sha512(pubkey + nb).digest()))
+    _store(transport, bytes([MGR_RENAME]) + pubkey + nb + sig)
+
+
+def wipe_data(transport, identity, sign):
+    """Deletes an app's data on the Dabao (signed, then a touch of PB1). The app must not be running."""
+    challenge = _store(transport, bytes([MGR_CHALLENGE]))[:32]
+    sig = sign(owner_message(OWNER_WIPE_DATA, challenge, hashlib.sha512(identity).digest()))
+    _store(transport, bytes([MGR_WIPE_DATA]) + identity + sig, TOUCH_TIMEOUT)
+
+
+def usage(transport):
+    """What uses the Dabao's RAM and storage: {ram: (total, free), rram: (total, firmware),
+    store: (total, used), data: (slots, used, slot bytes), apps: {identity prefix (16 hex digits):
+    store bytes}, app_data: {identity (hex): slots}}, sizes in bytes."""
+    out = {"apps": {}, "app_data": {}}
+    for line in _store(transport, bytes([MGR_USAGE])).decode("ascii", "replace").splitlines():
+        f = line.split()
+        if len(f) == 3 and f[0] == "app":
+            out["apps"][f[1]] = int(f[2])
+        elif len(f) == 3 and f[0] == "appdata":
+            out["app_data"][f[1]] = int(f[2])
+        elif len(f) >= 3 and f[0] in ("ram", "rram", "store", "data") and all(x.isdigit() for x in f[1:]):
+            out[f[0]] = tuple(int(x) for x in f[1:])
+    return out
 
 
 def unpair(transport, pubkey, sign):

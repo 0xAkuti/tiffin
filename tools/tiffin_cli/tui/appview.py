@@ -7,6 +7,8 @@ codes), a form to add a row, and actions on a row. An app with commands only get
 buttons with forms; one with an adapter, a line on how it is used. Details (version, memory,
 what it may do) are folded away.
 """
+import functools
+
 from rich.text import Text
 from textual import on
 from textual.app import ComposeResult
@@ -84,7 +86,7 @@ class AppScreen(Screen):
                 yield Static("No passkeys yet. Websites make one when you choose to sign in with a passkey.",
                              id="pk-empty", classes="hint")
             with Collapsible(title="Details", collapsed=True):
-                perms = "; ".join(tiffinlib.PERM_HELP.get(n, n) for n in tiffinlib.perm_names(a["permissions"]))
+                perms = "\n            ".join(tiffinlib.perm_line(n) for n in tiffinlib.perm_names(a["permissions"]))
                 mem = f"{a['ram'] // 1024} KiB" + (f" of {a['ram_limit'] // 1024} KiB" if a.get("ram_limit") else "") \
                     if a.get("ram") is not None else "-"
                 yield Static(f"[b]Version[/b]   {a['shown_version']}\n[b]Status[/b]    {a['status']}\n"
@@ -307,8 +309,12 @@ class AppScreen(Screen):
                         then=lambda r: (self.notify(f"{self.info['title']} stopped until the Dabao restarts"),
                                         self.action_back()))
         elif b == "remove":
-            self.app.op(f"remove {self.info['title']}", self.tf.remove, self.info["app_id"],
-                        then=lambda r: (self.notify(f"{self.info['title']} removed"), self.action_back()))
+            def chosen(what):
+                if what in ("remove", "remove-keep"):
+                    self.app.op(f"remove {self.info['title']}",
+                                functools.partial(self.tf.remove, keep_data=what == "remove-keep"), self.info["app_id"],
+                                then=lambda r: (self.notify(f"{self.info['title']} removed"), self.action_back()))
+            self.app.push_screen(screens.Choose(f"Remove {self.info['title']}?", screens.REMOVE_CHOICES), chosen)
 
     def done(self, result):
         if result is None:

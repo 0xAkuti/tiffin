@@ -58,6 +58,57 @@ def image_span(image):
     return max(hi - lo, 0) + 4096
 
 
+PAGE = 4096
+SECTION_WRITE, SECTION_NOCOPY, SECTION_EXECUTE = 1 << 24, 1 << 25, 1 << 26
+
+
+def _sections(image):
+    n = struct.unpack_from("<I", image, 8)[0] if len(image) >= 12 else 0
+    if not n or len(image) < 12 + 8 * n:
+        return []
+    return [struct.unpack_from("<II", image, 12 + 8 * i) for i in range(n)]
+
+
+def _ram_from(sections, image_addr):
+    """The first page that needs RAM when the image is stored at `image_addr`, as
+    `tiffin_manifest::stored_pages`: pages below it are mapped from the store."""
+    lo = sections[0][0] & ~(PAGE - 1)
+    hi = (max(v + (sf & 0xFFFFFF) for v, sf in sections) + PAGE - 1) & ~(PAGE - 1)
+    page = lo
+    while page < hi:
+        off, found = 12 + 8 * len(sections), None
+        for virt, sf in sections:
+            n, stored = sf & 0xFFFFFF, not sf & SECTION_NOCOPY
+            at = image_addr + off
+            if stored:
+                off += n
+            if n == 0 or virt >= page + PAGE or virt + n <= page:
+                continue
+            dist = at - virt
+            if not stored or sf & SECTION_WRITE or dist % PAGE or (found is not None and found != dist):
+                return page
+            found = dist
+        page += PAGE
+    return page
+
+
+def app_footprint(image, ram, host_len=0):
+    """{kept_ram, ram_ram, stored}: the RAM limit the app manager gives the app when installed
+    (its code runs from the store; data, bss and a start page take RAM) and when loaded until
+    restart (the whole image in RAM), each with the declared `ram`; and the store bytes an
+    installed copy takes (usb-bao1x `Layout`, keystore `pages_for`). None without sections."""
+    sec = _sections(image)
+    if not sec:
+        return None
+    lo = sec[0][0] & ~(PAGE - 1)
+    last, sf = sec[-1]
+    hi = (last + (sf & 0xFFFFFF) + PAGE - 1) & ~(PAGE - 1)
+    pad = (sec[0][0] - (12 + 8 * len(sec))) % PAGE
+    ram_from = min(max(_ram_from(sec, pad), lo), hi)
+    return {"kept_ram": hi - ram_from + PAGE + ram, "ram_ram": hi - lo + PAGE + ram,
+            "stored": (1 + -(-(pad + len(image) + host_len) // PAGE)) * PAGE}
+
+
 def image_code_hash(image):
     return hashlib.sha512(CODE_DOMAIN + image[4:]).digest()
 
@@ -88,6 +139,9 @@ def check_host(host):
         raise PackageError("host.json: no title")
     if len(host["title"]) > 32 or len(host.get("about", "")) > 160:
         raise PackageError("host.json: title or about too long")
+    dev = host.get("developer")
+    if dev is not None and not (isinstance(dev, str) and dev.strip() and len(dev) <= 48):
+        raise PackageError("host.json: bad developer name")
     if host.get("adapter") not in (None, *ADAPTERS):
         raise PackageError(f"host.json: an adapter this CLI doesn't know ({host.get('adapter')!r})")
     ht = host.get("host_tool")
@@ -170,17 +224,29 @@ class Package:
         check_host(self.host)
         return []
 
-    def facts(self):
-        """[(label, text)] for people deciding whether to install it."""
+    def developer_line(self, index_name=None):
+        """Who signed it: the index's name for the key, else the package's own, else the key."""
+        key = self.developer[:8].hex()
+        if index_name:
+            return f"{index_name} ({key})"
+        own = self.host.get("developer")
+        return f"{own} (their own name; {key})" if own else key
+
+    def facts(self, index_name=None):
+        """[(label, text)] for people deciding whether to install it; `index_name`: the name an
+        index gives its developer key."""
         f = [("App", f"{self.title} {self.version}")]
         if self.about:
             f.append(("About", self.about))
-        f.append(("Developer", self.developer[:8].hex()))
+        f.append(("Developer", self.developer_line(index_name)))
         names = tiffinlib.perm_names(self.permissions)
-        f.append(("It can", "; ".join(tiffinlib.PERM_HELP.get(n, n) for n in names) or "nothing special"))
-        span = image_span(self.image)
-        f.append(("Memory", f"up to {self.ram // 1024} KiB besides its code and data"
-                            + (f" ({span // 1024} KiB)" if span else "")))
+        f.append(("It can", "\n".join(tiffinlib.perm_line(n) for n in names) or "nothing special"))
+        fp = app_footprint(self.image, self.ram, len(self.host_part()))
+        if fp:
+            f.append(("Memory", f"up to {fp['kept_ram'] // 1024} KiB of RAM ({fp['ram_ram'] // 1024} KiB with --ram)"))
+            f.append(("Storage", f"{fp['stored'] // 1024} KiB on the Dabao"))
+        else:
+            f.append(("Memory", f"up to {self.ram // 1024} KiB besides its code and data"))
         if self.adapter in ADAPTERS:
             f.append(("Use", ADAPTERS[self.adapter]["use"]))
         elif self.cli:
@@ -190,9 +256,12 @@ class Package:
         f.append(("Id", self.app_id))
         return f
 
-    def describe(self, out=print):
-        for label, text in self.facts():
-            out(f"  {label:10} {text}")
+    def describe(self, out=print, index_name=None):
+        for label, text in self.facts(index_name):
+            first, *more = str(text).split("\n")
+            out(f"  {label:10} {first}")
+            for line in more:
+                out(f"  {'':10} {line}")
 
 
 def host_tool_line(h):

@@ -3,7 +3,9 @@
 
     python3 -m unittest discover -s tests/tui     (needs textual and cryptography)
 """
+import json
 import os
+import socket
 import sys
 import tempfile
 import unittest
@@ -117,6 +119,35 @@ class TuiTest(unittest.IsolatedAsyncioTestCase):
             await self.settle(pilot)
             self.assertEqual(view.rows, [])
 
+    async def test_remove_with_its_data_names_and_usage(self):
+        pkg = self.notes()
+        Tiffin(str(self.tmp / "home"), ui=Quiet(yes=True), transport=f"board:{FAKE}").install(str(pkg))
+        st = json.loads((self.tmp / "device.json").read_text())
+        ident = next(x["identity"] for x in st["store"] if x)
+        st["app_data"] = {ident: 2}
+        (self.tmp / "device.json").write_text(json.dumps(st))
+        async with self.app.run_test(size=(120, 45)) as pilot:
+            await self.settle(pilot)
+            t = self.app.main.query_one("#computers", DataTable)
+            self.assertEqual(str(t.get_row_at(0)[2]), "this computer")
+            self.assertEqual(str(t.get_row_at(0)[0]), socket.gethostname().split(".")[0])
+            await self.click(pilot, "#usage-go")
+            await self.settle(pilot)
+            self.assertIn("Memory", self.text(self.app.main, "#usage"))
+            self.assertIn("Notes", self.text(self.app.main, "#usage"))
+            view = await self.open_card(pilot, "Notes")
+            await self.settle(pilot)
+            await self.click(pilot, "#remove")
+            await self.wait_for(pilot, screens.Choose)
+            await self.click(pilot, "#opt-remove")
+            confirm = await self.wait_for(pilot, screens.Confirm)
+            self.assertEqual(confirm.question, "Remove Notes and delete its data?")
+            await self.click(pilot, "#yes")
+            await self.settle(pilot)
+            self.assertEqual(self.cards(), [])
+            st = json.loads((self.tmp / "device.json").read_text())
+            self.assertEqual(st["app_data"], {})
+
     async def test_set_up_with_your_phrase(self):
         async with self.app.run_test(size=(120, 45)) as pilot:
             await self.settle(pilot)
@@ -132,7 +163,7 @@ class TuiTest(unittest.IsolatedAsyncioTestCase):
             await self.settle(pilot)
             self.assertIn("with a recovery phrase", self.text(self.app.main, "#keys"))
             self.assertFalse(self.app.main.query_one("#banner").display)
-            self.assertIn("This computer", [str(c) for c in self.app.main.query_one("#computers", DataTable)
+            self.assertIn("this computer", [str(c) for c in self.app.main.query_one("#computers", DataTable)
                                             .get_row_at(0)])
 
     async def test_check_everything(self):

@@ -9,7 +9,7 @@ Apps
   info SOURCE                show an app before installing it
   install SOURCE             install an app (--ram: only until the Dabao restarts)
   update [APP...]            install newer versions
-  remove APP                 remove an app (its data stays on the Dabao)
+  remove APP                 remove an app and its data (--keep-data: leave the data)
   stop APP                   stop an app until the Dabao restarts
   APP COMMAND ...            use an app, e.g. `tiffin totp code` (`tiffin APP help`)
 
@@ -17,7 +17,8 @@ Your Dabao
   setup                      set up its keys, once (with a recovery phrase)
   pair                       let this computer install and remove apps (hold the touch pad)
   lock                       end touch windows: apps need a touch again
-  computers [unpair KEY]     the computers paired with it
+  computers [rename|unpair]  the computers paired with it
+  usage                      what uses its memory and storage
   passkeys [remove SITE|pin] passkeys on it, and the security key's PIN
   backup FILE, restore FILE  save and restore app data (passkeys, accounts)
   reset                      erase its keys and app data
@@ -237,8 +238,11 @@ def cmd_info(tf, a):
         return dump({"ok": True, "app_id": p.app_id, "title": p.title, "about": p.about, "version": p.version,
                      "developer": p.developer.hex(), "identity": p.identity.hex(),
                      "permissions": tiffinlib.perm_names(p.permissions), "ram": p.ram, "cli": p.cli,
-                     "screen": p.screen, "adapter": p.adapter, "index_developer": r.pin})
-    p.describe()
+                     "screen": p.screen, "adapter": p.adapter, "index_developer": r.pin,
+                     "developer_name": r.pin_name or p.host.get("developer"),
+                     "developer_named_by": "index" if r.pin_name else ("package" if p.host.get("developer") else None)})
+    named = r.pin_name if r.pin == p.developer.hex() else None
+    p.describe(index_name=named)
     if r.source:
         print(f"  {'From':10} {r.label}")
     print(f"  {'Checked':10} {OUT.green('signed by its developer')}")
@@ -292,10 +296,19 @@ def cmd_update(tf, a):
 
 
 def cmd_remove(tf, a):
+    # data a removed app left: `tiffin usage` lists it by identity
+    hit = [i for i in tf.app_data() or {} if i.startswith(a.app.lower())] \
+        if all(c in "0123456789abcdef" for c in a.app.lower()) and len(a.app) >= 8 else []
+    if len(hit) == 1:
+        if not tf.ui.confirm(f"Delete the data of app {hit[0][:16]}? It can't come back.", danger=True):
+            raise Cancelled()
+        tf.wipe_data(hit[0])
+        tf.ui.ok("Its data is deleted")
+        return
     app_id = app_id_of(tf, a.app)
     title = tf.title_of(app_id)
-    tf.remove(app_id)
-    tf.ui.ok(f"{title} removed")
+    wiped = tf.remove(app_id, keep_data=a.keep_data)
+    tf.ui.ok(f"{title} removed" + (" with its data" if wiped else ""))
 
 
 def cmd_stop(tf, a):
@@ -348,26 +361,59 @@ def cmd_setup(tf, a):
 
 
 def cmd_pair(tf, a):
-    tf.pair()
+    tf.pair(a.name)
     tf.ui.ok("This computer is paired: it can install and remove apps")
 
 
 def cmd_computers(tf, a):
-    if a.action == "unpair":
+    if a.action in ("unpair", "rename"):
         if not a.key:
-            raise TiffinError("Which one?", "tiffin computers unpair KEY (or: this)")
-        tf.unpair(a.key)
-        tf.ui.ok("Unpaired")
+            raise TiffinError("Which one?", f"tiffin computers {a.action} NAME|KEY (or: this)")
+        if a.action == "unpair":
+            tf.unpair(a.key)
+            tf.ui.ok("Unpaired")
+        else:
+            if not a.name:
+                raise TiffinError("What should it be called?", "tiffin computers rename this \"Work laptop\"")
+            tf.rename(a.key, " ".join(a.name))
+            tf.ui.ok("Renamed")
         return
     comps = tf.computers()
     if a.json:
-        return dump([{"key": k, "this": me} for k, me in comps])
-    for k, me in comps:
-        print(f"{k[:16]}" + (OUT.green("  this computer") if me else ""))
+        return dump([{"key": k, "this": me, "name": n} for k, me, n in comps])
+    rows = [[n or OUT.dim("(no name)"), k[:16], OUT.green("this computer") if me else ""] for k, me, n in comps]
+    if rows:
+        print(table(rows, ["NAME", "KEY", ""]))
     if not comps:
         print("No computer is paired yet: tiffin pair")
-    elif not any(me for _, me in comps):
+    elif not any(me for _, me, _ in comps):
         print(OUT.dim("This computer isn't one of them: tiffin pair"))
+
+
+def kib(n):
+    return f"{(n + 1023) // 1024} KiB" if n < 1024 * 1024 else f"{n / 1048576:.1f} MiB"
+
+
+def cmd_usage(tf, a):
+    u = tf.usage()
+    if a.json:
+        return dump(u)
+    total, free = u.get("ram", (0, 0))
+    print(OUT.bold(f"Memory (RAM): {kib(total - free)} of {kib(total)} used, {kib(free)} free"))
+    rows = [["Firmware and services", kib(u["system"])]]
+    rows += [[r["title"], kib(r["ram"])] for r in u["apps"] if r["ram"]]
+    print(table(rows, ["", "RAM"]))
+    st_total, st_used = u.get("store", (0, 0))
+    slots, used, slot = u.get("data", (0, 0, 512))
+    print()
+    print(OUT.bold(f"Storage: apps {kib(st_used)} of {kib(st_total)}, app data {kib(used * slot)} of {kib(slots * slot)}"))
+    rows = [["Firmware (fixed)", kib(u["rram"][1]) if "rram" in u else "-", "", ""]]
+    rows += [[r["title"], kib(r["stored"]) if r["stored"] else "-", kib(r["data"]) if r["data"] else "-",
+              {"firmware": "built in", "ram": "until restart"}.get(r["place"], "")] for r in u["apps"]]
+    rows += [[OUT.yellow("Removed app " + o["identity"][:16]), "-", kib(o["data"]), "data left"] for o in u["orphans"]]
+    print(table(rows, ["", "CODE", "DATA", ""]))
+    if u["orphans"]:
+        print(OUT.dim("Data of removed apps comes back if they are installed again. tiffin remove ID deletes it."))
 
 
 def cmd_passkeys(tf, a):
@@ -507,8 +553,9 @@ def parser():
     s = cmd("update", cmd_update, "install newer versions of your apps")
     s.add_argument("apps", nargs="*", metavar="APP")
     s.add_argument("--force", action="store_true")
-    s = cmd("remove", cmd_remove, "remove an app (its data stays on the Dabao)")
-    s.add_argument("app", metavar="APP")
+    s = cmd("remove", cmd_remove, "remove an app and its data on the Dabao")
+    s.add_argument("app", metavar="APP", help="an app, or the identity of a removed app whose data is left")
+    s.add_argument("--keep-data", action="store_true", help="leave its data: installing it again brings it back")
     s = cmd("stop", cmd_stop, "stop an app until the Dabao restarts")
     s.add_argument("app", metavar="APP")
     s = cmd("sync", cmd_sync, "set this computer up for the apps on the Dabao")
@@ -522,11 +569,14 @@ def parser():
     m.add_argument("--new", action="store_true", help="a new recovery phrase, shown once")
     m.add_argument("--import", dest="import_", action="store_true", help="a recovery phrase you already have")
     s.add_argument("--12", dest="twelve", action="store_true", help="with --new: 12 words instead of 24")
-    cmd("pair", cmd_pair, "let this computer install and remove apps (hold the touch pad)")
+    s = cmd("pair", cmd_pair, "let this computer install and remove apps (hold the touch pad)")
+    s.add_argument("--name", help="what the Dabao calls this computer (default: its host name)")
     cmd("lock", cmd_lock, "end every touch window: apps need a touch again")
     s = cmd("computers", cmd_computers, "the computers paired with the Dabao")
-    s.add_argument("action", nargs="?", choices=["list", "unpair"], default="list")
-    s.add_argument("key", nargs="?", help="the start of a computer's key, or: this")
+    s.add_argument("action", nargs="?", choices=["list", "rename", "unpair"], default="list")
+    s.add_argument("key", nargs="?", help="a computer's name, the start of its key, or: this")
+    s.add_argument("name", nargs="*", help="rename: its new name")
+    cmd("usage", cmd_usage, "what uses the Dabao's memory and storage")
     s = cmd("passkeys", cmd_passkeys, "the passkeys on the Dabao, and the security key's PIN")
     s.add_argument("action", nargs="?", choices=["list", "remove", "pin"], default="list")
     s.add_argument("site", nargs="?", help="remove: the website, as listed")

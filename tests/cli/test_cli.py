@@ -55,7 +55,7 @@ NOTES_CLI = {
 
 
 def make_package(path, dev, app_id="com.example.hello", version="1.0.0", perms=3, code=b"code", tamper=None,
-                 ram=256 * 1024, cli=None, adapter=None, title="Hello", screen=None, fmt=2):
+                 ram=256 * 1024, cli=None, adapter=None, title="Hello", screen=None, fmt=2, developer=None):
     """A package like `cargo tiffin build` writes (format 3; the image is not a real program)."""
     major, minor, patch = map(int, version.split("."))
     app_version = major * 1_000_000 + minor * 1000 + patch
@@ -69,7 +69,7 @@ def make_package(path, dev, app_id="com.example.hello", version="1.0.0", perms=3
     meta = json.dumps({"format": 3, "name": app_id.split(".")[-1], "app_id": app_id, "version": version,
                        "app_version": app_version, "description": "a test app", "ram": ram}).encode()
     host = {"title": title, "about": "a test app"}
-    for k, v in (("cli", cli), ("adapter", adapter), ("screen", screen)):
+    for k, v in (("cli", cli), ("adapter", adapter), ("screen", screen), ("developer", developer)):
         if v is not None:
             host[k] = v
     host_json = json.dumps(host).encode()
@@ -254,6 +254,20 @@ class CliTest(unittest.TestCase):
         self.assertIn("APP", self.tiffin("list"))  # still the built-in list
         self.assertIn("no notes", self.tiffin("run", "com.example.notes", "list"))
 
+    def test_developer_names(self):
+        pkg = self.notes_pkg()
+        self.release("someone", "notes", "v1.0.0", [pkg])
+        self.index([{"name": "notes", "app_id": "com.example.notes", "developer": raw(self.dev).hex(),
+                     "developer_name": "Someone Inc.", "source": "github:someone/notes"}])
+        out = self.tiffin("info", "notes")
+        self.assertIn("Developer  Someone Inc. (", out)
+        self.assertEqual(json.loads(self.tiffin("info", "notes", "--json"))["developer_named_by"], "index")
+        # the package's own name: marked as theirs
+        own = make_package(self.tmp / "own.tfn", self.dev, developer="Jane Doe")
+        self.assertIn("Jane Doe (their own name;", self.tiffin("info", str(own)))
+        bad = make_package(self.tmp / "bad.tfn", self.dev, developer="x" * 49)
+        self.assertIn("bad developer name", self.tiffin("info", str(bad), ok=False))
+
     def test_sync_sets_up_another_computer(self):
         pkg = self.notes_pkg()
         self.release("someone", "notes", "v1.0.0", [pkg])
@@ -364,6 +378,59 @@ class CliTest(unittest.TestCase):
         self.assertNotIn("com.example.hello", [a["app_id"] for a in st["apps"]])
         self.assertIn("isn't on the Dabao", self.tiffin("remove", "com.example.hello", "--yes", ok=False))
         self.assertIn("built into the Dabao", self.tiffin("remove", "io.github.0xakuti.tiffin.dabao-console", "--yes", ok=False))
+
+    def put_data(self, identity_hex, slots):
+        st = self.device()
+        st.setdefault("app_data", {})[identity_hex] = slots
+        (self.tmp / "device.json").write_text(json.dumps(st))
+
+    def test_remove_deletes_its_data_unless_kept(self):
+        self.tiffin("install", str(make_package(self.tmp / "a.tfn", self.dev, title="Greeter")), "--yes")
+        ident = next(s["identity"] for s in self.device()["store"] if s)
+        self.put_data(ident, 3)
+        self.assertIn("Greeter removed with its data", self.tiffin("remove", "hello", "--yes"))
+        self.assertEqual(self.device()["app_data"], {})
+        # kept: it stays, and `usage` shows it as a removed app's data, which remove ID deletes
+        self.tiffin("install", str(make_package(self.tmp / "a.tfn", self.dev, title="Greeter")), "--yes")
+        self.put_data(ident, 2)
+        out = self.tiffin("remove", "hello", "--keep-data", "--yes")
+        self.assertIn("Greeter removed", out)
+        self.assertNotIn("with its data", out)
+        self.assertEqual(self.device()["app_data"], {ident: 2})
+        self.assertIn("Removed app " + ident[:16], self.tiffin("usage"))
+        self.tiffin("remove", ident[:12], "--yes")
+        self.assertEqual(self.device()["app_data"], {})
+        # no touch: the data stays and it says so
+        self.tiffin("install", str(make_package(self.tmp / "a.tfn", self.dev, title="Greeter")), "--yes")
+        self.put_data(ident, 1)
+        st = self.device()
+        st["no_touch"] = True
+        (self.tmp / "device.json").write_text(json.dumps(st))
+        self.assertIn("Nobody touched the Dabao", self.tiffin("remove", "hello", "--yes", ok=False))
+        self.assertEqual(self.device()["app_data"], {ident: 1})
+
+    def test_usage(self):
+        self.tiffin("install", str(make_package(self.tmp / "a.tfn", self.dev, title="Greeter")), "--yes")
+        u = json.loads(self.tiffin("usage", "--json"))
+        self.assertEqual(u["ram"], [2048 * 1024, 600 * 1024])
+        greeter = next(r for r in u["apps"] if r["title"] == "Greeter")
+        self.assertEqual((greeter["ram"], greeter["stored"] > 0, greeter["data"]), (100 * 1024, True, 0))
+        self.assertEqual(u["system"], 2048 * 1024 - 600 * 1024 - 2 * 100 * 1024)  # the console holds 100 KiB too
+        out = self.tiffin("usage")
+        self.assertIn("Memory (RAM)", out)
+        self.assertIn("Firmware (fixed)", out)
+
+    def test_computers_have_names(self):
+        self.tiffin("pair", "--name", "Work laptop")
+        self.assertIn("Work laptop", self.tiffin("computers"))
+        self.tiffin("computers", "rename", "this", "Home", "desk")
+        out = json.loads(self.tiffin("computers", "--json"))
+        self.assertEqual([(c["name"], c["this"]) for c in out], [("Home desk", True)])
+        self.tiffin("computers", "rename", "home desk", "Ünïcode " + "x" * 40)
+        name = json.loads(self.tiffin("computers", "--json"))[0]["name"]
+        self.assertTrue(name.startswith("Ünïcode") and len(name.encode()) <= 32)
+        self.tiffin("computers", "unpair", name, "--yes")
+        self.assertEqual(self.device()["owners"], [])
 
     def test_a_second_computer_pairs_with_a_hold(self):
         self.tiffin("install", str(make_package(self.tmp / "a.tfn", self.dev)), "--yes")

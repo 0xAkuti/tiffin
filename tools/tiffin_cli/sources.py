@@ -36,6 +36,7 @@ class Resolved:
 
     def __init__(self, path, source=None, pin=None, label=None):
         self.path, self.source, self.pin, self.label = path, source, pin, label or path
+        self.pin_name = None  # the developer's name, as the index gives it
 
 
 def _allowed_url(url):
@@ -182,5 +183,7 @@ def resolve(spec, cache_dir, indexes_fn):
         src += f"#{entry['package']}"
     r = resolve(src, cache_dir, indexes_fn)
     r.pin = entry["developer"]
+    name = entry.get("developer_name")
+    r.pin_name = name.strip() if isinstance(name, str) and name.strip() and len(name) <= 48 else None
     r.label = f"{spec} from the index: {r.label}"
     return r
