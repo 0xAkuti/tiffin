@@ -523,8 +523,9 @@ class TiffinApp(App):
             if r is None:
                 return
             res, p, warnings = r
-            named = res.pin_name if res.pin == p.developer.hex() else None
-            facts = p.facts(named) + [("Note", w) for w in warnings]
+            same = res.pin == p.developer.hex()
+            facts = p.facts(res.pin_name if same else None, res.pin_url if same else None,
+                            res.homepage if same else None) + [("Note", w) for w in warnings]
 
             def chosen(how):
                 if how:

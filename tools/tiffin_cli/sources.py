@@ -37,6 +37,8 @@ class Resolved:
     def __init__(self, path, source=None, pin=None, label=None):
         self.path, self.source, self.pin, self.label = path, source, pin, label or path
         self.pin_name = None  # the developer's name, as the index gives it
+        self.pin_url = None  # where that name links to (https), as the index gives it
+        self.homepage = None  # the app's website, as the index gives it
 
 
 def _allowed_url(url):
@@ -185,5 +187,11 @@ def resolve(spec, cache_dir, indexes_fn):
     r.pin = entry["developer"]
     name = entry.get("developer_name")
     r.pin_name = name.strip() if isinstance(name, str) and name.strip() and len(name) <= 48 else None
+    home = entry.get("homepage")
+    r.homepage = home if isinstance(home, str) and home.startswith("https://") and len(home) <= 200 \
+        and not any(c.isspace() for c in home) else None
+    url = entry.get("developer_url")
+    r.pin_url = url if r.pin_name and isinstance(url, str) and url.startswith("https://") and len(url) <= 200 \
+        and not any(c.isspace() for c in url) else None
     r.label = f"{spec} from the index: {r.label}"
     return r

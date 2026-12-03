@@ -158,6 +158,12 @@ def check_host(host):
         raise PackageError(f"its computer side is malformed ({e})")
 
 
+def web_link(u):
+    """`u` if it is a link worth showing: https, short, nothing but the address; else None."""
+    return u if isinstance(u, str) and u.startswith("https://") and len(u) <= 200 \
+        and not any(c.isspace() for c in u) else None
+
+
 class Package:
     def __init__(self, path):
         self.path = path
@@ -224,21 +230,29 @@ class Package:
         check_host(self.host)
         return []
 
-    def developer_line(self, index_name=None):
-        """Who signed it: the index's name for the key, else the package's own, else the key."""
+    @property
+    def website(self):
+        """The app's website or repository, as its developer gives it (https only)."""
+        return web_link(self.meta.get("homepage")) or web_link(self.meta.get("repository"))
+
+    def developer_line(self, index_name=None, index_url=None):
+        """Who signed it: the index's name for the key (and its link), else the package's own,
+        else the key."""
         key = self.developer[:8].hex()
         if index_name:
-            return f"{index_name} ({key})"
+            return f"{index_name} ({key})" + (f"\n{index_url}" if index_url else "")
         own = self.host.get("developer")
         return f"{own} (their own name; {key})" if own else key
 
-    def facts(self, index_name=None):
+    def facts(self, index_name=None, index_url=None, website=None):
         """[(label, text)] for people deciding whether to install it; `index_name`: the name an
         index gives its developer key."""
         f = [("App", f"{self.title} {self.version}")]
         if self.about:
             f.append(("About", self.about))
-        f.append(("Developer", self.developer_line(index_name)))
+        f.append(("Developer", self.developer_line(index_name, index_url)))
+        if website or self.website:
+            f.append(("Website", website or self.website))
         names = tiffinlib.perm_names(self.permissions)
         f.append(("It can", "\n".join(tiffinlib.perm_line(n) for n in names) or "nothing special"))
         fp = app_footprint(self.image, self.ram, len(self.host_part()))
@@ -256,8 +270,8 @@ class Package:
         f.append(("Id", self.app_id))
         return f
 
-    def describe(self, out=print, index_name=None):
-        for label, text in self.facts(index_name):
+    def describe(self, out=print, index_name=None, index_url=None, website=None):
+        for label, text in self.facts(index_name, index_url, website):
             first, *more = str(text).split("\n")
             out(f"  {label:10} {first}")
             for line in more:

@@ -274,7 +274,7 @@ class Tiffin:
             if not force:
                 raise TiffinError("Not installed: another developer than before", "--force to trust the new one")
 
-    def remember(self, p, source, place):
+    def remember(self, p, source, place, website=None):
         self.home.trust(p.app_id, p.developer.hex())
         cli = p.cli
         if cli is not None and (cli["name"] in RESERVED or any(
@@ -283,6 +283,7 @@ class Tiffin:
             self.ui.warn(f"Its commands are called {cli['name']!r}, like another command; use `tiffin run {p.app_id}`")
         self.home.record(p.app_id, {"source": source, "version": p.version, "app_version": p.app_version,
                                     "developer": p.developer.hex(), "place": place,
+                                    "website": website or p.website,
                                     "host": dict(p.host, identity=p.identity.hex(), app_version=p.app_version)})
 
     def host_notes(self, p):
@@ -399,7 +400,10 @@ class Tiffin:
             raise TiffinError(f"A newer {p.title} ({semver(newest)}) is installed; not going back to {p.version}")
         what = "Update" if same or stored else "Install"
         self.ui.info(f"{what} {p.title} {p.version}" + ("" if keep else " until the Dabao restarts"))
-        p.describe(out=self.ui.info, index_name=getattr(r, "pin_name", None) if r.pin == p.developer.hex() else None)
+        vouched = r.pin == p.developer.hex()
+        p.describe(out=self.ui.info, index_name=r.pin_name if vouched else None, index_url=r.pin_url if vouched else None,
+                   website=r.homepage if vouched else None)
+        website = (r.homepage if vouched else None) or p.website
         if r.source:
             self.ui.info(f"  {'From':10} {r.label}")
         if ask and not self.ui.confirm(f"{what} {p.title}?"):
@@ -417,11 +421,11 @@ class Tiffin:
         # what `tiffin update` asks again: the spec as given (an index name keeps its developer pin)
         source = None if os.path.exists(os.path.expanduser(spec)) else spec
         if keep:
-            self.remember(p, source, "kept")  # stored now, even if starting it fails: it starts at boot
+            self.remember(p, source, "kept", website)  # stored now, even if starting it fails: it starts at boot
         pid, ident = self.call(tiffinlib.start_uploaded, p.manifest_bytes)
         if ident != p.identity:
             raise TiffinError(f"The Dabao started another app than {p.title}")
-        self.remember(p, source, "kept" if keep else "ram")
+        self.remember(p, source, "kept" if keep else "ram", website)
         return {"app_id": p.app_id, "title": p.title, "version": p.version, "pid": pid,
                 "seconds": round(time.monotonic() - t0), "place": "kept" if keep else "ram",
                 "notes": self.host_notes(p)}

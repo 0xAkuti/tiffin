@@ -234,15 +234,17 @@ def cmd_info(tf, a):
             dump({"ok": False, "error": str(e)})
             return 1
         raise
+    same = r.pin == p.developer.hex()
     if a.json:
         return dump({"ok": True, "app_id": p.app_id, "title": p.title, "about": p.about, "version": p.version,
                      "developer": p.developer.hex(), "identity": p.identity.hex(),
                      "permissions": tiffinlib.perm_names(p.permissions), "ram": p.ram, "cli": p.cli,
                      "screen": p.screen, "adapter": p.adapter, "index_developer": r.pin,
                      "developer_name": r.pin_name or p.host.get("developer"),
-                     "developer_named_by": "index" if r.pin_name else ("package" if p.host.get("developer") else None)})
-    named = r.pin_name if r.pin == p.developer.hex() else None
-    p.describe(index_name=named)
+                     "developer_named_by": "index" if r.pin_name else ("package" if p.host.get("developer") else None),
+                     "developer_url": r.pin_url, "website": (r.homepage if same else None) or p.website})
+    p.describe(index_name=r.pin_name if same else None, index_url=r.pin_url if same else None,
+               website=r.homepage if same else None)
     if r.source:
         print(f"  {'From':10} {r.label}")
     print(f"  {'Checked':10} {OUT.green('signed by its developer')}")

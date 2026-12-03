@@ -33,6 +33,11 @@ class AppScreen(Screen):
         self.left = {}                    # row key -> seconds left (countdown)
 
     @property
+    def website(self):
+        """The app's website or repository, as recorded when this computer installed it."""
+        return (self.tf.home.installed().get(self.info.get("app_id") or "") or {}).get("website")
+
+    @property
     def tf(self):
         return self.app.tf
 
@@ -92,7 +97,8 @@ class AppScreen(Screen):
                 yield Static(f"[b]Version[/b]   {a['shown_version']}\n[b]Status[/b]    {a['status']}\n"
                              f"[b]Memory[/b]    {mem} (most so far: {(a.get('ram_peak') or 0) // 1024} KiB)\n"
                              f"[b]It can[/b]    {perms or 'nothing special'}\n[b]Developer[/b] {a['dev_key']}\n"
-                             f"[b]Id[/b]        {a['app_id']}", markup=True)
+                             f"[b]Id[/b]        {a['app_id']}"
+                             + (f"\n[b]Website[/b]   {self.website}" if self.website else ""), markup=True)
                 with Horizontal(classes="bar"):
                     yield Button(compact=True, label="Update", id="update")
                     yield Button(compact=True, label="Stop", id="stop")

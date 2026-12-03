@@ -258,10 +258,14 @@ class CliTest(unittest.TestCase):
         pkg = self.notes_pkg()
         self.release("someone", "notes", "v1.0.0", [pkg])
         self.index([{"name": "notes", "app_id": "com.example.notes", "developer": raw(self.dev).hex(),
-                     "developer_name": "Someone Inc.", "source": "github:someone/notes"}])
+                     "developer_name": "Someone Inc.", "developer_url": "https://github.com/someone",
+                     "homepage": "https://example.com/notes", "source": "github:someone/notes"}])
         out = self.tiffin("info", "notes")
         self.assertIn("Developer  Someone Inc. (", out)
-        self.assertEqual(json.loads(self.tiffin("info", "notes", "--json"))["developer_named_by"], "index")
+        self.assertIn("https://github.com/someone", out)
+        info = json.loads(self.tiffin("info", "notes", "--json"))
+        self.assertEqual((info["developer_named_by"], info["developer_url"]), ("index", "https://github.com/someone"))
+        self.assertEqual(info["website"], "https://example.com/notes")  # the index's homepage
         # the package's own name: marked as theirs
         own = make_package(self.tmp / "own.tfn", self.dev, developer="Jane Doe")
         self.assertIn("Jane Doe (their own name;", self.tiffin("info", str(own)))
