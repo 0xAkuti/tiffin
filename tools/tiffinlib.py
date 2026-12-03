@@ -11,6 +11,7 @@ import hashlib
 import os
 import select
 import struct
+import threading
 import subprocess
 import time
 import zlib
@@ -176,6 +177,7 @@ class Transport:
         if kind not in ("auto", "hid", "usb", "board") or (kind != "auto" and not arg):
             raise RuntimeError(f"TIFFIN_TRANSPORT must be hid:/dev/hidrawN, usb:PATH or board:/path, not {spec!r}")
         self.kind, self.arg = kind, arg
+        self._lock = threading.RLock()
 
     def resolve(self):
         """Finds the device if the transport is `auto`; returns the spec in use."""
@@ -202,6 +204,12 @@ class Transport:
     def request_many(self, items, timeout=TIMEOUT):
         """Sends (target, payload) requests in order; returns their reply payloads. Over USB the
         device stays open for all of them; through the bridge this is one `frames` call."""
+        # one exchange at a time: a reader would drop another thread's reply (the TUI's refresh
+        # and a background Nostr signer share a transport)
+        with self._lock:
+            return self._request_many(items, timeout)
+
+    def _request_many(self, items, timeout):
         self.resolve()
         seqs = [struct.unpack("<I", os.urandom(4))[0] for _ in items]
         reqs = [frame_encode(FRAME_REQUEST, q, t, p) for q, (t, p) in zip(seqs, items)]
