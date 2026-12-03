@@ -181,11 +181,14 @@ class CliTest(unittest.TestCase):
         st["stopped"] = [{"app_id": "com.example.hello", "version": 1000000, "why": "out-of-ram", "ram": 327680,
                           "code": 0, "identity": hello["identity"][:16], "restart": "restart:2"},
                          {"app_id": "com.example.other", "version": 1000, "why": "exited", "ram": 4096,
-                          "code": 3, "identity": "00" * 8, "restart": "-"}]
+                          "code": 3, "identity": "00" * 8, "restart": "-"},
+                         {"app_id": "com.example.big", "version": 1000, "why": "not-started", "ram": 0,
+                          "code": 5, "identity": "11" * 8, "restart": "-"}]
         (self.tmp / "device.json").write_text(json.dumps(st))
         out = self.tiffin("list")
         self.assertIn("Out of memory, restarting in 2 s", out)
         self.assertRegex(out, r"Other +0\.1\.0 +Stopped")
+        self.assertRegex(out, r"Big +0\.1\.0 +Not enough memory to start")
 
     def test_unlocked_apps_and_lock(self):
         p = make_package(self.tmp / "hello-1.0.0.tfn", self.dev, ram=320 * 1024)

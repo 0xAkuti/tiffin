@@ -44,6 +44,8 @@ RESERVED = {"list", "lock", "search", "info", "install", "update", "remove", "st
 KEYS_TEXT = {0: "Not set up", 2: "Recovery phrase", 3: "Recovery phrase"}
 PLACE_TEXT = {"kept": "Installed", "ram": "Until restart", "firmware": "Built in"}
 WHY_TEXT = {"exited": "Stopped", "crashed": "Crashed", "out-of-ram": "Out of memory", "ended": "Stopped"}
+# why a kept app didn't start at boot (firmware 2026.12.03.3 on): the manager's status
+NOT_STARTED_TEXT = {3: "Damaged, didn't start", 4: "Refused at start", 5: "Not enough memory to start"}
 
 
 def semver(app_version):
@@ -289,7 +291,8 @@ class Tiffin:
             s["title"] = (rec.get("host") or {}).get("title") or fallback_title(s["app_id"])
             s["shown_version"] = rec.get("version") if rec.get("app_version") == s["version"] else semver(s["version"])
             s["kept"] = s["identity"] in kept
-            why = WHY_TEXT.get(s["why"], "Stopped")
+            why = (NOT_STARTED_TEXT.get(s["code"], "Didn't start") if s["why"] == "not-started"
+                   else WHY_TEXT.get(s["why"], "Stopped"))
             s["status"] = (f"{why}, restarting in {s['restart_in']} s" if s["restart_in"] is not None
                            else why + (" (failed too often)" if s["why"] in ("crashed", "out-of-ram") and s["kept"] else ""))
         shown = running | {s["identity"] for s in stopped}
@@ -300,7 +303,7 @@ class Tiffin:
                 continue
             rec = inst.get(s["app_id"], {})
             idle.append({"app_id": s["app_id"], "version": s["version"], "shown_version": semver(s["version"]),
-                         "dev_key": s["dev_key"], "identity": ident, "status": "Starts at boot",
+                         "dev_key": s["dev_key"], "identity": ident, "status": "Not running",
                          "title": (rec.get("host") or {}).get("title") or fallback_title(s["app_id"])})
         mine = self.my_key()
         return Snapshot(apps=apps, stopped=[s for s in stopped if s["identity"] not in running], stored_idle=idle,

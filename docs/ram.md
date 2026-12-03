@@ -86,8 +86,13 @@ Platform calls, for services only:
   host's pending requests to it with an error (`app`) instead of leaving them to time out,
   unregisters it from the key service, and lists it as stopped.
 - **Restarts.** A kept app that crashed or ran out of RAM starts again after 2 s, 10 s, then 60 s.
-  After a third failure within 10 minutes it stays stopped until the next boot or a new
-  `tiffin install`. An app that exited by itself, or one loaded with `--ram`, isn't restarted.
+  After a third failure within 10 minutes it stays stopped until the next boot, a new
+  `tiffin install`, or `tiffin start` (manager op `0x2d`, also the web app's Start). An app that
+  exited by itself, or one loaded with `--ram`, isn't restarted.
+- **At boot** a kept app that doesn't start is listed as stopped with why (`not-started` and the
+  manager status, for example "Not enough memory to start"). One that found too little RAM is
+  tried again 10 s later: RAM is short for a moment while everything starts (seen with six apps:
+  Nostr didn't fit at boot, and did once boot settled).
 
 `tiffin list` shows what each app holds now, the most it has held (in brackets), and its
 limit, followed by the apps that ended:
