@@ -8,6 +8,7 @@ lives in $FAKE_STATE (JSON) between calls. Apps answer op 1 with b"\\0hello".
 Device setup and app data backup (keystore `setup.rs`, `backup.rs`) too: every setup, reset and
 restore is treated as touched; the master it would keep is in the state for tests to compare.
 """
+import base64
 import hashlib
 import json
 import os
@@ -476,6 +477,10 @@ def handle(st, target, payload):
         return 3, b"ambiguous"
     if app_id == "com.example.notes":
         return 2, notes(st, payload)
+    if app_id == "io.github.0xakuti.tiffin.nostr":
+        return 2, nostr_app(payload)
+    if app_id == "io.github.0xakuti.tiffin.eth" and payload[:1] == b"\x01":
+        return 2, eth_accounts(payload)
     return 2, (b"\x00hello" if payload[:1] == b"\x01" else b"\x01")
 
 
@@ -500,6 +505,43 @@ def notes(st, p):
     if op == 4:
         return b"\x00" + body[:8]
     return b"\x01"
+
+
+# the nostr app (tiffin-nostr-core `handle`) with a fixed key; every touch approved by a hold
+NOSTR_KEY = bytes(31) + b"\x2a"
+
+
+def nostr_app(p):
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools"))
+    from tiffin_cli import nostr
+    op, body = p[0], p[1:]
+    head = bytes([0, 1]) + struct.pack("<H", 300)
+    if op == 1 and not body:
+        return b"\x00" + nostr.public_key(NOSTR_KEY)
+    if op == 2 and len(body) == 32:
+        return head + nostr.schnorr_sign(NOSTR_KEY, body)
+    if op in (3, 4) and len(body) > 32:
+        try:
+            conv = nostr.conversation_key(NOSTR_KEY, body[:32])
+            if op == 3:
+                return head + base64.b64decode(nostr.nip44_encrypt(conv, body[32:].decode()))
+            return head + nostr.nip44_decrypt(conv, base64.b64encode(body[32:]).decode()).encode()
+        except (nostr.NostrError, UnicodeDecodeError):
+            return b"\x06"
+    return b"\x01"
+
+
+def eth_accounts(p):
+    """The eth app's accounts list (tiffin-ledger-eth `tiffin_request`), made-up addresses."""
+    if len(p) != 7 or p[1] not in (1, 2) or not 1 <= p[6] <= 10:
+        return b"\x01"
+    first = struct.unpack_from("<I", p, 2)[0]
+    out = b"\x00"
+    for n in range(first, first + p[6]):
+        path = f"m/44'/60'/{n}'/0/0" if p[1] == 1 else f"m/44'/60'/0'/0/{n}"
+        addr = "0x" + hashlib.sha256(path.encode()).hexdigest()[:40]
+        out += struct.pack("<I", n) + bytes([len(path)]) + path.encode() + bytes([len(addr)]) + addr.encode()
+    return out
 
 
 MAX_PAYLOAD = 2048  # tiffin-frames
