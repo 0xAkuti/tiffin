@@ -279,7 +279,7 @@ class AppScreen(Screen):
         if dev is None:
             return
         self.nostr_dev = dev
-        self.query_one("#ns-key", Static).update(f"Key: {nostr.npub(dev.public)}")
+        self.query_one("#ns-key", Static).update(f"Public key: {nostr.npub(dev.public)}")
 
     # the signer belongs to the TUI, not this screen: it keeps answering on other screens
     @property

@@ -7,7 +7,7 @@ encryption after a touch. This module is the computer's side, with nothing to in
 - the public key (hex and `npub`), signing an event read as JSON, NIP-44 encrypt and decrypt;
 - a remote signer (NIP-46): Nostr clients send it requests through relays, it asks the Dabao.
   Its own key, for the NIP-46 channel only, is kept on this computer (`nostr-signer.json`); the
-  Nostr key never leaves the Dabao.
+  Nostr private key never leaves the Dabao.
 
 secp256k1, BIP340, NIP-44 and the WebSocket client are written out here (Python's standard
 library has none of them); the web app's `nostr.ts` is the same. Only the signer's channel key

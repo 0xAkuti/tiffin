@@ -566,7 +566,7 @@ def run_signer(tf, a, dev):
         state["relays"] = a.relay
     say = lambda m: print(OUT.dim(m), file=sys.stderr, flush=True)
     s = nostr.Signer(dev, state, lambda st: nostr.save_state(home, st), log=say)
-    print(f"Nostr key: {nostr.npub(dev.public)}", flush=True)
+    print(f"Nostr public key: {nostr.npub(dev.public)}", flush=True)
     if a.connect:
         client = s.connect_to(a.connect)
         print(f"Connected to the app that showed the nostrconnect address ({client.hex()[:8]}…)", flush=True)

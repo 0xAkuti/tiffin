@@ -68,7 +68,7 @@ Its own key, the **channel key**, is for talking to apps only. It is kept on the
 - **Web app:** `localStorage`.
 - **CLI and TUI:** `nostr-signer.json`, mode 0600, in tiffin's home directory.
 
-It is not your Nostr key, which never leaves the Dabao.
+It is not your Nostr private key, which never leaves the Dabao.
 
 - **Connecting:** the `bunker://` address carries a secret. The first app to connect with it is
   remembered, and the next connection needs a new address (shown right away). An app's
