@@ -58,6 +58,8 @@ Make an app: `cargo install --git https://github.com/0xAkuti/tiffin-sdk cargo-ti
 | `docs/age.md`, `docs/totp.md`, `docs/fido.md` | the apps: age, TOTP, the FIDO2 security key |
 | `docs/ssh.md` | SSH logins and git commit signing with the security key |
 | `docs/eth.md`, `docs/nostr.md` | the Ethereum app (the Dabao as a Ledger, your accounts) and the Nostr app (a remote signer) |
+| `docs/passwords.md` | the Passwords app: logins kept on the Dabao, passwords made by its random number generator |
+| `docs/games.md` | Dice and Blackjack: signed rolls, and a deck the Dabao locks in before dealing |
 | `docs/guides/` | using the Dabao with other programs: SSH and git, disk and Bitwarden unlock, Nostr apps, passkey wallets |
 | `docs/security.md` | the threat model: what is protected, against whom, and the known gaps |
 | `docs/malicious-app.md` | a malicious app against the isolation: 34 attacks stopped |
