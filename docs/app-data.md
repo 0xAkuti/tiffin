@@ -39,13 +39,24 @@ the older). A record is never a mix of two versions.
 **Free slots** are those whose header isn't valid, or that don't open for their owner (the key
 service can derive every owner's key to check).
 
+## Deleting an app's data
+
+Manager op `0x2a` (identity, owner signature over `… ‖ 9 ‖ challenge ‖ SHA-512(identity)`), then
+a touch of PB1: the key service clears every slot that names that identity (keystore op
+`WIPE_DATA`). It refuses while an app with that identity runs, so the CLI and web app stop and
+remove the app first. Op `0x2b` (no signature) answers what uses RAM and storage, as text:
+`ram total free`, `rram total firmware`, `store total used`, `data slots used slot-bytes`, then
+`app IDENTITY16 bytes` per stored app and `appdata IDENTITY slots` per owner of records.
+
 ## What it is not
 
 - **Small.** 432 bytes a record and 128 records in all. Bulk data: seal it (`app.seal`) and let
   the host keep the blob.
-- **Kept after removal.** `tiffin remove` leaves the records (like the keys): installing the same
-  app again (same developer key and app id) gets them back. There's no way yet to wipe an
-  uninstalled app's records (PROGRESS.md revisit 66).
+- **Kept after removal, unless asked.** `tiffin remove` (and Remove in the web app) deletes an
+  app's records too, after a touch of PB1; `--keep-data` leaves them, and installing the same app
+  again (same developer key and app id) gets them back. `tiffin usage` lists records left by apps
+  that are gone; `tiffin remove ID` deletes them. Keys can't be deleted: they are derived from
+  the recovery phrase, so a reinstall gets the same ones.
 - **Hidden in its size and timing.** Which slots are used, by which identity, and when they
   change is visible to someone reading the chip; only the contents are sealed.
 - **Proof against a rollback.** Someone who can write RRAM directly could put back an older

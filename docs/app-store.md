@@ -8,10 +8,10 @@ line by line.
 removes it. Every change to the store is signed by a paired computer's key.
 
 ```sh
-tiffin pair                       # hold PB1 for 2 s: this computer may change what the Dabao keeps
+tiffin pair [--name NAME]         # hold PB1 for 2 s: this computer may change what the Dabao keeps
 tiffin install totp               # stored and started (pairs first if needed)
 tiffin list                       # Installed / Until restart
-tiffin computers                  # the paired computers; tiffin computers unpair KEY
+tiffin computers                  # the paired computers by name; rename NAME|KEY NEW, unpair NAME|KEY
 tiffin remove io.github.0xakuti.tiffin.totp
 ```
 
@@ -32,6 +32,11 @@ has the Dabao in hand can pair their computer, and then install and remove apps;
 can't read other apps' keys or data (each app's keys are its own, `docs/app-identity.md`), and
 erasing or restoring needs a hold as well. Four computers at most; `tiffin computers unpair`
 (signed by any paired computer) frees a place.
+
+**Names.** A computer pairs under a name (the CLI: its host name; the web app: "Chrome on
+Linux", either changeable), kept on the Dabao beside its key (app-key slots 1507-1510, 32 bytes
+of UTF-8), so every paired computer sees the same names. Renaming is signed by a paired
+computer (`… ‖ 8 ‖ challenge ‖ SHA-512(key ‖ name)`); unpairing clears the name.
 
 The pairing key is separate from the developer key on purpose: on a developer board the
 firmware is signed with the public developer key, whose private half is in the repo. Each
@@ -106,7 +111,9 @@ service's reserved range, which `AppKeyOp` refuses to every caller).
 **Remove** signs `… ‖ 2 ‖ challenge ‖ SHA-512(identity)`; **unpair** `… ‖ 7 ‖ challenge ‖
 SHA-512(key)`.
 
-**App manager ops** (`usb-bao1x` `manager.rs`): `0x18` pair (key; touch, hold), `0x25` unpair
+**App manager ops** (`usb-bao1x` `manager.rs`): `0x18` pair (key, then an optional 32-byte name;
+touch, hold), `0x19` the paired keys then their names, `0x29` rename (key, name, signature),
+`0x2a` delete an app's data and `0x2b` usage (`docs/app-data.md`), `0x25` unpair
 (key, signature), `0x26` read a stored host part (slot, offset; up to 1 KiB a call), and the
 store list (from a slot on, per entry: app id, version, identity, developer key, image and host
 part sizes; a last line `+` when more didn't fit in the frame).

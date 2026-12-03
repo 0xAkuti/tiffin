@@ -30,13 +30,14 @@ A source is a `.tfn` file, an https URL, `github:OWNER/REPO[@TAG][#APP]` (a GitH
 | `search [WORDS]`, `info SOURCE` | apps in the indexes; a package's facts and checks |
 | `install SOURCE [--ram]` | on the device (kept; `--ram`: until the next reboot) and its computer side here |
 | `update [APP_ID...]` | newer releases of apps installed from a source |
-| `remove APP_ID`, `stop APP_ID\|PID` | uninstall (its keys stay); stop until the next boot (frees its RAM) |
+| `remove APP_ID [--keep-data]`, `stop APP_ID\|PID` | uninstall, with its data on the device unless kept (a touch); stop until the next boot (frees its RAM) |
+| `usage` | what uses the device's RAM and storage: the firmware, each app, data left by removed apps |
 | `sync [PKG...]` | set up this computer for the apps already on the device (also done by itself: below) |
 | `APP COMMAND ...`, `run APP_ID COMMAND ...` | an app's declared commands (`tiffin APP help`) |
 | `setup [status] [--new [--12] \| --import \| --no-words]` | the device's keys, once |
 | `reset`, `backup FILE`, `restore FILE` | erase keys and app data; save and put back app data |
 | `doctor [--udev-rule]` | what this computer and the device need, with fixes |
-| `pair`, `computers [unpair KEY\|this]` | pair this computer (a 2-second hold of PB1); list or unpair paired computers |
+| `pair [--name NAME]`, `computers [rename\|unpair NAME\|KEY\|this]` | pair this computer under a name (a 2-second hold of PB1); list, rename or unpair paired computers |
 | `passkeys [remove SITE [USER] \| pin]` | the Security key app's passkeys (site, user, name; asks for its PIN), remove one, set or change the PIN (below) |
 | `index [list\|add\|remove URL]` | app indexes |
 | `tui` | the full-screen interface |
@@ -138,9 +139,11 @@ computer without installing anything. A developer other than the one this comput
 the app is left alone. Apps loaded with `--ram` aren't kept, so `tiffin sync PKG.tfn` sets
 them up from their package file.
 
-`tiffin remove` removes a kept app from the store (signed by a paired computer), stops it, and
-removes its computer side. Its keys stay in the key service: installing the same app again brings back
-access to its sealed data.
+`tiffin remove` removes a kept app from the store (signed by a paired computer), stops it,
+removes its computer side, and deletes its data on the device after a touch of PB1
+(`--keep-data` leaves it: installing the same app again brings it back). Its keys can't be
+deleted: they come from the recovery phrase, so a reinstall has the same ones, and sealed blobs
+kept on a computer open again.
 
 ## Local state (`TIFFIN_HOME`, default `~/.local/share/tiffin`)
 
