@@ -94,11 +94,11 @@ class AppScreen(Screen):
                 yield Static("Nostr", classes="section")
                 yield Static("", id="ns-key", classes="hint")
                 with Horizontal(classes="bar"):
-                    yield Button(compact=True, label="Start the signer", id="ns-start", variant="primary")
-                    yield Button(compact=True, label="Connect an app (nostrconnect)", id="ns-connect")
+                    yield Button(compact=True, label="Start signer", id="ns-start", variant="primary")
+                    yield Button(compact=True, label="Paste nostrconnect link", id="ns-connect")
                     yield Button(compact=True, label="Stop", id="ns-stop")
-                yield Static("Nostr apps log in with a remote signer (bunker): start it here, paste its address in the app. "
-                             "Each signature needs a touch of the Dabao.", id="ns-uri", classes="hint")
+                yield Static("Sign in to Nostr apps with a bunker login. Touch PB1 to approve each request.",
+                             id="ns-uri", classes="hint")
                 yield RichLog(id="ns-log", wrap=True, markup=False, highlight=False)
             if self.is_security_key:
                 yield Static("Passkeys", classes="section")
@@ -305,7 +305,7 @@ class AppScreen(Screen):
         log.display = running
         if running:
             self.query_one("#ns-uri", Static).update(
-                f"Paste this in your Nostr app (remote signer / bunker login):\n{self.signer.uri()}")
+                f"In your Nostr app, choose bunker login and paste this address:\n{self.signer.uri()}")
 
     def start_signer(self, connect=None):
         dev = getattr(self, "nostr_dev", None)
@@ -320,7 +320,7 @@ class AppScreen(Screen):
         if connect:
             try:
                 self.signer.connect_to(connect)
-                self.query_one("#ns-log", RichLog).write("Connected to the app that showed the nostrconnect address.")
+                self.query_one("#ns-log", RichLog).write("App connected.")
             except (nostr.NostrError, OSError) as e:
                 self.notify(str(e), severity="error")
         self.show_signer()

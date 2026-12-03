@@ -75,9 +75,9 @@ Dialog, Touch { align: center middle; }
 .word { text-style: bold; }
 """
 
-KEYS_LINE = {0: "Not set up yet: apps can't keep keys or data until you set it up.",
-             2: "Set up, with a recovery phrase.", 3: "Set up, with a recovery phrase.",
-             4: "Set up, without a recovery phrase."}
+KEYS_LINE = {0: "Not set up. Apps need it for their keys.",
+             2: "Set up with a recovery phrase.", 3: "Set up with a recovery phrase.",
+             4: "Set up without a recovery phrase."}
 
 
 class Card(ListItem):
@@ -169,7 +169,7 @@ class Main(Screen):
                         yield Static("Start Tiffin straight away ", classes="hint")
                         yield Switch(value=True, id="straight", animate=False)
                     yield Static("Backup", classes="section")
-                    yield Static("A sealed copy of your apps' data, for a new or erased Dabao.", classes="hint")
+                    yield Static("Passkeys, PIN and authenticator accounts.", classes="hint")
                     with Horizontal(classes="bar"):
                         yield Button(compact=True, label="Back up…", id="backup")
                         yield Button(compact=True, label="Restore…", id="restore")
@@ -178,7 +178,7 @@ class Main(Screen):
                         yield Button(compact=True, label="Check everything", id="doctor")
                     yield Static("", id="checks")
                     yield Static("Erase", classes="section")
-                    yield Static("Removes the keys and all app data. Apps and paired computers stay.", classes="hint")
+                    yield Static("Removes all keys and app data. Apps and paired computers stay.", classes="hint")
                     with Horizontal(classes="bar"):
                         yield Button(compact=True, label="Erase…", id="erase", variant="error")
         yield Footer()

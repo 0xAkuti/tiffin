@@ -569,15 +569,15 @@ def run_signer(tf, a, dev):
     print(f"Nostr public key: {nostr.npub(dev.public)}", flush=True)
     if a.connect:
         client = s.connect_to(a.connect)
-        print(f"Connected to the app that showed the nostrconnect address ({client.hex()[:8]}…)", flush=True)
+        print(f"App {client.hex()[:8]}… connected", flush=True)
     else:
-        print("In your Nostr app, log in with a remote signer (bunker) and paste:")
+        print("In your Nostr app, choose bunker login and paste this address:")
         print(f"  {s.uri()}", flush=True)
-        print(OUT.dim("The address works for one app; run again for the next (or --new for a new signer key)."), flush=True)
+        print(OUT.dim("Each address works for one app. Run this again for the next."), flush=True)
     known = len(state.get("clients", {}))
     if known:
-        say(f"{known} app(s) connected before can use it too.")
-    say("Each signature and decryption needs a touch of the Dabao (hold 2 s: none for 5 minutes). Ctrl-C stops.")
+        say(f"{known} app{'' if known == 1 else 's'} already connected")
+    say("Touch PB1 to approve each request, or hold it for 2 seconds to approve everything for 5 minutes. Ctrl-C to stop.")
     try:
         s.run()
     except KeyboardInterrupt:

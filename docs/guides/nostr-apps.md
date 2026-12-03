@@ -31,7 +31,7 @@ In the Nostr app, choose the login that uses a remote signer: "bunker", "Nostr C
 - **Paste the `bunker://` address.** The app connects and asks for your public key. The address
   works for one app; the signer shows a new one for the next.
 - **Or, if the app shows a `nostrconnect://` address or QR code,** copy the address and paste it
-  into the web app's "Or, if the app shows a nostrconnect:// address" box, or run
+  into the web app's "Or paste a nostrconnect:// link" box, or run
   `tiffin nostr signer --connect 'nostrconnect://…'`.
 
 ## 4. Touch to sign
@@ -48,7 +48,7 @@ says what it's for, for example "Sign a reaction".
 
 - **Where the signer runs:** it needs this computer on, with the tab or command running. A Nostr
   app on your phone can use it too, as long as the computer's signer is running.
-- **Removing an app's access:** in the web app, **Connected apps → Forget**. **New signer
-  address** (under Relays) forgets every app.
+- **Removing an app's access:** in the web app, **Connected apps → Forget**.
+  **Relays → New address** disconnects every app.
 - **Old-style DMs (NIP-04):** not supported. Apps that still use them for direct messages show
   an error for those. NIP-17 messages (NIP-44) work up to about 1.8 KB.
