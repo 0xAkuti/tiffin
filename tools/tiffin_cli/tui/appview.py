@@ -14,10 +14,11 @@ from textual import on
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import Screen
-from textual.widgets import Button, Collapsible, DataTable, Footer, RichLog, Static
+from textual.widgets import Button, Collapsible, DataTable, Footer, RichLog, Select, Static
 
 import tiffinlib
 
+from .. import nostr
 from ..appcli import render
 from . import screens
 
@@ -31,6 +32,7 @@ class AppScreen(Screen):
         self.rows = []                    # the screen's rows (dicts)
         self.merged = set()               # fields filled by the main action
         self.left = {}                    # row key -> seconds left (countdown)
+        self.list_values = {}             # the list command's choices, as picked above the rows
 
     @property
     def website(self):
@@ -60,6 +62,14 @@ class AppScreen(Screen):
                 yield Static(host["about"], id="app-about")
             screen = host.get("screen")
             if screen:
+                choices = self.list_choices()
+                if choices:
+                    with Horizontal(classes="bar"):
+                        for arg in choices:
+                            self.list_values[arg["name"]] = str(arg.get("default", next(iter(arg["choices"]))))
+                            yield Static(f"{arg.get('label') or arg['name'].capitalize()}:", classes="hint")
+                            yield Select([(k.capitalize(), k) for k in arg["choices"]], value=self.list_values[arg["name"]],
+                                         allow_blank=False, compact=True, id=f"choice-{arg['name']}")
                 yield DataTable(id="rows", cursor_type="row", zebra_stripes=True)
                 yield Static(screen.get("empty", "Nothing here yet."), id="empty")
                 with Horizontal(classes="bar"):
@@ -80,6 +90,16 @@ class AppScreen(Screen):
                 yield RichLog(id="output", wrap=True, markup=False, highlight=False)
             else:
                 yield Static(a.get("use") or "This app has nothing to show on this computer.", id="use", classes="card")
+            if self.is_nostr:
+                yield Static("Nostr", classes="section")
+                yield Static("", id="ns-key", classes="hint")
+                with Horizontal(classes="bar"):
+                    yield Button(compact=True, label="Start the signer", id="ns-start", variant="primary")
+                    yield Button(compact=True, label="Connect an app (nostrconnect)", id="ns-connect")
+                    yield Button(compact=True, label="Stop", id="ns-stop")
+                yield Static("Nostr apps log in with a remote signer (bunker): start it here, paste its address in the app. "
+                             "Each signature needs a touch of the Dabao.", id="ns-uri", classes="hint")
+                yield RichLog(id="ns-log", wrap=True, markup=False, highlight=False)
             if self.is_security_key:
                 yield Static("Passkeys", classes="section")
                 yield Static("", id="pk-status", classes="hint")
@@ -106,6 +126,15 @@ class AppScreen(Screen):
         yield Footer()
 
     @property
+    def is_nostr(self):
+        return self.info.get("app_id") == nostr.APP_ID
+
+    def list_choices(self):
+        """The list command's choice options (Ethereum's path): picked above the rows."""
+        c = self.command((self.host.get("screen") or {}).get("list", "")) or {}
+        return [a for a in c.get("args", []) if a.get("type") == "choice" and a.get("option")]
+
+    @property
     def is_security_key(self):
         return bool(self.info.get("permissions", 0) & dict(tiffinlib.PERMS)["fido"])
 
@@ -122,6 +151,11 @@ class AppScreen(Screen):
             self.query_one("#pk-remove").display = False
             self.passkeys = []
             self.pk_status()
+        if self.is_nostr:
+            self.show_signer()
+            for line in getattr(self.app, "nostr_lines", []):
+                self.query_one("#ns-log", RichLog).write(line)
+            self.app.op("Nostr key", self.tf.call, nostr.Device, then=self.got_nostr, refresh=False)
         screen = self.host.get("screen")
         if screen:
             t = self.query_one("#rows", DataTable)
@@ -141,7 +175,7 @@ class AppScreen(Screen):
     def reload(self):
         screen = self.host.get("screen")
         if screen:
-            self.run("loading", screen["list"], {}, self.got_rows)
+            self.run("loading", screen["list"], dict(self.list_values), self.got_rows)
 
     def got_rows(self, recs):
         if recs is None:
@@ -231,6 +265,73 @@ class AppScreen(Screen):
         self.app.copy_to_clipboard(code)
         self.notify(f"Copied {code}")
 
+    @on(Select.Changed)
+    def choice_changed(self, e):
+        name = (e.select.id or "").removeprefix("choice-")
+        if name in self.list_values and e.value != self.list_values[name]:
+            self.list_values[name] = e.value
+            self.rows = []
+            self.reload()
+
+    # --- Nostr (the key and the remote signer) ---
+
+    def got_nostr(self, dev):
+        if dev is None:
+            return
+        self.nostr_dev = dev
+        self.query_one("#ns-key", Static).update(f"Key: {nostr.npub(dev.public)}")
+
+    # the signer belongs to the TUI, not this screen: it keeps answering on other screens
+    @property
+    def signer(self):
+        return getattr(self.app, "nostr_signer", None)
+
+    def nostr_log(self, msg):
+        app = self.app
+        lines = app.__dict__.setdefault("nostr_lines", [])
+        lines.append(msg)
+        del lines[:-200]
+
+        def write():
+            for w in app.screen.query("#ns-log"):
+                w.write(msg)
+        app.call_from_thread(write)
+
+    def show_signer(self):
+        running = self.signer is not None
+        self.query_one("#ns-start").display = not running
+        self.query_one("#ns-stop").display = running
+        log = self.query_one("#ns-log", RichLog)
+        log.display = running
+        if running:
+            self.query_one("#ns-uri", Static).update(
+                f"Paste this in your Nostr app (remote signer / bunker login):\n{self.signer.uri()}")
+
+    def start_signer(self, connect=None):
+        dev = getattr(self, "nostr_dev", None)
+        if dev is None:
+            self.notify("No Nostr key from the Dabao yet", severity="warning")
+            return
+        if self.signer is None:
+            home = self.tf.home.path
+            self.app.nostr_signer = nostr.Signer(dev, nostr.load_state(home), lambda st: nostr.save_state(home, st),
+                                                 log=self.nostr_log)
+            self.app.nostr_signer.start()
+        if connect:
+            try:
+                self.signer.connect_to(connect)
+                self.query_one("#ns-log", RichLog).write("Connected to the app that showed the nostrconnect address.")
+            except (nostr.NostrError, OSError) as e:
+                self.notify(str(e), severity="error")
+        self.show_signer()
+
+    def stop_signer(self):
+        if self.signer:
+            self.signer.stop()
+            self.app.nostr_signer = None
+        self.show_signer()
+        self.query_one("#ns-uri", Static).update("Signer stopped.")
+
     # --- passkeys (the security key's PIN and passkeys) ---
 
     def pk_status(self):
@@ -295,6 +396,14 @@ class AppScreen(Screen):
             self.app.push_screen(screens.Confirm(question, danger=True, yes=act.get("label") or "OK"),
                                  lambda yes: yes and self.run(act.get("label", act["command"]), act["command"],
                                                               {act["arg"]: str(row[screen["key"]])}, self.done))
+        elif b == "ns-start":
+            self.start_signer()
+        elif b == "ns-stop":
+            self.stop_signer()
+        elif b == "ns-connect":
+            arg = [{"name": "uri", "type": "text", "max": 2000, "label": "nostrconnect:// address", "placeholder": "nostrconnect://…"}]
+            self.app.push_screen(screens.Form("Connect a Nostr app", arg, submit="Connect"),
+                                 lambda v: v and self.start_signer(connect=v["uri"]))
         elif b == "pk-show":
             self.show_passkeys()
         elif b == "pk-pin":

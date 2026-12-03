@@ -33,6 +33,20 @@ SCREEN = {"list": "list", "key": "name",
                                      "confirm": "Remove {name}?"}]}
 
 
+ETH_CLI = {
+    "name": "eth", "about": "the Ethereum accounts of your recovery phrase",
+    "errors": {"1": "the Ethereum app refused the request"},
+    "commands": [
+        {"name": "accounts", "label": "Accounts", "help": "the addresses of your accounts",
+         "args": [{"name": "path", "type": "choice", "option": True, "default": "ledger", "choices": {"ledger": 1, "standard": 2}, "label": "Path"},
+                  {"name": "first", "type": "int", "option": True, "default": 0, "min": 0, "max": 2147483638},
+                  {"name": "count", "type": "int", "option": True, "default": 5, "min": 1, "max": 10}],
+         "request": [{"u8": 1}, {"u8": "path"}, {"u32": "first"}, {"u8": "count"}],
+         "reply": {"each": [{"u32": "number"}, {"str8": "path"}, {"str8": "address"}], "show": "{number:>3}  {address}  {path}"}}]}
+ETH_SCREEN = {"list": "accounts", "key": "address",
+              "columns": [{"field": "number", "label": "#"}, {"field": "address", "label": "Address"}, {"field": "path", "label": "Path"}]}
+
+
 class TuiTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -232,6 +246,47 @@ class TuiTest(unittest.IsolatedAsyncioTestCase):
             await self.click(pilot, "#yes")
             await self.settle(pilot)
             self.assertEqual([str(t.get_row_at(i)[0]) for i in range(t.row_count)], ["a.example"])
+
+    async def test_ethereum_accounts_on_either_path(self):
+        pkg = make_package(self.tmp / "eth-2.2.0.tfn", self.dev, app_id="io.github.0xakuti.tiffin.eth", version="2.2.0",
+                           cli=ETH_CLI, title="Ethereum", screen=ETH_SCREEN)
+        Tiffin(str(self.tmp / "home"), ui=Quiet(yes=True), transport=f"board:{FAKE}").install(str(pkg))
+        async with self.app.run_test(size=(140, 45)) as pilot:
+            await self.settle(pilot)
+            view = await self.open_card(pilot, "Ethereum")
+            await self.settle(pilot)
+            paths = lambda: [str(view.query_one("#rows", DataTable).get_row_at(i)[2]) for i in range(len(view.rows))]
+            self.assertEqual(paths()[:2], ["m/44'/60'/0'/0/0", "m/44'/60'/1'/0/0"])
+            view.query_one("#choice-path").value = "standard"
+            await pilot.pause(0.2)
+            await self.settle(pilot)
+            self.assertEqual(paths()[:2], ["m/44'/60'/0'/0/0", "m/44'/60'/0'/0/1"])
+
+    async def test_nostr_key_and_signer(self):
+        from tiffin_cli import nostr
+        started = []
+        orig = nostr.Signer.start
+        nostr.Signer.start = lambda s: started.append(s)  # no relays in tests
+        self.addCleanup(setattr, nostr.Signer, "start", orig)
+        pkg = make_package(self.tmp / "nostr-1.0.0.tfn", self.dev, app_id=nostr.APP_ID, title="Nostr")
+        Tiffin(str(self.tmp / "home"), ui=Quiet(yes=True), transport=f"board:{FAKE}").install(str(pkg))
+        async with self.app.run_test(size=(140, 45)) as pilot:
+            await self.settle(pilot)
+            view = await self.open_card(pilot, "Nostr")
+            await self.settle(pilot)
+            self.assertIn("npub1", self.text(view, "#ns-key"))
+            await self.click(pilot, "#ns-start")
+            self.assertEqual(len(started), 1)
+            self.assertIn("bunker://", self.text(view, "#ns-uri"))
+            self.assertTrue((self.tmp / "home" / nostr.SIGNER_FILE).exists())
+            # it keeps running on other screens, and shows again
+            view.action_back()
+            await self.settle(pilot)
+            view = await self.open_card(pilot, "Nostr")
+            await self.settle(pilot)
+            self.assertTrue(view.query_one("#ns-stop").display)
+            await self.click(pilot, "#ns-stop")
+            self.assertIsNone(self.app.nostr_signer)
 
 
 if __name__ == "__main__":
