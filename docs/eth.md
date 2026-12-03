@@ -9,7 +9,8 @@ Every signature waits for a touch of PB1; a touch of PC1 refuses ("rejected on t
 ```sh
 tools/xous-build dabao dabao-console --no-timestamp --kernel-feature debug-proc --feature usb-bao1x/ledger-compat
 tools/board flash-build                          # or flash the three UF2s locally
-tiffin install tiffin-eth-1.0.0.tfn
+tiffin install eth
+tiffin eth accounts                              # Ledger Live's first five; --path standard for MetaMask's
 # MetaMask / Rabby: add a hardware wallet, choose Ledger, pick "Tiffin Dabao"
 cast wallet address --ledger                     # the account at m/44'/60'/0'/0/0
 cast send --ledger --rpc-url $RPC 0x... --value 0.01ether   # touch the Dabao
@@ -44,12 +45,34 @@ On Linux the browser and `cast` need access to the device: Ledger's udev rules (
 
 ## Keys
 
-BIP 32 along the path the wallet asks for (`m/44'/60'/0'/0/n`, Ledger Live's `m/44'/60'/n'/0/0`,
-anything up to 10 steps), from a 64-byte seed: the key service's X25519 key for purpose `eth`,
-agreed with a fixed point, then HKDF-SHA512. The account is this app's on this device, the same
-at every start, and the device's recovery words bring it back. It is **not** the account the same
-words give in another wallet: the recovery words make the device's master secret, and apps only
-ever get keys derived for them.
+The recovery phrase's own Ethereum accounts (app 2.0 and later): the key service gives the app the
+branch `m/44'/60'` of the phrase's BIP39 seed (permission `wallet-eth`, `app-identity.md`), and
+the app derives the path the wallet asks for below it, up to 10 steps. Paths outside the branch
+are refused. So the addresses are the ones any wallet makes from the same phrase, and the
+branch stays in the app's memory.
+
+## Accounts
+
+Wallets that use a Ledger offer two ways to number accounts:
+
+| Path | Account N | Used by |
+| --- | --- | --- |
+| Ledger Live (the default here) | `m/44'/60'/N'/0/0` | Ledger Live; "Ledger Live" in MetaMask, Rabby and others |
+| Standard (BIP 44) | `m/44'/60'/0'/0/N` | MetaMask's own accounts; "BIP44" or "Legacy" in wallets' Ledger options |
+
+Account 0 is the same on both. `tiffin eth accounts`, the TUI and the web app's Ethereum page
+list them without a touch: `--path ledger|standard`, `--first N`, `--count 1-10`.
+
+```sh
+tiffin eth accounts                     # 0-4, Ledger Live
+tiffin eth accounts --path standard --first 5 --count 10
+```
+
+This is Tiffin's own request on the frames interface, not Ledger's protocol (`tiffin_request` in
+`tiffin-ledger-eth`): `01`, the path (1 Ledger Live, 2 standard), the first account (u32le) and
+how many (1-10). The answer is a status byte, then for each account its number (u32le), path and
+`0x` address (EIP-55), each with a length byte. On the board, five accounts take about 7 s
+through the bridge.
 
 ## The firmware side
 

@@ -39,6 +39,8 @@ A source is a `.tfn` file, an https URL, `github:OWNER/REPO[@TAG][#APP]` (a GitH
 | `reset`, `backup FILE`, `restore FILE` | erase keys and app data; save and put back app data |
 | `doctor [--udev-rule]` | what this computer and the device need, with fixes |
 | `pair [--name NAME]`, `computers [rename\|unpair NAME\|KEY\|this]` | pair this computer under a name (a 2-second hold of PB1); list, rename or unpair paired computers |
+| `ssh-agent [--key]` | an ssh-agent with the SSH key app's key (`ssh.md`) |
+| `nostr [key \| sign [FILE\|-] \| encrypt\|decrypt NPUB TEXT \| signer [--relay URL]... [--connect URI] [--new]]` | the Nostr app's key; sign an event read as JSON; NIP-44; a remote signer (NIP-46) for Nostr apps (`nostr.md`) |
 | `passkeys [remove SITE [USER] \| pin]` | the Security key app's passkeys (site, user, name; asks for its PIN), remove one, set or change the PIN (below) |
 | `index [list\|add\|remove URL]` | app indexes |
 | `tui` | the full-screen interface |
@@ -66,7 +68,10 @@ row with a confirmation. An app with commands only gets them as buttons with for
 through an adapter (a browser, `age`) says how. The Security key app's screen (the app with the
 `fido` permission) also has Passkeys: whether a PIN is set and how many tries are left, Set
 PIN or Change PIN, Show passkeys (asks for the PIN once per session), and Remove with a
-confirmation. Details (version, memory, what it can do),
+confirmation. A list command's choice options (Ethereum's path: Ledger Live or Standard) are
+picked above the table. The Nostr app's screen shows its npub and runs the remote signer: Start
+shows the bunker address and a log of requests, Connect an app answers a `nostrconnect://`
+address; the signer keeps going on other screens until Stop. Details (version, memory, what it can do),
 Update, Stop and Remove app are folded away.
 
 The top line says whether the Dabao is connected and whether it is set up, and what is going
@@ -155,6 +160,7 @@ kept on a computer open again.
 | `installed.json` | app id → source, version, where, and the app's computer side (`host`: commands, adapter) |
 | `config.json` | `indexes`: index URLs |
 | `cache/` | downloaded packages and the last copy of each index |
+| `nostr-signer.json` | the Nostr remote signer's channel key (not the Nostr key), its relays and the apps that connected (mode 600; `nostr.md`) |
 
 ## Tests
 
