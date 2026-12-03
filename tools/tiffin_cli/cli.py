@@ -25,6 +25,10 @@ Your Dabao
   reset                      erase its keys and app data
   doctor                     check that everything works
 
+With other programs
+  ssh-agent                  an ssh-agent with the Dabao's SSH key
+  nostr [ACTION]             the Nostr key: key, sign, encrypt, decrypt; signer (for Nostr apps)
+
 More: index (app indexes), sync (set this computer up), dev (developers).
 SOURCE: a .tfn file, an https URL, github:OWNER/REPO, or an app name from an index.
 -y answers yes to every question; --json prints data for scripts; COMMAND --help says more.
@@ -498,6 +502,88 @@ def cmd_ssh_agent(tf, a):
         pass
 
 
+def cmd_nostr(tf, a):
+    from . import nostr
+    try:
+        dev = tf.call(nostr.Device)
+    except nostr.NostrError as e:
+        raise TiffinError(str(e), "is the Nostr app installed and running? tiffin install nostr")
+    pub = dev.public.hex()
+
+    def touch(what):
+        if not a.json:
+            print(OUT.dim(f"Touch the Dabao to {what} (hold 2 s: no more touches for 5 minutes) …"), file=sys.stderr, flush=True)
+
+    def text_arg():
+        t = " ".join(a.args[1:]) if len(a.args) > 1 else sys.stdin.read()
+        if not t:
+            raise TiffinError("Nothing to work on", "give the text after the key, or on standard input")
+        return t
+
+    def peer():
+        if not a.args:
+            raise TiffinError("Whose key?", f"tiffin nostr {a.action} NPUB_OR_HEX TEXT")
+        return nostr.parse_pubkey(a.args[0])
+
+    try:
+        if a.action == "key":
+            if a.json:
+                print(json.dumps({"pubkey": pub, "npub": nostr.npub(dev.public)}))
+            else:
+                print(nostr.npub(dev.public))
+                print(OUT.dim(pub))
+        elif a.action == "sign":
+            src = a.args[0] if a.args else "-"
+            raw = sys.stdin.read() if src == "-" else open(src).read()
+            try:
+                ev = json.loads(raw)
+            except ValueError:
+                raise TiffinError("Not an event", 'give JSON such as {"kind": 1, "content": "hello", "tags": []}')
+            touch(f"sign this kind {ev.get('kind')} event")
+            print(json.dumps(dev.sign_event(ev), ensure_ascii=False))
+        elif a.action == "encrypt":
+            p_, t = peer(), text_arg()
+            touch("encrypt")
+            print(dev.encrypt(p_, t.rstrip("\n")))
+        elif a.action == "decrypt":
+            p_, t = peer(), text_arg()
+            touch("decrypt")
+            print(dev.decrypt(p_, t.strip()))
+        elif a.action == "signer":
+            run_signer(tf, a, dev)
+    except (nostr.NostrError, OSError) as e:
+        raise TiffinError(str(e))
+
+
+def run_signer(tf, a, dev):
+    """`tiffin nostr signer`: a NIP-46 remote signer for Nostr apps, until Ctrl-C."""
+    from . import nostr
+    home = tf.home.path
+    state = nostr.load_state(home)
+    if a.new:
+        state = {}
+    if a.relay:
+        state["relays"] = a.relay
+    say = lambda m: print(OUT.dim(m), file=sys.stderr, flush=True)
+    s = nostr.Signer(dev, state, lambda st: nostr.save_state(home, st), log=say)
+    print(f"Nostr key: {nostr.npub(dev.public)}", flush=True)
+    if a.connect:
+        client = s.connect_to(a.connect)
+        print(f"Connected to the app that showed the nostrconnect address ({client.hex()[:8]}…)", flush=True)
+    else:
+        print("In your Nostr app, log in with a remote signer (bunker) and paste:")
+        print(f"  {s.uri()}", flush=True)
+        print(OUT.dim("The address works for one app; run again for the next (or --new for a new signer key)."), flush=True)
+    known = len(state.get("clients", {}))
+    if known:
+        say(f"{known} app(s) connected before can use it too.")
+    say("Each signature and decryption needs a touch of the Dabao (hold 2 s: none for 5 minutes). Ctrl-C stops.")
+    try:
+        s.run()
+    except KeyboardInterrupt:
+        pass
+
+
 def cmd_reset(tf, a):
     tf.reset()
     tf.ui.ok("Erased. Unplug the Dabao and plug it back in, then: tiffin setup")
@@ -634,6 +720,12 @@ def parser():
     s = cmd("ssh-agent", cmd_ssh_agent, "an ssh-agent with the Dabao's SSH key (each signature needs a touch)")
     s.add_argument("--key", action="store_true", help="print the public key for authorized_keys, and stop")
     s.add_argument("--socket", help="where to listen (default: $XDG_RUNTIME_DIR/tiffin-ssh-agent.sock)")
+    s = cmd("nostr", cmd_nostr, "the Dabao's Nostr key: sign, encrypt, and a remote signer for Nostr apps")
+    s.add_argument("action", nargs="?", choices=["key", "sign", "encrypt", "decrypt", "signer"], default="key")
+    s.add_argument("args", nargs="*", help="sign: an event file (or - for standard input); encrypt|decrypt: NPUB TEXT")
+    s.add_argument("--relay", action="append", help="signer: a relay to listen on (repeat; default: relay.nsec.app, nos.lol)")
+    s.add_argument("--connect", metavar="URI", help="signer: answer an app's nostrconnect:// address")
+    s.add_argument("--new", action="store_true", help="signer: a new signer key (apps connected before must connect again)")
     cmd("reset", cmd_reset, "erase the Dabao's keys and all app data")
     s = cmd("backup", cmd_backup, "save all app data, encrypted for this Dabao")
     s.add_argument("file")

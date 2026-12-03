@@ -333,12 +333,12 @@ WHY = {"exited": "exited", "crashed": "crashed", "out-of-ram": "ran out of RAM",
 
 MANIFEST_LEN = 240
 PERMS = [("keys", 1), ("usb-frames", 2), ("user-presence", 4), ("fido", 8), ("storage", 16), ("ledger-hid", 32),
-         ("wallet-eth", 64), ("host-console", 1 << 8), ("reset", 1 << 9), ("keystore-admin", 1 << 10)]
+         ("wallet-eth", 64), ("wallet-nostr", 128), ("host-console", 1 << 8), ("reset", 1 << 9), ("keystore-admin", 1 << 10)]
 # what each permission lets an app do, for people deciding whether to install it (the web app's
 # manifest.ts has the same words): a short title and a line under it
 PERM_TITLE = {
     "keys": "Own keys", "usb-frames": "Computer access", "user-presence": "Touch approval", "fido": "Security key",
-    "storage": "Storage", "ledger-hid": "Wallet connection", "wallet-eth": "Ethereum accounts",
+    "storage": "Storage", "ledger-hid": "Wallet connection", "wallet-eth": "Ethereum accounts", "wallet-nostr": "Nostr identity",
     "host-console": "Console", "reset": "Restart", "keystore-admin": "All keys",
 }
 PERM_HELP = {
@@ -349,6 +349,7 @@ PERM_HELP = {
     "storage": "Keeps data on the Dabao, sealed so only it can read it",
     "ledger-hid": "Wallet apps and websites can use it as a hardware wallet",
     "wallet-eth": "Uses the Ethereum accounts of your recovery phrase",
+    "wallet-nostr": "Uses the Nostr key of your recovery phrase",
     "host-console": "Uses the Dabao's console (built-in apps only)",
     "reset": "Can restart the Dabao (built-in apps only)",
     "keystore-admin": "Raw access to the Dabao's keys (built-in apps only)",
