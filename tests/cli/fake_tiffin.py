@@ -342,6 +342,12 @@ def router(st, p):
             return b"\x06"
         st["apps"].remove(hit[0])
         return b"\x00"
+    if op == 0x2d:  # start a kept app that isn't running
+        stored = [x for x in st["store"] if x and x["identity"] == body.hex()]
+        if len(body) != 32 or not stored:
+            return b"\x01"
+        x = stored[0]
+        return start(st, bytes.fromhex(x["image"])[:x["image_len"]], bytes.fromhex(x["manifest"]))
     if op == 0x27:  # lock: close the touch windows
         n = sum(1 for a in st["apps"] if a.pop("touch", None))
         return bytes([0, n])

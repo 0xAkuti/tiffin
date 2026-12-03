@@ -7,6 +7,7 @@ tiffin install tiffin-evil.tfn --ram   # start an app now; gone after a reboot
 tiffin list                            # WHERE: firmware, kept, ram
 tiffin stop io.github.0xakuti.tiffin.evil
 tiffin install tiffin-evil.tfn         # keep it: it starts at every boot (docs/app-store.md)
+tiffin start io.github.0xakuti.tiffin.evil   # a kept app that was stopped: from the store
 ```
 
 The feasibility experiment is on xous-core branch `hot-install-exp` (never merge).

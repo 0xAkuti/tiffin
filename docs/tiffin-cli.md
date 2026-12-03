@@ -30,7 +30,7 @@ A source is a `.tfn` file, an https URL, `github:OWNER/REPO[@TAG][#APP]` (a GitH
 | `search [WORDS]`, `info SOURCE` | apps in the indexes; a package's facts and checks |
 | `install SOURCE [--ram]` | on the device (kept; `--ram`: until the next reboot) and its computer side here |
 | `update [APP_ID...]` | newer releases of apps installed from a source |
-| `remove APP_ID [--keep-data]`, `stop APP_ID\|PID` | uninstall, with its data on the device unless kept (a touch); stop until the next boot (frees its RAM) |
+| `remove APP_ID [--keep-data]`, `stop APP_ID\|PID`, `start APP_ID` | uninstall, with its data on the device unless kept (a touch); stop until the next boot (frees its RAM); start a kept app that isn't running |
 | `usage` | what uses the device's RAM and storage: the firmware, each app, data left by removed apps |
 | `firmware [update [--from LIST\|FILE] [--build B] [--wait] \| start straight\|wait \| boot]` | the firmware's version and updates; whether the bootloader waits at every start; `boot`: start the firmware from a waiting bootloader (`firmware.md`) |
 | `sync [PKG...]` | set up this computer for the apps already on the device (also done by itself: below) |

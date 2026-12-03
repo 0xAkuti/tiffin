@@ -345,6 +345,20 @@ class CliTest(unittest.TestCase):
         # straight into the store, never uploaded into the device's RAM
         self.assertEqual(st["streamed"], st["store"][0]["image_len"] + st["store"][0]["host_len"])
 
+    def test_stop_and_start_again(self):
+        self.tiffin("install", str(make_package(self.tmp / "a.tfn", self.dev, title="Greeter")), "--yes")
+        self.assertIn("Greeter stopped until the Dabao restarts", self.tiffin("stop", "hello"))
+        self.assertNotIn("com.example.hello", [a["app_id"] for a in self.device()["apps"]])
+        self.assertIn("Greeter started", self.tiffin("start", "hello"))
+        self.assertIn("com.example.hello", [a["app_id"] for a in self.device()["apps"]])
+        self.assertIn("Greeter is already running", self.tiffin("start", "hello", ok=False))
+        self.assertIn("isn't installed on the Dabao", self.tiffin("start", "com.example.other", ok=False))
+        # loaded until restart: nothing kept to start again
+        self.tiffin("remove", "hello", "--yes")
+        self.tiffin("install", str(make_package(self.tmp / "a.tfn", self.dev, title="Greeter")), "--ram", "--yes")
+        self.tiffin("stop", "hello")
+        self.assertIn("isn't installed on the Dabao", self.tiffin("start", "hello", ok=False))
+
     def test_ram_install_needs_no_owner(self):
         pkg = make_package(self.tmp / "hello-1.0.0.tfn", self.dev)
         self.assertIn("running until the Dabao restarts", self.tiffin("install", str(pkg), "--ram", "--yes"))

@@ -425,7 +425,10 @@ CHUNK = 2043  # frame payload 2048 minus op and offset
 
 
 def _mgr(transport, payload):
-    r = transport.request(ROUTER, payload)
+    return _mgr_reply(transport.request(ROUTER, payload))
+
+
+def _mgr_reply(r):
     if not r or r[0] != 0:
         raise RuntimeError(f"app manager: {MGR_STATUS.get(r[0] if r else -1, 'no answer')}")
     return r[1:]
@@ -433,6 +436,20 @@ def _mgr(transport, payload):
 
 def unload_app(transport, pid):
     _mgr(transport, bytes([MGR_UNLOAD, pid]))
+
+
+MGR_START = 0x2d
+
+
+def start_app(transport, identity):
+    """Starts a kept app that isn't running (firmware 2026.12.03.3 on): its whole identity (32
+    bytes). Returns its PID."""
+    r = transport.request(ROUTER, bytes([MGR_START]) + identity)
+    if r == b"\x01":
+        raise RuntimeError("app manager: update the firmware to start apps")
+    if r == b"\x04":
+        raise RuntimeError("app manager: it is already running")
+    return _mgr_reply(r)[0]
 
 
 MGR_LOCK = 0x27

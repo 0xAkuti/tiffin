@@ -323,6 +323,12 @@ def cmd_stop(tf, a):
         tf.ui.ok(f"{tf.title_of(x['app_id'])} stopped until the Dabao restarts")
 
 
+def cmd_start(tf, a):
+    app_id = app_id_of(tf, a.app)
+    tf.start(app_id)
+    tf.ui.ok(f"{tf.title_of(app_id)} started")
+
+
 def cmd_sync(tf, a):
     result = tf.sync(a.packages)
     for title, state, detail in result:
@@ -686,6 +692,8 @@ def parser():
     s.add_argument("app", metavar="APP", help="an app, or the identity of a removed app whose data is left")
     s.add_argument("--keep-data", action="store_true", help="leave its data: installing it again brings it back")
     s = cmd("stop", cmd_stop, "stop an app until the Dabao restarts")
+    s.add_argument("app", metavar="APP")
+    s = cmd("start", cmd_start, "start an installed app that isn't running")
     s.add_argument("app", metavar="APP")
     s = cmd("sync", cmd_sync, "set this computer up for the apps on the Dabao")
     s.add_argument("packages", nargs="*", metavar="PKG", help="package files of apps loaded until restart")

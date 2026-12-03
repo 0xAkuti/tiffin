@@ -37,7 +37,7 @@ UDEV_RULE = ('# Dabao boards running Tiffin: the logged-in user may use them (ti
 # where the firmware list is (the web app serves it; TIFFIN_FIRMWARE_INDEX or a path overrides)
 FIRMWARE_INDEX = "https://0xakuti.github.io/tiffin-web/firmware/index.json"
 # names an app's commands can't take: tiffin's own commands (cli.py keeps this in step)
-RESERVED = {"list", "lock", "search", "info", "install", "update", "remove", "stop", "sync", "setup", "reset", "backup",
+RESERVED = {"list", "lock", "search", "info", "install", "update", "remove", "stop", "start", "sync", "setup", "reset", "backup",
             "restore", "doctor", "pair", "computers", "index", "run", "tui", "dev", "help", "version", "passkeys",
             "ssh-agent", "usage", "firmware", "nostr"}
 # how the device's keys were made (`tiffinlib.ORIGINS`), for people
@@ -656,6 +656,15 @@ class Tiffin:
         for a in hit:
             self.call(tiffinlib.unload_app, a["pid"])
         return hit
+
+    def start(self, which):
+        """Starts the installed (kept) app with this app id if it isn't running; returns its PID."""
+        kept = [s for s in self.call(tiffinlib.stored_apps) if s["app_id"] == which]
+        if not kept:
+            raise TiffinError(f"{which} isn't installed on the Dabao", "tiffin list")
+        if any(a["app_id"] == which for a in self.call(tiffinlib.device_apps)):
+            raise TiffinError(f"{self.title_of(which)} is already running")
+        return self.call(tiffinlib.start_app, kept[0]["identity"])
 
     # --- passkeys: the Security key app's PIN and passkeys (passkeys.py, docs/fido.md) ---
 
