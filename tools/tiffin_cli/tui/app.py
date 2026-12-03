@@ -295,10 +295,15 @@ class Main(Screen):
             return
 
         def chosen(what):
-            if what in ("remove", "remove-keep"):
+            if what == "start":
+                app.op(f"Starting {a['title']}", app.tf.start, a["app_id"],
+                       then=lambda r: app.notify(f"{a['title']} started"))
+            elif what in ("remove", "remove-keep"):
                 app.op(f"Removing {a['title']}", functools.partial(app.tf.remove, keep_data=what == "remove-keep"),
                        a["app_id"], then=lambda r: app.notify(f"{a['title']} removed"))
-        app.push_screen(screens.Choose(f"{a['title']}: {card.sub}", screens.REMOVE_CHOICES), chosen)
+        kept = card.kind == "idle" or a.get("kept")
+        choices = ([("start", "Start it")] if kept else []) + screens.REMOVE_CHOICES
+        app.push_screen(screens.Choose(f"{a['title']}: {card.sub}", choices), chosen)
 
     # --- getting apps ---
 
