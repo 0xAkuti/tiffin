@@ -13,6 +13,8 @@ tiffin ethpq                    # the public key, 32 bytes
 tiffin ethpq sign 0x<hash>      # touch the Dabao; a 7,740-byte signature
 ```
 
+`tiffin ethpq --fast` is about the second, [fast key](#the-fast-key), made the first time (over a minute).
+
 ## The demo
 
 ```sh
@@ -22,7 +24,8 @@ tools/ethpq-demo PQAI-Accounts            # needs Foundry
 
 On a local chain (anvil): an account only the Dabao's key can spend from, two sends the account's
 contract checks, and one with a bit of the signature changed, which it refuses. On the board
-(2026-12-07): 509,934 gas for the send that creates the account, 339,070 for the next.
+(2026-12-07): 509,934 gas for the send that creates the account, 339,070 for the next. `--fast` uses the
+fast key.
 
 ## How fast
 
@@ -35,6 +38,7 @@ times vary by a second or so. Measured on the board:
 | RISC-V assembly | 45 µs | 10.5 s |
 | the SHA-3 engine alone | 68 µs | not built |
 | **assembly and the SHA-3 engine together** | **30 µs** | **7.2-8.8 s** |
+| the same, with the fast key | 30 µs | **2.2-3.9 s**, mostly 2.6 |
 
 For scale, nconsigny/SPHINCS- *estimates* 86 s for a comparable signature on a Ledger Nano S+; nobody
 has measured it.
@@ -58,6 +62,21 @@ Security-critical, review line by line:
   on the caller's own lent pages, and clears the engine's RAM before it answers: the states are secret.
 - It checks the engine against the CPU at start, and works without it if they differ or it stops.
 
+## The fast key
+
+A second key of the same seed, with another public key. Its signatures look like any other, so every verifier
+takes them, in a third of the time. How: eight secret values from each hash instead of one, and signing
+only with 2^13 of the scheme's 2^26 leaves, whose trees are made once with the key (5 KB of public nodes
+in app data).
+
+- **This is Tiffin's own variation; nobody else has reviewed it.** The reference key, EthLib's byte for byte,
+  stays the default.
+- **It may sign 65,536 times**, which the app counts and enforces; after that a forger's chances rise fast.
+  Up to there they are below the reference's by the usual estimate (2^-158 against 2^-130; 16-byte hashes hold
+  both to 2^-128).
+- **The count is app data.** Removing the app with its data, or restoring an old backup, turns it back,
+  so someone who does that on purpose can sign past the limit.
+
 ## The key
 
 - The seed is Keccak-256 of an X25519 agreement between the key service's `ethpq` key and a fixed
@@ -65,6 +84,8 @@ Security-critical, review line by line:
   public key is never asked for, so no elliptic-curve public key is out there to break.
 - It is not below the Ethereum app's accounts: `ethpq` has its own address, the smart account's.
 - A key may sign 2^30 times. Signing keeps no state, so a restored backup can't reuse a one-time key.
-- The app checks every signature before handing it out, so a faulty one doesn't leave the device.
+- The app checks every signature before handing it out. That catches a wrong result, not a targeted attack: a
+  well-placed fault in the reference key's upper trees can give a signature that verifies and still leaks, as with
+  any SPHINCS+ signer. The fast key compares what it makes again with what it kept.
 
 Tested against EthLib's vectors (commit f0e41b61) and Ethlabs' reference verifier.
