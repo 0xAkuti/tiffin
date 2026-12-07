@@ -564,7 +564,7 @@ def cmd_nostr(tf, a):
 
 def cmd_ethpq(tf, a):
     from . import ethpq
-    dev = tf.call(ethpq.Device)
+    dev = tf.call(lambda t: ethpq.Device(t, fast=a.fast))
     live = sys.stderr.isatty() and not a.json
 
     def progress(part):
@@ -579,7 +579,12 @@ def cmd_ethpq(tf, a):
         if a.action == "key":
             key = dev.key(progress)
             clear()
-            return dump({"key": "0x" + key.hex()}) if a.json else print("0x" + key.hex())
+            if a.json:
+                return dump({"key": "0x" + key.hex(), **({"left": dev.left} if a.fast else {})})
+            print("0x" + key.hex())
+            if a.fast:
+                print(OUT.dim(f"{dev.left:,} signatures left"), file=sys.stderr)
+            return
         try:
             digest = bytes.fromhex((a.hash or "").removeprefix("0x"))
         except ValueError:
@@ -774,6 +779,7 @@ def parser():
     s = cmd("ethpq", cmd_ethpq, "the Dabao's post-quantum Ethereum key (leanSPHINCS)")
     s.add_argument("action", nargs="?", choices=["key", "sign"], default="key")
     s.add_argument("hash", nargs="?", help="sign: the 32-byte hash, in hex")
+    s.add_argument("--fast", action="store_true", help="the fast key instead: another key, quicker, not reviewed")
     cmd("reset", cmd_reset, "erase the Dabao's keys and all app data")
     s = cmd("backup", cmd_backup, "save all app data, encrypted for this Dabao")
     s.add_argument("file")

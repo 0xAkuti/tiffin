@@ -4,15 +4,20 @@
 The app holds a leanSPHINCS key (EIP-8141) and signs 32-byte hashes after a touch. Signing takes
 seconds, so it answers at once and is asked how far it is; the signature (7,740 bytes) comes in
 four parts.
+
+The app has two keys. The reference key signs as Ethereum's reference signer does; the fast key
+takes a third of the time, may sign 65,536 times, and is made when first asked for (a minute).
 """
 import struct
 import time
 
 APP_ID = "io.github.0xakuti.tiffin.ethpq"
 OP_STATUS, OP_SIGN, OP_READ = 1, 2, 3
+FAST = 0x80  # added to an op: about the fast key
 STATUS = {1: "the Ethereum PQ app refused the request", 2: "nobody touched the Dabao",
           3: "the Dabao has no keys yet (tiffin setup)", 4: "the Dabao is waiting for a touch for something else",
-          5: "refused on the Dabao", 6: "the Dabao is still making the key", 7: "another program asked for a signature"}
+          5: "refused on the Dabao", 6: "the Dabao is still making the key", 7: "another program asked for a signature",
+          8: "the fast key has signed as often as it may", 9: "the Dabao couldn't count the signature"}
 NO_SEED, MAKING_KEY, READY, SIGNING, SIGNED = range(5)
 SIG_LEN, PARTS = 7740, 4
 TOUCH_TIMEOUT = 40.0  # the device waits 30 s for a touch
@@ -26,8 +31,10 @@ class EthPqError(RuntimeError):
 class Device:
     """The ethpq app behind the USB router."""
 
-    def __init__(self, transport):
+    def __init__(self, transport, fast=False):
         self.t = transport
+        self.mode = FAST if fast else 0
+        self.left = None  # signatures the fast key has left
 
     def _call(self, payload, timeout=15.0):
         r = self.t.request(APP_ID, payload, timeout)
@@ -37,11 +44,13 @@ class Device:
 
     def status(self):
         """(stage, how far from 0 to 1, ms the last job took, public key or None)"""
-        r = self._call(bytes([OP_STATUS]))
-        if len(r) != 45:
+        r = self._call(bytes([OP_STATUS | self.mode]))
+        if len(r) != (49 if self.mode else 45):
             raise EthPqError("the Ethereum PQ app answered something unexpected")
         stage, done, total, ms = struct.unpack_from("<BIII", r)
-        key = r[13:]
+        key = r[13:45]
+        if self.mode:
+            self.left, = struct.unpack_from("<I", r, 45)
         return stage, done / max(total, 1), ms, key if any(key) else None
 
     def _wait(self, while_stage, progress):
@@ -67,11 +76,11 @@ class Device:
         if len(digest) != 32:
             raise EthPqError("the Dabao signs a 32-byte hash")
         self.key(progress)
-        self._call(bytes([OP_SIGN]) + digest, TOUCH_TIMEOUT)
+        self._call(bytes([OP_SIGN | self.mode]) + digest, TOUCH_TIMEOUT)
         stage, _, self.ms, _ = self._wait(SIGNING, progress)
         if stage != SIGNED:
             raise EthPqError("the Dabao didn't finish the signature")
-        sig = b"".join(self._call(bytes([OP_READ]) + digest + bytes([p])) for p in range(PARTS))
+        sig = b"".join(self._call(bytes([OP_READ | self.mode]) + digest + bytes([p])) for p in range(PARTS))
         if len(sig) != SIG_LEN:
             raise EthPqError("the Ethereum PQ app answered something unexpected")
         return sig
