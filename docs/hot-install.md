@@ -77,7 +77,7 @@ code runs, replacing any stale entry. The keystore marks runtime PIDs in `Tiffin
 table after every load and unload, and `forget(pid)` hands back a frame listen the app was
 blocked in before it is killed.
 
-**What a runtime app can't do:** get `host-console`, `reset` or `keystore-admin` (the keystore
+**What a runtime app can't do:** get `host-console`, `reset`, `keystore-admin` or `io` (the keystore
 and the manager both refuse; only the signed bundle grants them), or run beside another copy of
 itself.
 

@@ -300,9 +300,12 @@ The slot cleanup bug is fixed on the `tiffin` branch (`fix(kernel): free a termi
 
 **Still open:**
 
-- BIO FIFO1-3 still map: apps map FIFO pages themselves after the hal-service grants a core
-  handle, so they can't be reserved. An app can read or write FIFOs of BIO cores it does not
-  own. Fix belongs in the BIO server (map FIFOs on the client's behalf, or check handles).
+- ~~BIO FIFO1-3 still map~~ — closed 2026-12-07. `probe touch` showed an app could take the
+  touch pads' FIFOs before their sensors started, and `probe touch-stop` that the BIO service
+  stopped the approve pad's core for an unprivileged app (touches stopped counting until a
+  restart). Now the loader reserves FIFO1 (nobody) and FIFO2/FIFO3 (usb-bao1x, which runs the
+  pads), and the BIO service and the hardware service (pins) take changes only from services and
+  apps with the `io` system permission (`app-identity.md`). FIFO0 is the dev console's.
 - RRAM boot0 (`0x60000000`) still maps read-only boot code. Public, but should be reviewed
   along with the rest of the RRAM array.
 - A refused message is handed back unprocessed, so some client stubs report a stale value

@@ -59,7 +59,6 @@ the board tests. Limits carry their number in the project's revisit list (`PROGR
   of an app with its keys until reboot.
 - **App data and the store can be rolled back** by someone who writes RRAM directly (65).
 - **Apps loaded into RAM** (not kept) run read-write-execute (36); kept apps' code is read-only.
-- **BIO FIFO1-3** are still mappable by any app (3).
 - **Denial of service**: an app can spin (no CPU quotas, 35); the USB service has hung under
   heavy FIDO traffic a few times (77, 105).
 - **Indexes are unsigned** (48): a compromised index can name the wrong developer for an app's

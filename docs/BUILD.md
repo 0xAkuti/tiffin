@@ -57,6 +57,10 @@ Kept as small commits on the `tiffin` branch of `../xous-core`, on top of the pi
 | `feat(keystore): refuse secret operations from apps on dabao` | Apps get only `IsDeveloper`, `GetFlags`, `GetOneWayCounter`. |
 | `feat(usb-bao1x): serve only system processes on dabao` | No serial hooks, CDC writes or keystrokes from apps. |
 | `feat(bao1x-hal-service): allow reboot only from system processes on dabao` | Reboot ops from apps are ignored. |
+| `feat(tiffin-manifest): add the io system permission` | Bit 11: the BIO cores and the I/O pins. |
+| `fix(keystore): turn preemption on without waiting for the hal on dabao` | The HAL server asks the keystore for app permissions, so a blocking call from the keystore would deadlock at boot. |
+| `fix(loader): reserve the bio fifo pages, the touch pads' for usb-bao1x` | FIFO1 for no one; FIFO2/3 for usb-bao1x (PID 6, which asserts it). |
+| `fix(bao1x-hal-service): bio cores and pins only for services and apps with io` | The BIO service's changes and the hardware service's ops need `io`; the console has it. |
 | `fix(kernel): never reassign boot pids on bao1x` | `CreateProcess` skips every PID the loader started, so a dead boot process's PID (and its trust) can't be taken over. |
 | `feat(bao-probe): add reboot and exit tests` | `probe reboot` (app tries a SoC reset), `probe exit` (frees PID 9). Dev only. |
 | `feat(dabao-console): add probe spawn, reboot and exit` | `probe spawn` starts a 4-instruction process and reports its PID. Dev only. |

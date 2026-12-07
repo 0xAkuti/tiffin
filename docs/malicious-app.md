@@ -127,7 +127,9 @@ tiffin-evil: PID 12, identity 06dc7afa28b48b50, permissions keys,usb-frames
   processes:** needs `host-console` / `reset` or a service PID (`docs/app-identity.md`,
   `probe usb`, `probe reboot`, `probe spawn-app`).
 - **DMA engines** (BIO, PL230, SCE DMA) as a way around the MMU: claimed or refused
-  (`docs/day1.md` section 7). BIO FIFO1-3 remain mappable (revisit list).
+  (`docs/day1.md` section 7).
+- **The touch pads' BIO cores and the pins** (stopping a sensor, taking its FIFO, reconfiguring
+  PB1, PC1 or PROG): reserved or refused without `io` (`probe touch`, `probe touch-stop`).
 
 ## Not covered
 

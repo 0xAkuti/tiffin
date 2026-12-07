@@ -180,13 +180,14 @@ in the signed bundle (the `tiffin` CLI will show them at install). Names as `tif
 | 8 | `host-console` | full use of usb-bao1x: serial console hooks, CDC writes, keystrokes |
 | 9 | `reset` | reset the chip (susres reboot ops) |
 | 10 | `keystore-admin` | raw keystore operations: app-key slots outside the Tiffin range, wrap/unwrap oracle, ephemeral key, flags, bootwait, counters |
+| 11 | `io` | the BIO cores (BIO service, all but read-only ops) and the hardware service (pins, IRQs, UDMA, resets, preemption): the touch pads run on BIO cores, PROG shares its pin with the USB switch |
 
 **Trust model** (replaces "PIDs 2-8 are trusted", `docs/day1.md` section 7):
 
 - Services of the signed kernel image (PIDs 2-7) are trusted as part of that image:
   `bao1x_hal::board::is_service_pid`. bao1x-hal-service asserts at startup that it is PID 7.
 - Detached apps, dabao-console included, get privileges only from their verified manifest.
-  dabao-console's `tiffin.app` asks for `host-console,reset,keystore-admin`.
+  dabao-console's `tiffin.app` asks for `host-console,reset,keystore-admin,io`.
 - usb-bao1x, the susres server and `tiffin-age` (`docs/age.md`) ask the keystore once per PID
   (`TiffinPermissionsOf`, 8195) through `bao1x_hal::board::AppPermissions`, and cache real
   answers. Boot PIDs are never reassigned, so the cache is valid for the boot. Apps may ask
