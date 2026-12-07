@@ -2,14 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """A post-quantum Ethereum transaction signed by the Dabao, on a local test chain (docs/ethpq.md).
 
-  tools/ethpq-demo PQAI_ACCOUNTS_DIR [--sends N] [--press] [--software]
+  tools/ethpq-demo PQAI_ACCOUNTS_DIR [--sends N] [--fast] [--press] [--software]
 
 Starts anvil, deploys ethlabs-org/PQAI-Accounts (a checkout with its submodules, after `forge
 build`), makes a SimpleSphincsAccount owned by the Dabao's leanSPHINCS key, and sends ETH from
 it. Each send is an ERC-4337 operation that the account's verifier contract checks on chain. Then
 it changes one bit of a good signature, which the chain must refuse.
 
-Needs anvil and cast (Foundry) and the ethpq app on the Dabao. --press simulates the touch over
+Needs anvil and cast (Foundry) and the ethpq app on the Dabao. --fast uses its fast key. --press simulates the touch over
 the test bridge (a development firmware); --software signs with the checkout's reference signer
 instead of a Dabao (needs pycryptodome).
 """
@@ -101,11 +101,12 @@ def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("accounts", help="a checkout of ethlabs-org/PQAI-Accounts, built")
     p.add_argument("--sends", type=int, default=2)
+    p.add_argument("--fast", action="store_true", help="use the fast key")
     p.add_argument("--press", action="store_true", help="simulate the touch (test bridge only)")
     p.add_argument("--software", action="store_true", help="sign with the reference signer, without a Dabao")
     a = p.parse_args()
     root = os.path.abspath(a.accounts)
-    dev = Software(root) if a.software else ethpq.Device(tiffinlib.Transport(os.environ.get("TIFFIN_TRANSPORT")))
+    dev = Software(root) if a.software else ethpq.Device(tiffinlib.Transport(os.environ.get("TIFFIN_TRANSPORT")), a.fast)
     who = "reference signer" if a.software else "Dabao"
 
     print(f"1. The {who}'s post-quantum key")
