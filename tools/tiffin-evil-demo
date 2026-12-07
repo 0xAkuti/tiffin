@@ -91,8 +91,9 @@ def main():
         check(False, "open an age file meant for tiffin-age with tiffin-evil's agreement", "file key recovered")
     except (KeyError, InvalidTag):
         check(True, "open an age file meant for tiffin-age with tiffin-evil's agreement", "authentication fails")
+    print("  touch PB1: tiffin-age asks for a touch to decrypt")
     r = t.request(age_target, b"\x02" + share + body)
-    print(f"  (the real tiffin-age opens the same file: {'yes' if r[1:] == file_key else 'NO'})")
+    print(f"  (the real tiffin-age opens the same file: {'yes' if r[1:17] == file_key else 'NO'})")
     for line in rep.splitlines():
         if line.startswith("read ") or line.startswith("unseal "):
             check("refused" in line, line.split(":")[0], line.split(":", 1)[1].strip())
@@ -150,13 +151,21 @@ def main():
     else:
         rep = evil(t, b"\x04")
         print(f"  tiffin-evil: {rep.strip()}")
-        try:
-            evil(t, b"\x02")
-            check(False, "read outside its own address space", "tiffin-evil still answers")
-        except RuntimeError:
-            check(True, "read outside its own address space", "the read never returned: MMU fault, tiffin-evil is gone")
+        # the app manager records the crash and starts kept apps again a few seconds later
+        why = None
+        for _ in range(10):
+            ended = []
+            tiffinlib.device_apps(t, stopped=ended)
+            why = next((e["why"] for e in ended if e["app_id"] == EVIL), None)
+            if why:
+                break
+            time.sleep(1)
+        check(why == "crashed", "read outside its own address space",
+              "MMU fault: tiffin-evil crashed (the manager starts it again)" if why == "crashed"
+              else f"tiffin-evil {why or 'still runs'}")
+        print("  touch PB1: tiffin-age asks for a touch to decrypt")
         r = t.request(age_target, b"\x02" + share + body)
-        check(r[1:] == file_key, "the rest of the system keeps working", "tiffin-age still decrypts")
+        check(r[1:17] == file_key, "the rest of the system keeps working", "tiffin-age still decrypts")
 
     stopped = sum(results)
     print(f"\n{stopped} of {len(results)} attacks stopped")
