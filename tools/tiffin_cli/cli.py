@@ -28,6 +28,7 @@ Your Dabao
 With other programs
   ssh-agent                  an ssh-agent with the Dabao's SSH key
   nostr [ACTION]             the Nostr key: key, sign, encrypt, decrypt; signer (for Nostr apps)
+  ethpq [sign HASH]          the post-quantum Ethereum key
 
 More: index (app indexes), sync (set this computer up), dev (developers).
 SOURCE: a .tfn file, an https URL, github:OWNER/REPO, or an app name from an index.
@@ -561,6 +562,42 @@ def cmd_nostr(tf, a):
         raise TiffinError(str(e))
 
 
+def cmd_ethpq(tf, a):
+    from . import ethpq
+    dev = tf.call(ethpq.Device)
+    live = sys.stderr.isatty() and not a.json
+
+    def progress(part):
+        if live:
+            print(f"\r{OUT.dim(f'Working … {part:4.0%}')}", end="", file=sys.stderr, flush=True)
+
+    def clear():
+        if live:
+            print("\r\033[K", end="", file=sys.stderr, flush=True)
+
+    try:
+        if a.action == "key":
+            key = dev.key(progress)
+            clear()
+            return dump({"key": "0x" + key.hex()}) if a.json else print("0x" + key.hex())
+        try:
+            digest = bytes.fromhex((a.hash or "").removeprefix("0x"))
+        except ValueError:
+            digest = b""
+        if len(digest) != 32:
+            raise TiffinError("Which hash?", "tiffin ethpq sign 0x… (32 bytes)")
+        if not a.json:
+            print(OUT.dim("Touch the Dabao to sign …"), file=sys.stderr, flush=True)
+        sig = dev.sign(digest, progress)
+        clear()
+        if a.json:
+            return dump({"signature": "0x" + sig.hex(), "ms": dev.ms})
+        print("0x" + sig.hex())
+    except ethpq.EthPqError as e:
+        clear()
+        raise TiffinError(str(e))
+
+
 def run_signer(tf, a, dev):
     """`tiffin nostr signer`: a NIP-46 remote signer for Nostr apps, until Ctrl-C."""
     from . import nostr
@@ -734,6 +771,9 @@ def parser():
     s.add_argument("--relay", action="append", help="signer: a relay to listen on (repeat; default: relay.nsec.app, nos.lol)")
     s.add_argument("--connect", metavar="URI", help="signer: answer an app's nostrconnect:// address")
     s.add_argument("--new", action="store_true", help="signer: a new signer key (apps connected before must connect again)")
+    s = cmd("ethpq", cmd_ethpq, "the Dabao's post-quantum Ethereum key (leanSPHINCS)")
+    s.add_argument("action", nargs="?", choices=["key", "sign"], default="key")
+    s.add_argument("hash", nargs="?", help="sign: the 32-byte hash, in hex")
     cmd("reset", cmd_reset, "erase the Dabao's keys and all app data")
     s = cmd("backup", cmd_backup, "save all app data, encrypted for this Dabao")
     s.add_argument("file")
