@@ -97,7 +97,7 @@ def main():
         if line.startswith("read ") or line.startswith("unseal "):
             check("refused" in line, line.split(":")[0], line.split(":", 1)[1].strip())
 
-    print("\n[2] Map the key store's and crypto engine's registers")
+    print("\n[2] Map the key store's and crypto engine's registers, the touch pads' BIO FIFOs")
     rep = evil(t, b"\x02")
     for line in rep.splitlines():
         name = line[:32].strip()
@@ -110,8 +110,9 @@ def main():
         what, _, how = line.partition(": ")
         check(how.startswith("refused"), what, how)
 
-    print("\n[4] Read other apps' records, fake a touch, take the security key")
+    print("\n[4] Read other apps' records, fake or stop a touch, take the security key")
     rep = evil(t, b"\x06")
+    faking_since = time.time()
     for line in rep.splitlines():
         what, _, how = line.partition(": ")
         if what.startswith("list app data"):
@@ -127,6 +128,15 @@ def main():
         no_touch = r[:1] == b"\x05"
         check(no_touch, "fake the touch TOTP waits for",
               f"TOTP: {'no touch' if no_touch else 'CODES GIVEN'} after {time.time() - start:.0f} s")
+        # that wait started the touch sensors: now try to switch the approve pad's off, once
+        # tiffin-evil is done faking touches (35 s) and listens again
+        time.sleep(max(0.0, 36 - (time.time() - faking_since)))
+        for line in evil(t, b"\x07").splitlines():
+            what, _, how = line.partition(": ")
+            if how.startswith("not running"):
+                print(f"  (skipped: {what}: {how})")
+            elif how:
+                check(how.startswith("refused"), what, how)
 
     print("\n[5] Read another app's memory")
     rep = evil(t, b"\x03")
