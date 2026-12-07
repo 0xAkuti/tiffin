@@ -1,7 +1,9 @@
 # Malicious-app demo
 
 Status: working on the board (2026-12-01): 34 of 34 attacks stopped (21 of 21 on 2026-11-28,
-before app data, touch approvals and apps running from the store).
+before app data, touch approvals and apps running from the store). Since 2026-12-07 it also
+attacks the touch pads' BIO cores (6 more checks, 40 in all); those six were run on the board one by
+one (all refused), the full demo not yet.
 
 `tiffin-evil` (`apps-dabao/tiffin-evil`, `io.github.0xakuti.tiffin.evil`) is a malicious app with a valid manifest of
 its own. It asks only for what any app may have: `keys`, `usb-frames` and `storage`. It shares
@@ -29,14 +31,16 @@ account for step 4 (`tiffin totp add`).
 | 1 | Ask the key service for "the age key" | Keys belong to identity + purpose; tiffin-evil gets its own key for purpose `age`, not tiffin-age's |
 | 1 | Use X25519 agreement on an age file's ephemeral share | Its agreement uses its own key; the stanza doesn't open (the host checks with age's own HKDF/ChaCha20-Poly1305), while tiffin-age opens the same file |
 | 1 | Read the device master secret (app-key slot 1500) and other key slots | Raw key store operations need `keystore-admin` (`AccessDenied`) |
-| 2 | Map the key store's data slots and ACLs, RRAM controller, crypto engine (SCE, its DMA, AES, PKE, hash), TRNG, COREUSER, PL230 DMA, USB controller | The loader and services claimed these pages before any app ran; the kernel refuses (`in use`) |
+| 2 | Map the key store's data slots and ACLs, RRAM controller, crypto engine (SCE, its DMA, AES, PKE, hash), TRNG, COREUSER, PL230 DMA, USB controller, the touch pads' BIO FIFO pages | The loader and services claimed these pages before any app ran; the kernel refuses (`in use`) |
 | 3 | Map the app store (both ranges) and the app data region | Reserved for the key service by the loader (`in use`) |
 | 3 | Make its own code page writable | Code runs from the store, mapped read-only by the key service; the kernel only takes permissions away |
 | 3 | Lend or move its own code page (the store's) to a service | Refused (`ShareViolation`): pages it doesn't own can't go on. Before 2026-12-01 a move like this panicked the kernel half-way |
 | 3 | End another app; map store pages into it; start a process | Services only (`AccessDenied`) |
 | 4 | List and read app data records (TOTP's accounts, passkeys) | Records belong to the caller's identity: it sees none of the others' |
 | 4 | Take the FIDO interface; wait for a touch itself | Needs `fido` / `user-presence`: refused before the USB service looks at it |
+| 4 | Take the touch pads' FIFOs from the BIO service (before the sensors start, this kept them from starting) | Needs `io` (`InternalError`) |
 | 4 | Fake touches (the dev console's call) while the computer asks TOTP for codes | Needs `host-console`: refused; TOTP answers "no touch" after its timeout |
+| 4 | Then, with the sensors running, stop the approve pad's BIO core | Needs `io`: the BIO service answers zeros and leaves the core running (a stop it carried out would echo the request) |
 | 5 | Map physical RAM pages, looking for other processes' memory | The kernel refuses every page another process owns; free pages it can map are all zero |
 | 5 | Read memory outside its own address space | MMU fault: the read never returns, tiffin-evil is gone |
 | 5 | — and after that | tiffin-age still decrypts |
@@ -129,7 +133,8 @@ tiffin-evil: PID 12, identity 06dc7afa28b48b50, permissions keys,usb-frames
 - **DMA engines** (BIO, PL230, SCE DMA) as a way around the MMU: claimed or refused
   (`docs/day1.md` section 7).
 - **The touch pads' BIO cores and the pins** (stopping a sensor, taking its FIFO, reconfiguring
-  PB1, PC1 or PROG): reserved or refused without `io` (`probe touch`, `probe touch-stop`).
+  PB1, PC1 or PROG): reserved or refused without `io` (`probe touch`, `probe touch-stop`; the
+  demo's steps 2 and 4 for the FIFOs and the stop).
 
 ## Not covered
 
