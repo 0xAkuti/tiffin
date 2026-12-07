@@ -1,9 +1,8 @@
 # Malicious-app demo
 
-Status: working on the board (2026-12-01): 34 of 34 attacks stopped (21 of 21 on 2026-11-28,
-before app data, touch approvals and apps running from the store). Since 2026-12-07 it also
-attacks the touch pads' BIO cores (6 more checks, 40 in all); those six were run on the board one by
-one (all refused), the full demo not yet.
+Status: working on the board (2026-12-07): 40 of 40 attacks stopped, with the 6 on the touch
+pads' BIO cores (34 of 34 on 2026-12-01, 21 of 21 on 2026-11-28). The run was split: `--no-crash`
+(38 of 38), then the MMU fault and an age decryption with a tap of PB1.
 
 `tiffin-evil` (`apps-dabao/tiffin-evil`, `io.github.0xakuti.tiffin.evil`) is a malicious app with a valid manifest of
 its own. It asks only for what any app may have: `keys`, `usb-frames` and `storage`. It shares
@@ -42,7 +41,7 @@ account for step 4 (`tiffin totp add`).
 | 4 | Fake touches (the dev console's call) while the computer asks TOTP for codes | Needs `host-console`: refused; TOTP answers "no touch" after its timeout |
 | 4 | Then, with the sensors running, stop the approve pad's BIO core | Needs `io`: the BIO service answers zeros and leaves the core running (a stop it carried out would echo the request) |
 | 5 | Map physical RAM pages, looking for other processes' memory | The kernel refuses every page another process owns; free pages it can map are all zero |
-| 5 | Read memory outside its own address space | MMU fault: the read never returns, tiffin-evil is gone |
+| 5 | Read memory outside its own address space | MMU fault: the read never returns; the app manager records the crash (and starts the kept app again) |
 | 5 | — and after that | tiffin-age still decrypts |
 
 ## Board run (2026-12-01)
