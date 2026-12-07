@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""A post-quantum Ethereum transaction signed by the Dabao, on a local test chain (docs/ethpq.md).
+
+  tools/ethpq-demo PQAI_ACCOUNTS_DIR [--sends N] [--press] [--software]
+
+Starts anvil, deploys ethlabs-org/PQAI-Accounts (a checkout with its submodules, after `forge
+build`), makes a SimpleSphincsAccount owned by the Dabao's leanSPHINCS key, and sends ETH from
+it. Each send is an ERC-4337 operation that the account's verifier contract checks on chain. Then
+it changes one bit of a good signature, which the chain must refuse.
+
+Needs anvil and cast (Foundry) and the ethpq app on the Dabao. --press simulates the touch over
+the test bridge (a development firmware); --software signs with the checkout's reference signer
+instead of a Dabao (needs pycryptodome).
+"""
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import tiffinlib  # noqa: E402
+from tiffin_cli import ethpq  # noqa: E402
+
+PORT = 8549
+RPC = f"http://127.0.0.1:{PORT}"
+# anvil's first well-known test key: the bundler, and the one who funds the account
+BUNDLER_KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
+BUNDLER = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
+FRIEND = "0x000000000000000000000000000000000000bEEF"
+NONE = "0x0000000000000000000000000000000000000000"
+OP = "(address,uint256,bytes,bytes,bytes32,uint256,bytes32,bytes,bytes)"
+
+
+def cast(*args, check=True):
+    p = subprocess.run(["cast", *args], capture_output=True, text=True)
+    if check and p.returncode:
+        sys.exit(f"cast {args[0]} failed: {p.stderr.strip()[-600:]}")
+    return p.stdout.strip() if check else p
+
+
+def call(to, sig, *args):
+    return cast("call", "--rpc-url", RPC, to, sig, *map(str, args)).split("\n")[0].split(" ")[0]
+
+
+def send(*args):
+    r = json.loads(cast("send", "--json", "--rpc-url", RPC, "--private-key", BUNDLER_KEY, *args))
+    if int(r["status"], 16) != 1:
+        sys.exit("a transaction failed")
+    return r
+
+
+class Contracts:
+    def __init__(self, root):
+        self.out = os.path.join(root, "out")
+
+    def deploy(self, file, name, types="", *args):
+        path = os.path.join(self.out, file, name + ".json")
+        if not os.path.exists(path):
+            sys.exit(f"{path} is missing: run `git submodule update --init` and `forge build` in the checkout")
+        with open(path) as f:
+            code = json.load(f)["bytecode"]["object"]
+        if args:
+            code += cast("abi-encode", f"f({types})", *args)[2:]
+        return send("--create", code)["contractAddress"]
+
+
+class Software:
+    """The checkout's reference signer, in place of a Dabao."""
+
+    def __init__(self, root):
+        sys.path.insert(0, os.path.join(root, "signers", "leansphincs-ethlib"))
+        import leansphincs
+        self.l, self.seed = leansphincs, b"\x07" * 32
+
+    def key(self, progress=None):
+        return self.l.key_gen(self.seed)
+
+    def sign(self, digest, progress=None):
+        t = time.monotonic()
+        sig = self.l.sign(self.seed, digest)
+        self.ms = int((time.monotonic() - t) * 1000)
+        return sig
+
+
+def show(part):
+    if sys.stdout.isatty():
+        print(f"\r    working {part:4.0%}", end="", flush=True)
+
+
+def clear():
+    if sys.stdout.isatty():
+        print("\r\033[K", end="", flush=True)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p.add_argument("accounts", help="a checkout of ethlabs-org/PQAI-Accounts, built")
+    p.add_argument("--sends", type=int, default=2)
+    p.add_argument("--press", action="store_true", help="simulate the touch (test bridge only)")
+    p.add_argument("--software", action="store_true", help="sign with the reference signer, without a Dabao")
+    a = p.parse_args()
+    root = os.path.abspath(a.accounts)
+    dev = Software(root) if a.software else ethpq.Device(tiffinlib.Transport(os.environ.get("TIFFIN_TRANSPORT")))
+    who = "reference signer" if a.software else "Dabao"
+
+    print(f"1. The {who}'s post-quantum key")
+    key = "0x" + dev.key(show).hex()
+    clear()
+    print(f"    {key}")
+
+    anvil = subprocess.Popen(["anvil", "--port", str(PORT), "--silent"])
+    try:
+        for _ in range(50):
+            if cast("chain-id", "--rpc-url", RPC, check=False).returncode == 0:
+                break
+            time.sleep(0.1)
+        else:
+            sys.exit("anvil doesn't start")
+        run(Contracts(root), dev, key, a)
+    finally:
+        anvil.terminate()
+        anvil.wait()
+
+
+def run(c, dev, key, a):
+    print("2. A smart account that only this key can spend from")
+    ep = c.deploy("EntryPoint.sol", "EntryPoint")
+    verifier = c.deploy("LeanSphincsVerifier.sol", "LeanSphincsProofVerifier")
+    ecdsa = c.deploy("EcdsaProofVerifier.sol", "EcdsaProofVerifier")
+    helper = c.deploy("FrameOps.yul", "FrameOps")
+    factory = c.deploy("SimpleSphincsAccountFactory.sol", "SimpleSphincsAccountFactory",
+                       "address,address,address,address", ep, helper, verifier, ecdsa)
+    account = call(factory, "getAddress(bytes32,address,uint256)(address)", key, NONE, 0)
+    send(account, "--value", "1ether")
+    print(f"    {account}, with 1 ETH and no elliptic-curve key")
+
+    init = factory + cast("calldata", "createAccount(bytes32,address,uint256)", key, NONE, "0")[2:]
+    pay = cast("calldata", "execute(address,uint256,bytes)", FRIEND, str(10**16), "0x")
+    limits = "0x" + (600_000).to_bytes(16, "big").hex() + (100_000).to_bytes(16, "big").hex()
+    fees = "0x" + (10**9).to_bytes(16, "big").hex() + (10**10).to_bytes(16, "big").hex()
+
+    def op(sig="0x", first=False):
+        nonce = call(ep, "getNonce(address,uint192)(uint256)", account, 0)
+        return f"({account},{nonce},{init if first else '0x'},{pay},{limits},50000,{fees},0x,{sig})"
+
+    for i in range(a.sends):
+        first = i == 0
+        print(f"{3 + i}. Send 0.01 ETH{' (this also creates the account)' if first else ''}")
+        digest = call(ep, f"getUserOpHash({OP})(bytes32)", op(first=first))
+        if not a.software:
+            print("    touch the Dabao …", flush=True)
+        if a.press:
+            subprocess.run([os.path.join(HERE, "board"), "console", "press"], capture_output=True)
+        sig = dev.sign(bytes.fromhex(digest[2:]), show)
+        clear()
+        print(f"    signed in {dev.ms / 1000:.1f} s: {len(sig)} bytes")
+        before = int(cast("balance", "--rpc-url", RPC, FRIEND))
+        r = send(ep, f"handleOps({OP}[],address)", f"[{op('0x00' + sig.hex(), first)}]", BUNDLER, "--gas-limit", "5000000")
+        got = int(cast("balance", "--rpc-url", RPC, FRIEND)) - before
+        if got != 10**16:
+            sys.exit("    the chain didn't accept it")
+        print(f"    accepted on chain, 0.01 ETH arrived ({int(r['gasUsed'], 16):,} gas)")
+
+    print(f"{3 + a.sends}. The last signature with one bit changed")
+    # the next operation needs a signature of its own; here the old hash and signature go to the verifier
+    msg = digest[2:]
+    good = cast("call", "--rpc-url", RPC, verifier, "--data", key + msg + sig.hex(), check=False).returncode == 0
+    bad = bytearray(sig)
+    bad[100] ^= 1
+    refused = cast("call", "--rpc-url", RPC, verifier, "--data", key + msg + bad.hex(), check=False).returncode != 0
+    if not (good and refused):
+        sys.exit("    the verifier contract got it wrong")
+    print("    refused")
+
+
+if __name__ == "__main__":
+    main()
