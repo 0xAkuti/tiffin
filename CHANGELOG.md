@@ -3,6 +3,14 @@
 Tiffin spans four repositories: this one (CLI, bridge, docs), `tiffin-sdk`, `tiffin-apps`, and
 xous-core branch `tiffin` (firmware). Dates are when the work landed; versions are the apps'.
 
+## 2026-12-07
+
+- **Post-quantum Ethereum** (ethpq 1.1.0): leanSPHINCS signatures (EIP-8141) in about 8 seconds,
+  checked on a local chain by PQAI-Accounts' contract (`docs/ethpq.md`).
+- **The SHA-3 engine**: firmware does Keccak for apps on the hash engine and the CPU at once; its DMA
+  stays locked.
+- **Fix**: an app with threads could hang after a restart or an update.
+
 ## 2026-12-01
 
 - **More apps at once.** Kept apps run their code in place from RRAM: the key service maps an

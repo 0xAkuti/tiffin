@@ -111,6 +111,8 @@ Kept as small commits on the `tiffin` branch of `../xous-core`, on top of the pi
 | `feat(keystore): give apps p-256 keys and random bytes` | `TiffinP256Public`/`TiffinP256Sign`/`TiffinRandom` (8202-8204), software P-256 (`p256` 0.13). See `fido.md`. |
 | `feat(usb-bao1x): give a fido app the fido interface and prog presses` | `FidoRecv`/`FidoSend`/`PresenceWait` (1283-1285), `fido.rs`, `presence.rs`. |
 | `feat(dabao-console): add a press command for remote fido tests` | `press` simulates PROG (dev only). |
+| `fix(xous-ticktimer): forget the waits of a process that ended before its pid is reused` | A restarted app's threads could hang: a wake-up went to the old process's thread, whose lock had the same address. usb-bao1x says so for each new PID (opcode 0x100). |
+| `feat(bao1x-hal-service): keccak for apps, on the hash engine and the cpu` | `_Tiffin Keccak_`; the loader gives PID 7 the hash engine's page and the first page of SCE RAM. See `ethpq.md`. |
 
 ## Flashing
 
