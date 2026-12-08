@@ -62,7 +62,7 @@ class Device:
             progress(s[1])
             if time.monotonic() > end:
                 raise EthPqError("the Dabao takes too long")
-            time.sleep(0.25)
+            time.sleep(0.1)
 
     def key(self, progress=lambda part: None):
         """The public key (32 bytes); waits for a Dabao that is still making it."""
