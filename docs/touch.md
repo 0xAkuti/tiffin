@@ -2,7 +2,7 @@
 
 The Dabao has no screen. Two touch pads on opposite sides of the board answer everything that
 needs the owner: **PB1 approves** (pin 29, right header) and **PC1 refuses** (pin 12, left
-header). Each is a capacitive sensor on a BIO core of its own. How long a finger stays on PB1
+header). One BIO core reads both, in turn. How long a finger stays on PB1
 says how much it approves; PC1 only ever says no.
 
 | Gesture | What it does |
@@ -13,6 +13,8 @@ says how much it approves; PC1 only ever says no.
 
 A tap of PB1 approves as soon as the touch registers (two samples, about 120 ms), except for a
 request a hold can unlock (age, SSH), where it approves when let go. There is no double tap.
+A finger already on PB1 when a request comes approves nothing, however hard it presses: let go
+and touch again (`fido.md`).
 
 The PROG button approves one request, like a tap. It can't hold or unlock anything, because a
 press disconnects USB (`fido.md`).

@@ -117,18 +117,19 @@ gestures answer every app that asks for a touch (TOTP codes, age decryptions, SS
 and the device's own questions (setup, erase, restore); a hold (pairing, erase) can be refused
 the same way. A hold of an age decryption or an SSH signature also unlocks that app for 5
 minutes (a tap there approves when let go), and a touch of PC1 with nothing waiting locks again (`touch.md`); the security key
-never uses those windows. The touch sensor runs on a BIO core; `presence.rs` decodes the gestures from its
+never uses those windows. A BIO core reads the pads; `presence.rs` decodes the gestures from its
 samples (unit tests for tap, hold, a touch counting once, and the refuse pad: never approving,
 beating a touch of PB1 in the same tick, locking).
-The PC1 sensor runs on a second BIO core and reports on FIFO2 (PB1's uses FIFO3).
+The core reads both pads in turn (xous-core `touch.rs`). Each has a program of its own, with its pin, its FIFO (PC1:
+FIFO2, PB1: FIFO3) and a tag fixed in it, so a reading of one can't count for the other.
 
 - usb-bao1x starts the sensor the first time an app waits, and calibrates it again when it was
   idle for a minute. It samples every 60 ms while someone waits; two touched samples in a row
   count.
 - A touch counts only after the pad has been seen untouched, and once until it is released. A
-  sensor stuck at "touched", or calibrated with a finger on it, approves nothing.
-- A touch while nothing waits approves nothing (one still held when the next wait begins
-  counts, once). A touch leaves no extra approval: there is no reconnect to cover.
+  sensor stuck at "touched" approves nothing. A pad isn't calibrated with a finger on it.
+- A touch while nothing waits approves nothing. One still held counts only if the request comes within a
+  second (apps wait in short slices); a finger there for longer must be let go first. A touch leaves no extra approval: there is no reconnect to cover.
 - With touch in use, the dev console's `touch` command says the pin is busy.
 - The dev console simulates: `press` (approve), `press hold`, `press no` (a touch of PC1). With
   nothing waiting, `press` approves and `press no` refuses the next request within 30 s (the

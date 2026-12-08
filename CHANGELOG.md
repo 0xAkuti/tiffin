@@ -3,6 +3,11 @@
 Tiffin spans four repositories: this one (CLI, bridge, docs), `tiffin-sdk`, `tiffin-apps`, and
 xous-core branch `tiffin` (firmware). Dates are when the work landed; versions are the apps'.
 
+## 2026-12-08
+
+- **Post-quantum signatures in about 5 seconds**: three BIO cores hash along, one reads both touch pads.
+- **Fix**: a finger already on PB1 when a request comes no longer approves it. It must be let go first.
+
 ## 2026-12-07
 
 - **Post-quantum Ethereum** (ethpq 1.1.0): leanSPHINCS signatures (EIP-8141) in about 6 seconds,

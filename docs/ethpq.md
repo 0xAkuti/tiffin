@@ -38,8 +38,8 @@ times vary by a second or so. Measured on the board:
 | RISC-V assembly | 45 µs | 10.5 s |
 | the SHA-3 engine alone | 68 µs | not built |
 | assembly and the SHA-3 engine together | 30 µs | 7.2-8.8 s |
-| **and two BIO cores** | **22 µs** | **5.4-6.6 s** |
-| the same, with the fast key | 22 µs | **1.8-2.9 s** |
+| **and three BIO cores** | **20 µs** | **4.9-5.2 s** |
+| the same, with the fast key | 20 µs | **1.7-2.5 s** |
 
 For scale, nconsigny/SPHINCS- *estimates* 86 s for a comparable signature on a Ledger Nano S+; nobody
 has measured it.
@@ -65,16 +65,16 @@ Security-critical, review line by line:
 
 ## The BIO cores
 
-The BIO has four small RISC-V cores at 700 MHz, meant for I/O. Two run the touch sensors (2 and 3); the other two
-(0 and 1) hash for the same server, at 99 µs a permutation each (xous-core `servers/keccak_bio.py` writes
-their code, `keccak_bio.rs` drives them). It was first run on the chip's published RTL in a simulator. The BIO's
+The BIO has four small RISC-V cores at 700 MHz, meant for I/O. One (3) reads both touch pads in turn
+(`touch.md`); the others (0 to 2) hash for the same server, at 99 µs a permutation each (xous-core
+`servers/keccak_bio.py` writes their code, `keccak_bio.rs` drives them). It was first run on the chip's published RTL in a simulator. The BIO's
 registers are slow to reach, 90-160 ns, so a core keeps its last state and is sent only what differs.
 
 Security-critical, review line by line:
 
 - Code on any BIO core can read every BIO FIFO, and secret states pass through one. So before anyone but the USB service
   (the touch sensors) starts or stops a core, the hashing cores are stopped and cleared, until the next restart.
-  Signing goes on without them (tried on the board: 2.8 s instead of 2.2 for the same message).
+  Signing goes on without them (tried on the board: 2.9 s instead of 2.0 for the same message).
 - Between jobs they keep the last state. Only bao1x-hal-service can reach their memory.
 - They are checked against the CPU at first use, and done without if they differ or stop. BIO DMA stays locked.
 
