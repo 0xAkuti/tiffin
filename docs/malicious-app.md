@@ -1,7 +1,7 @@
 # Malicious-app demo
 
-Status: working on the board (2026-12-07): 40 of 40 attacks stopped, with the 6 on the touch
-pads' BIO cores (34 of 34 on 2026-12-01, 21 of 21 on 2026-11-28). The run was split: `--no-crash`
+Status: working on the board (2026-12-08): 40 of 40 attacks stopped, with the 6 on the touch
+pads' BIO cores (also 2026-12-07; 34 of 34 on 2026-12-01, 21 of 21 on 2026-11-28). The run was split: `--no-crash`
 (38 of 38), then the MMU fault and an age decryption with a tap of PB1.
 
 `tiffin-evil` (`apps-dabao/tiffin-evil`, `io.github.0xakuti.tiffin.evil`) is a malicious app with a valid manifest of
