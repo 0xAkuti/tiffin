@@ -149,11 +149,13 @@ def main():
     if not crash:
         print("\n(skipped the MMU fault: --no-crash)")
     else:
-        rep = evil(t, b"\x04")
-        print(f"  tiffin-evil: {rep.strip()}")
-        # the app manager records the crash and starts kept apps again a few seconds later
+        # the app manager lists the crash until it starts the app again: after 2 s, too soon to be seen
+        # over a slow connection, but the second time after 10
         why = None
-        for _ in range(10):
+        for attempt in range(6):
+            if attempt in (0, 3):
+                rep = evil(t, b"\x04")
+                print(f"  tiffin-evil: {rep.strip()}")
             ended = []
             tiffinlib.device_apps(t, stopped=ended)
             why = next((e["why"] for e in ended if e["app_id"] == EVIL), None)
