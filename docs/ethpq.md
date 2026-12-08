@@ -40,13 +40,14 @@ times vary by a second or so. Measured on the board:
 | assembly and the SHA-3 engine together | 30 µs | 7.2-8.8 s |
 | and three BIO cores | 20 µs | 4.9-5.2 s |
 | **and chains of hashes as one job** | **16 µs** | **4.0-4.9 s** |
-| the same, with the fast key | 16 µs | **1.2-2.5 s** |
+| **and half of it [prepared](#prepared-signatures)** | 16 µs | **1.5-3.5 s, 2 on average** |
+| the fast key | 16 µs | **1.2-2.5 s** |
 
 For scale, nconsigny/SPHINCS- *estimates* 86 s for a comparable signature on a Ledger Nano S+; nobody
 has measured it.
 
 Why it fits here: the key's top tree (1 KiB of public nodes) is kept in app data, which halves the
-work, and hundreds of hashes fit in RAM at once. The app uses up to 184 KiB.
+work, and hundreds of hashes fit in RAM at once. The app uses up to 192 KiB.
 
 ## The SHA-3 engine
 
@@ -80,6 +81,29 @@ Security-critical, review line by line:
 - Between jobs they keep the last state, and the public parts of a chain's later ones. Only bao1x-hal-service can reach their memory.
 - They are checked against the CPU at first use, and done without if they differ or stop. BIO DMA stays locked.
 
+## Prepared signatures
+
+More than half of a reference signature doesn't depend on the message, only on which of the key's 2^26 leaves
+signs. So the app makes 16 random lower trees, with what is above them, when it has nothing else to do, and
+tries random values in the signature until the message picks a leaf below one of them.
+
+| Trees left | Signature |
+| --- | --- |
+| 5 to 16 | 1.5-3.5 s |
+| 1 to 4 (only the upper part is used) | 2.7-4.1 s |
+| none | 4-5 s |
+
+Each signature uses up a tree. It takes the app about 6 s to make a new one, 90 s for all 16. It starts once the
+reference key is asked for after a restart, and pauses half of the time for the other apps. Meanwhile,
+heavy computing in another app takes 1.7 times as long; short requests hardly change.
+
+- **This is Tiffin's own variation; nobody else has reviewed it.** The public key is the same. With the same random value
+  a signature is EthLib's byte for byte (tested); with no trees left it is EthLib's altogether.
+- **It shouldn't cost any security**: trees are picked at random before the message is known, and each signs once at most,
+  even if the touch is refused. So leaves are used as evenly as without it, and the limit stays 2^30.
+- Trees are only in RAM, so a restored backup can't bring one back.
+- A computer that keeps asking without a touch can use them up. Then signing is slower, nothing else.
+
 ## The fast key
 
 A second key of the same seed, with another public key. Its signatures look like any other, so every verifier
@@ -101,7 +125,7 @@ in app data).
   point. It belongs to this app on this device, and the recovery words bring it back. The X25519
   public key is never asked for, so no elliptic-curve public key is out there to break.
 - It is not below the Ethereum app's accounts: `ethpq` has its own address, the smart account's.
-- A key may sign 2^30 times. Signing keeps no state, so a restored backup can't reuse a one-time key.
+- A key may sign 2^30 times. Signing keeps no state that lasts, so a restored backup can't reuse a one-time key.
 - The app checks every signature before handing it out. That catches a wrong result, not a targeted attack: a
   well-placed fault in the reference key's upper trees can give a signature that verifies and still leaks, as with
   any SPHINCS+ signer. The fast key compares what it makes again with what it kept.
