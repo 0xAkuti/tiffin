@@ -93,8 +93,8 @@ tries random values in the signature until the message picks a leaf below one of
 | 1 to 4 (only the upper part is used) | 2.7-4.1 s |
 | none | 4-5 s |
 
-Each signature uses up a tree. It takes the app about 6 s to make a new one, 90 s for all 16. It starts once the
-reference key is asked for after a restart, and pauses half of the time for the other apps. Meanwhile,
+Each signature uses up a tree. It takes the app about 6 s to make a new one, 90 s for all 16. It starts when the
+Dabao is plugged in, and pauses half of the time for the other apps. Meanwhile,
 heavy computing in another app takes 1.7 times as long; short requests hardly change.
 
 - **This is Tiffin's own variation; nobody else has reviewed it.** The public key is the same. With the same random value
