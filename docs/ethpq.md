@@ -13,7 +13,7 @@ tiffin ethpq                    # the public key, 32 bytes
 tiffin ethpq sign 0x<hash>      # touch the Dabao; a 7,740-byte signature
 ```
 
-`tiffin ethpq --fast` is about the second, [fast key](#the-fast-key), made the first time (over a minute).
+`tiffin ethpq --fast` is about the second, [fast key](#the-fast-key), made the first time (45 seconds).
 
 ## The demo
 
@@ -29,29 +29,31 @@ fast key.
 
 ## How fast
 
-A signature is about 250,000 Keccak permutations; some of that is a search of random length, so
+A signature is about 260,000 Keccak permutations; some of that is a search of random length, so
 times vary by a second or so. Measured on the board:
 
 | | Per permutation | Signature |
 | --- | --- | --- |
 | Rust | about 70 µs | 17-23 s |
-| RISC-V assembly | 45 µs | 10.5 s |
+| RISC-V assembly | 45 µs, now 40 | 10.5 s (at 45) |
 | the SHA-3 engine alone | 68 µs | not built |
 | assembly and the SHA-3 engine together | 30 µs | 7.2-8.8 s |
-| **and three BIO cores** | **20 µs** | **4.9-5.2 s** |
-| the same, with the fast key | 20 µs | **1.7-2.5 s** |
+| and three BIO cores | 20 µs | 4.9-5.2 s |
+| **and chains of hashes as one job** | **16 µs** | **4.0-4.9 s** |
+| the same, with the fast key | 16 µs | **1.2-2.5 s** |
 
 For scale, nconsigny/SPHINCS- *estimates* 86 s for a comparable signature on a Ledger Nano S+; nobody
 has measured it.
 
 Why it fits here: the key's top tree (1 KiB of public nodes) is kept in app data, which halves the
-work, and a batch of 64 hashes fits in RAM at once. The app uses up to 152 KiB.
+work, and hundreds of hashes fit in RAM at once. The app uses up to 184 KiB.
 
 ## The SHA-3 engine
 
-The chip's hash engine takes 68 µs for a permutation, longer than the CPU's 45, so it only pays next
+The chip's hash engine takes 68 µs for a permutation, longer than the CPU's 40, so it only pays next
 to it. A server in bao1x-hal-service (`servers/keccak.rs`) takes a batch of states, gives the engine one at a
-time and does the others itself meanwhile. Any app can use it (`tiffin_app::Keccak`, tiffin-sdk
+time and does the others itself meanwhile. Most of a signature is chains of hashes, each of the one before: the
+server does up to four of them as one job, so states and results needn't go back and forth. Any app can use it (`tiffin_app::Keccak`, tiffin-sdk
 `docs/app-abi.md`); on older firmware the app hashes by itself.
 
 Security-critical, review line by line:
@@ -75,14 +77,14 @@ Security-critical, review line by line:
 - Code on any BIO core can read every BIO FIFO, and secret states pass through one. So before anyone but the USB service
   (the touch sensors) starts or stops a core, the hashing cores are stopped and cleared, until the next restart.
   Signing goes on without them (tried on the board: 2.9 s instead of 2.0 for the same message).
-- Between jobs they keep the last state. Only bao1x-hal-service can reach their memory.
+- Between jobs they keep the last state, and the public parts of a chain's later ones. Only bao1x-hal-service can reach their memory.
 - They are checked against the CPU at first use, and done without if they differ or stop. BIO DMA stays locked.
 
 ## The fast key
 
 A second key of the same seed, with another public key. Its signatures look like any other, so every verifier
 takes them, in a third of the time. How: eight secret values from each hash instead of one, and signing
-only with 2^13 of the scheme's 2^26 leaves, whose trees are made once with the key (5 KB of public nodes
+only with 2^13 of the scheme's 2^26 leaves, whose trees are made once with the key (9 KB of public nodes
 in app data).
 
 - **This is Tiffin's own variation; nobody else has reviewed it.** The reference key, EthLib's byte for byte,

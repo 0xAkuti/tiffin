@@ -113,6 +113,7 @@ Kept as small commits on the `tiffin` branch of `../xous-core`, on top of the pi
 | `feat(dabao-console): add a press command for remote fido tests` | `press` simulates PROG (dev only). |
 | `fix(xous-ticktimer): forget the waits of a process that ended before its pid is reused` | A restarted app's threads could hang: a wake-up went to the old process's thread, whose lock had the same address. usb-bao1x says so for each new PID (opcode 0x100). |
 | `feat(bao1x-hal-service): keccak for apps, on the hash engine and the cpu` | `_Tiffin Keccak_`; the loader gives PID 7 the hash engine's page and the first page of SCE RAM. See `ethpq.md`. |
+| `feat(bao1x-hal-service): chains of keccak hashes` | Opcode 1 of `_Tiffin Keccak_`: up to four hashes in a row as one job, also on the BIO cores. |
 
 ## Flashing
 

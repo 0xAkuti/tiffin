@@ -5,7 +5,9 @@ xous-core branch `tiffin` (firmware). Dates are when the work landed; versions a
 
 ## 2026-12-08
 
-- **Post-quantum signatures in about 5 seconds**: three BIO cores hash along, one reads both touch pads.
+- **Post-quantum signatures in about 4.5 seconds**, 1.5 with the fast key (ethpq 1.3.0): three BIO cores hash
+  along and do whole chains of hashes by themselves; one core reads both touch pads.
+- **Fix** (ethpq 1.3.0): a signature could end up in a request made while it was being checked.
 - **Fix**: a finger already on PB1 when a request comes no longer approves it. It must be let go first.
 
 ## 2026-12-07
