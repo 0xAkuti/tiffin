@@ -46,6 +46,30 @@ wallet back. Only the Dabao's key can spend from the account; it has no elliptic
 - **Gas.** On Sepolia (2026-12-09, a local fork): 1,007,365 for the send that makes the account, 555,928 for
   the next; most of it is the signature's 7.7 KB of calldata.
 
+### Apps, through WalletConnect
+
+The page connects the account to Ethereum apps with WalletConnect v2: paste the `wc:` link from the app's
+connect dialog, or scan its QR code. It is WalletConnect's wallet side written for this page from the specs
+and the reference code (`src/lib/tiffin/walletconnect.ts`, no SDK): pairing, the relay's JWT login with the
+page's own Ed25519 key, x25519 and ChaCha20-Poly1305 envelopes, sessions (kept in the browser for a week),
+requests, pings, events and disconnecting. The relay (relay.walletconnect.org) needs a project ID, free at
+walletconnect.com: built in with `VITE_WC_PROJECT_ID`, or entered on the page.
+
+Requests come to the page while it is open, with what they ask; a touch and the Dabao do the rest.
+
+- `eth_sendTransaction` and `wallet_sendCalls` (EIP-5792, a batch in one operation): sent as from the page's
+  Send, by the browser wallet. The app gets the bundle transaction's hash.
+- `personal_sign` and `eth_signTypedData_v4`: the Dabao signs the account's `replaySafeHash` of the message's
+  hash (EIP-712 in the account's domain), and the app checks it with the account's `isValidSignature`
+  (EIP-1271). Before the account exists on the chain the signature comes with how to make it (ERC-6492),
+  which viem and universal validators take. Apps that only recover elliptic-curve signatures can't check it.
+- `wallet_switchEthereumChain` switches the browser wallet; `eth_chainId`, `eth_accounts`,
+  `wallet_getCapabilities` and `wallet_getCallsStatus` are answered without asking.
+- A request for another chain switches the browser wallet to it first.
+
+Tested with WalletConnect's sample dapp (react-app.walletconnect.com, SDK 2.23) through the real relay: it
+connects, and the Dabao signs its `personal_sign` and sends its `eth_sendTransaction` (`e2e/walletconnect.spec.ts`).
+
 ## The demo
 
 ```sh
