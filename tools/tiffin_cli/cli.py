@@ -495,13 +495,17 @@ def cmd_passkeys(tf, a):
 def cmd_ssh_agent(tf, a):
     from . import ssh_agent
     dev = tf.call(ssh_agent.Device)
+    if a.pq and dev.pq_public is None:
+        raise TiffinError("No post-quantum key", "the SSH key app is older than 1.3: tiffin install ssh")
     if a.key:
-        print(dev.authorized_key())
+        print(dev.authorized_key(pq=a.pq))
         return
     path = a.socket or ssh_agent.default_socket()
     # as ssh-agent prints it, for `eval $(tiffin ssh-agent &)` style use
     print(f"SSH_AUTH_SOCK={path}; export SSH_AUTH_SOCK;", flush=True)
     print(OUT.dim(f"Key: {dev.authorized_key()}"), file=sys.stderr)
+    if dev.pq_public is not None:
+        print(OUT.dim("Post-quantum key: tiffin ssh-agent --key --pq (OpenSSH 10.6 and later)"), file=sys.stderr)
     print(OUT.dim("Each signature needs a touch of the Dabao. Ctrl-C stops the agent."), file=sys.stderr)
     try:
         ssh_agent.serve(dev, path)
@@ -767,6 +771,7 @@ def parser():
     s.add_argument("user", nargs="?", help="remove: the user, if the site has several")
     s = cmd("ssh-agent", cmd_ssh_agent, "an ssh-agent with the Dabao's SSH key (each signature needs a touch)")
     s.add_argument("--key", action="store_true", help="print the public key for authorized_keys, and stop")
+    s.add_argument("--pq", action="store_true", help="with --key: the post-quantum key (ssh-mldsa44-ed25519, OpenSSH 10.6+)")
     s.add_argument("--socket", help="where to listen (default: $XDG_RUNTIME_DIR/tiffin-ssh-agent.sock)")
     s = cmd("nostr", cmd_nostr, "the Dabao's Nostr key: sign, encrypt, and a remote signer for Nostr apps")
     s.add_argument("action", nargs="?", choices=["key", "sign", "encrypt", "decrypt", "signer"], default="key")

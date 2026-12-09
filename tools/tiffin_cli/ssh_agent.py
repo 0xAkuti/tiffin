@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """`tiffin ssh-agent`: an ssh-agent whose key is the Dabao's SSH key app (docs/ssh.md).
 
-The app (`io.github.0xakuti.tiffin.ssh`) holds an Ed25519 key that never leaves the Dabao and
-signs only after a touch. This agent answers OpenSSH's agent protocol (draft-miller-ssh-agent)
-on a Unix socket: it lists that one key and passes signature requests to the device. Anything
-else (adding keys, locking, extensions) is refused.
+The app (`io.github.0xakuti.tiffin.ssh`) holds an Ed25519 key and (app 1.3) a post-quantum
+`ssh-mldsa44-ed25519` key that never leave the Dabao and sign only after a touch. This agent
+answers OpenSSH's agent protocol (draft-miller-ssh-agent) on a Unix socket: it lists those keys
+and passes signature requests to the device. Anything else (adding keys, locking, extensions) is
+refused. OpenSSH before 10.6 skips the post-quantum key.
 """
 import os
 import socketserver
@@ -14,7 +15,9 @@ import threading
 import time
 
 APP_ID = "io.github.0xakuti.tiffin.ssh"
-OP_KEY, OP_SIGN = 1, 2
+OP_KEY, OP_SIGN, OP_PQ_KEY, OP_PQ_SIGN, OP_PQ_REST = 1, 2, 3, 4, 5
+ED25519, PQ = b"ssh-ed25519", b"ssh-mldsa44-ed25519"
+PQ_PUBLIC_LEN, PQ_SIG_LEN = 1344, 2484
 STATUS = {1: "the app didn't understand the request", 2: "nobody touched the Dabao",
           3: "the key service refused (is the Dabao set up? tiffin setup)",
           4: "the Dabao is waiting for a touch for something else", 5: "refused on the Dabao"}
@@ -42,6 +45,8 @@ class Device:
     # the last signature opened it
     unlocked_until = 0.0
     opened = False
+    # the post-quantum public key (app 1.3 and later), or None
+    pq_public = None
 
     def __init__(self, transport):
         self.t = transport
@@ -51,29 +56,61 @@ class Device:
             raise RuntimeError(STATUS.get(r[0], "no answer") if r else "no answer")
         self.public, self.identity = r[1:33], r[33:]
         self.target = f"{APP_ID}@{self.identity.hex()}"
+        r = self.t.request(self.target, bytes([OP_PQ_KEY]))
+        if len(r) == 1 + PQ_PUBLIC_LEN + 32 and r[0] == 0 and r[1 + PQ_PUBLIC_LEN:] == self.identity:
+            self.pq_public = r[1:1 + PQ_PUBLIC_LEN]
 
-    def key_blob(self):
-        return ssh_string(b"ssh-ed25519") + ssh_string(self.public)
+    def key_blob(self, pq=False):
+        if pq:
+            if self.pq_public is None:
+                raise RuntimeError("no post-quantum key: the SSH key app is older than 1.3 (tiffin install ssh)")
+            return ssh_string(PQ) + ssh_string(self.pq_public)
+        return ssh_string(ED25519) + ssh_string(self.public)
 
-    def authorized_key(self, comment="dabao"):
+    def blobs(self):
+        """The keys this agent lists: Ed25519, then the post-quantum one if the app has it."""
+        return [self.key_blob()] + ([self.key_blob(pq=True)] if self.pq_public is not None else [])
+
+    def authorized_key(self, comment="dabao", pq=False):
         import base64
-        return f"ssh-ed25519 {base64.b64encode(self.key_blob()).decode()} {comment}"
+        name = (PQ if pq else ED25519).decode()
+        return f"{name} {base64.b64encode(self.key_blob(pq)).decode()} {comment}"
 
     def unlocked_for(self):
         """Seconds left in the app's touch window, as far as this agent knows (0: none)."""
         return max(0, round(self.unlocked_until - time.monotonic()))
 
-    def sign(self, data):
+    def _approved(self, how, left):
+        self.unlocked_until = time.monotonic() + left
+        self.opened = how == 1
+
+    def _failed(self, r):
+        self.unlocked_until = 0.0
+        raise RuntimeError(STATUS.get(r[0], "no answer") if r else "no answer")
+
+    def sign(self, data, pq=False):
+        if pq:
+            return self.sign_pq(data)
         with self.lock:
             r = self.t.request(self.target, bytes([OP_SIGN]) + data)
         if len(r) not in (65, 68) or r[0] != 0:
-            self.unlocked_until = 0.0
-            raise RuntimeError(STATUS.get(r[0], "no answer") if r else "no answer")
+            self._failed(r)
         # app 1.2 and later: how it was approved (1: a hold opened a window) and seconds left
-        how, left = (r[65], int.from_bytes(r[66:68], "little")) if len(r) == 68 else (0, 0)
-        self.unlocked_until = time.monotonic() + left
-        self.opened = how == 1
+        self._approved(*((r[65], int.from_bytes(r[66:68], "little")) if len(r) == 68 else (0, 0)))
         return r[1:65]
+
+    def sign_pq(self, data):
+        """A post-quantum signature: the first half after a touch, then the rest."""
+        half = PQ_SIG_LEN // 2
+        with self.lock:
+            r = self.t.request(self.target, bytes([OP_PQ_SIGN]) + data)
+            if len(r) != 4 + half or r[0] != 0:
+                self._failed(r)
+            rest = self.t.request(self.target, bytes([OP_PQ_REST]) + r[4:36])
+        if len(rest) != 1 + half or rest[0] != 0:
+            self._failed(rest)
+        self._approved(r[1], int.from_bytes(r[2:4], "little"))
+        return r[4:] + rest[1:]
 
 
 def answer(dev, msg, log=lambda s: None):
@@ -81,28 +118,31 @@ def answer(dev, msg, log=lambda s: None):
     if not msg:
         return bytes([FAILURE])
     if msg[0] == IDENTITIES:
-        return bytes([IDENTITIES_ANSWER]) + struct.pack(">I", 1) + ssh_string(dev.key_blob()) + ssh_string(b"dabao")
+        blobs = dev.blobs()
+        return bytes([IDENTITIES_ANSWER]) + struct.pack(">I", len(blobs)) + b"".join(
+            ssh_string(b) + ssh_string(b"dabao") for b in blobs)
     if msg[0] == SIGN_REQUEST:
         try:
             blob, at = take_string(msg, 1)
             data, at = take_string(msg, at)
         except (ValueError, struct.error):
             return bytes([FAILURE])
-        if blob != dev.key_blob() or not data or len(data) > MAX_DATA:
+        if blob not in dev.blobs() or not data or len(data) > MAX_DATA:
             return bytes([FAILURE])
+        pq = blob != dev.key_blob()
         left = dev.unlocked_for()
         if left:
             log(f"signing (the Dabao is unlocked for {(left + 59) // 60} more min)")
         else:
             log("touch the Dabao to sign (hold 2 s: no more touches for 5 minutes)")
         try:
-            sig = dev.sign(data)
+            sig = dev.sign(data, pq=pq)
         except RuntimeError as e:
             log(f"not signed: {e}")
             return bytes([FAILURE])
         if dev.opened:
             log("unlocked for 5 minutes: signatures need no touch until then (tiffin lock ends it)")
-        return bytes([SIGN_RESPONSE]) + ssh_string(ssh_string(b"ssh-ed25519") + ssh_string(sig))
+        return bytes([SIGN_RESPONSE]) + ssh_string(ssh_string(PQ if pq else ED25519) + ssh_string(sig))
     return bytes([FAILURE])
 
 
