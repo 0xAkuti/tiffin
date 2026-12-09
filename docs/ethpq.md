@@ -30,10 +30,11 @@ wallet back. Only the Dabao's key can spend from the account; it has no elliptic
   deposit, and the next operation uses it first; the page counts it in the balance.
 - **Paying the wallet back.** The EntryPoint pays for the gas it measures; the operation's 7.7 KB of calldata
   it doesn't, so the page asks the chain what it charges for it (with a floor price, as on Sepolia, that
-  also covers part of what is measured). Measured on the board: 98-102% of what the wallet paid, on a local
-  chain and on a Sepolia fork, except the first operation on Sepolia (79%: making the account costs 500,000
-  gas more there, which the EntryPoint doesn't count). On rollups the wallet also pays their L1 data fee,
-  which isn't paid back.
+  also covers part of what is measured). The page asks the wallet to submit at the operation's own fees, which
+  is what the account pays back per gas; a wallet may change them. Measured on the board: 96-103% of what the
+  wallet paid, on Sepolia (2026-12-09) and on a local chain, except the first operation on Sepolia (79% on a
+  fork: making the account costs 500,000 gas more there, which the EntryPoint doesn't count). On rollups the
+  wallet also pays their L1 data fee, which isn't paid back.
 
 - **Same addresses on every chain.** The contracts (EntryPoint v0.9, the leanSPHINCS verifier, the account
   factory, from PQAI-Accounts) are made through the usual CREATE2 deployer, so they, and the Dabao's account,
@@ -43,8 +44,8 @@ wallet back. Only the Dabao's key can spend from the account; it has no elliptic
 - **The wallet's account must be a plain one.** The EntryPoint takes operations only from an account
   without code, so one upgraded to a smart account (EIP-7702) can't submit them; the page says so.
 - The chain needs the CREATE2 deployer (nearly all have it) and the Cancun opcodes.
-- **Gas.** On Sepolia (2026-12-09, a local fork): 1,007,365 for the send that makes the account, 555,928 for
-  the next; most of it is the signature's 7.7 KB of calldata.
+- **Gas.** On Sepolia (2026-12-09): 1,007,295 for the send that makes the account, 555,928 for the next,
+  578,456 for ETH and a USDC `approve` in one; most of it is the signature's 7.7 KB of calldata.
 
 ### Apps, through WalletConnect
 
@@ -55,10 +56,14 @@ page's own Ed25519 key, x25519 and ChaCha20-Poly1305 envelopes, sessions (kept i
 requests, pings, events and disconnecting. The relay (relay.walletconnect.org) needs a project ID, free at
 walletconnect.com: built in with `VITE_WC_PROJECT_ID`, or entered on the page.
 
-Requests come to the page while it is open, with what they ask; a touch and the Dabao do the rest.
+Apps reach the account while Tiffin is open in the browser, on any of its pages: what they ask waits at the top
+of the Ethereum PQ page, the app gets a count in the sidebar and the tab's title, and someone on another tab or
+window gets a notification. A touch and the Dabao do the rest. The page connects again after a reload, and
+asks the wallet it used then (without a prompt, if it still allows the site).
 
 - `eth_sendTransaction` and `wallet_sendCalls` (EIP-5792, a batch in one operation): sent as from the page's
-  Send, by the browser wallet. The app gets the bundle transaction's hash.
+  Send, by the browser wallet. The app gets the bundle transaction's hash. Several sends waiting from one app
+  on one chain can go together, in one operation with one touch ("All 2 in one"): if one fails, none happens.
 - `personal_sign` and `eth_signTypedData_v4`: the Dabao signs the account's `replaySafeHash` of the message's
   hash (EIP-712 in the account's domain), and the app checks it with the account's `isValidSignature`
   (EIP-1271). Before the account exists on the chain the signature comes with how to make it (ERC-6492),
@@ -67,8 +72,9 @@ Requests come to the page while it is open, with what they ask; a touch and the 
   `wallet_getCapabilities` and `wallet_getCallsStatus` are answered without asking.
 - A request for another chain switches the browser wallet to it first.
 
-Tested with WalletConnect's sample dapp (react-app.walletconnect.com, SDK 2.23) through the real relay: it
-connects, and the Dabao signs its `personal_sign` and sends its `eth_sendTransaction` (`e2e/walletconnect.spec.ts`).
+Tested on Sepolia with WalletConnect's sample dapp (react-app.walletconnect.com, SDK 2.23) through the real
+relay: it connects; the Dabao signs its `personal_sign`, which the dapp checks as valid with the account's
+contract; it sends its `eth_sendTransaction`, and two of them in one (`e2e/walletconnect.spec.ts`).
 
 ## The demo
 
@@ -81,7 +87,8 @@ An account only the Dabao's key can spend from, two sends the account's contract
 of the signature changed, which the verifier refuses. Contracts the chain lacks are deployed first, at the
 same addresses as from the web app. On a local chain, anvil's test account submits and funds; on another, the
 account of `ETHPQ_DEMO_KEY` does, and gets the sent ETH (0.0001 a send) unless `--to` says otherwise. On the
-board (2026-12-09, local chain): 510,076 gas for the send that creates the account, 339,130 for the next.
+board (2026-12-09): on a local chain 510,076 gas for the send that creates the account, 339,130 for the next;
+on Sepolia 1,007,295 and 555,928 (it charges calldata at a floor price), each signed in 1.8-2.9 s.
 
 ## How fast
 
