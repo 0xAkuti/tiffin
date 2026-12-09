@@ -11,6 +11,11 @@ xous-core branch `tiffin` (firmware). Dates are when the work landed; versions a
 - **Ethereum apps with the post-quantum account** (WalletConnect, written for the page without the SDK):
   apps' transactions, batches, messages and typed data, each signed by the Dabao after a touch; messages
   checked by the account (EIP-1271, ERC-6492 before it exists).
+- **On Sepolia itself**: the contracts are deployed there, and the demo, the page and an app over WalletConnect
+  were run on it with the board. The wallet is now paid back 96-103% (it submits at the operation's fees).
+- **A cleaner Ethereum PQ page**: the account and its balance first, Send and Apps apart. Apps are heard on
+  every page of the site, wait at the top of this one, and several sends from an app can go in one operation.
+- **Notifications** when the Dabao waits for a touch, or an app for an approval, while you look at another tab.
 - **`tools/ethpq-demo` on any chain** (`--rpc-url`), with those contracts.
 - **Post-quantum signing in less RAM** (ethpq 1.5.0): 172 KiB at most, not 192.
 
