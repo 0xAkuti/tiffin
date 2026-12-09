@@ -171,7 +171,8 @@ def run(chain, dev, key, a, local):
     deploy(chain)
     account = chain.call(factory, "getAddress(bytes32,address,uint256)(address)", key, NONE, 0)
     tip, max_fee = chain.fees()
-    pre_gas = 21_000 + 40 * 7_800  # about what the operation's calldata costs
+    # about what the operation's calldata costs the submitter: at most 64 gas a byte (Sepolia's floor price)
+    pre_gas = 21_000 + 64 * 7_800
     need = a.sends * (amount + (VERIFICATION_GAS + CALL_GAS + pre_gas) * max_fee)
     have = chain.balance(account)
     if have < need:
