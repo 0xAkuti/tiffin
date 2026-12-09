@@ -53,11 +53,50 @@ Frames (app id `io.github.0xakuti.tiffin.ssh`): op 1 → the public key (32) and
 identity (32); op 2 + data (up to 1900 bytes) → the Ed25519 signature (64), after a touch
 (30 s), then (app 1.2.0) how it was approved (0 a tap, 1 a hold that unlocked the app, 2 the
 open window) and the seconds left in the window (u16). Status 2 means no touch, 4 that another
-app is waiting for one, 5 refused on the device.
+app is waiting for one, 5 refused on the device. The post-quantum key (app 1.3, below): op 3 → its
+public key (1344) and the app's identity; op 4 + data → after a touch, how and seconds left as
+above, then the first 1242 bytes of the 2484-byte signature; op 5 + the first 32 bytes of it →
+the other 1242 (a frame holds at most 2048).
 
-The agent lists only that key, signs only for it, and refuses everything else (adding keys,
+The agent lists only the app's keys, signs only for them, and refuses everything else (adding keys,
 locking, extensions). It pins the app's identity at start, so another app claiming the same id
 can't sign in its place. Its socket is only the user's (`$XDG_RUNTIME_DIR`, mode 0600).
+
+## Post-quantum key
+
+Status: works on the board with OpenSSH 10.6p2 (2026-12-09): an `ssh` login to an sshd that
+takes only this key type, and a git signature `ssh-keygen -Y verify` calls good; no touch and a
+double tap refuse (`tests/cli/test_ssh_agent.py`, 11/11 with `TIFFIN_LIVE=1`, run in
+`docker/openssh.Dockerfile`).
+
+The SSH key app (1.3 and later) also holds an `ssh-mldsa44-ed25519` key: ML-DSA-44 (FIPS 204)
+and Ed25519 together, and a signature is good only if both halves are, so it holds as long as
+either does (draft-ietf-sshm-composite-sigs). OpenSSH 10.6 and later take it by default, as
+user and host keys; earlier releases don't know it (10.4 and 10.5 had an experimental
+`…@openssh.com` version that 10.6 doesn't take).
+
+```sh
+tiffin ssh-agent --key --pq >> ~/.ssh/authorized_keys   # on the server (OpenSSH 10.6 or later)
+eval "$(tiffin ssh-agent &)"                            # lists both keys
+ssh you@server                                          # touch to log in
+git config --global user.signingkey "key::$(tiffin ssh-agent --key --pq)"
+```
+
+The agent lists the Ed25519 key, then the post-quantum one. An `ssh` from before 10.6 skips the
+post-quantum key; a newer one offers both, and the server says which it takes before anything is
+signed, so there is still one touch per login. Keep the Ed25519 key in `authorized_keys` for
+servers and tools that don't know the new type.
+
+- **Keys.** Two seeds of their own, from the same key service agreement as the Ed25519 key
+  (HKDF infos `tiffin.ssh.mldsa44-ed25519.mldsa.v1` and `….ed25519.v1`), so the Ed25519 half is
+  a different key from the plain `ssh-ed25519` one. The same on every start; the recovery words
+  bring it back.
+- **Signatures.** 2484 bytes. Both halves sign the same 127 bytes: a fixed prefix and label and
+  the SHA-512 of the data. ML-DSA's randomness comes from the key service (hedged signing). The
+  library is tiffin-apps `libs/tiffin-ssh-pq` (RustCrypto `ml-dsa`), checked against the composite
+  test vector OpenSSH tests itself with.
+- **Where it works.** OpenSSH 10.6 or later at both ends. GitHub doesn't take the key type yet
+  (2026-12); Hugging Face does.
 
 ## What the files hold
 
@@ -79,6 +118,6 @@ another app can't use it, and restoring the same recovery words on another Dabao
   but not yet with OpenSSH.
 - `ed25519-sk` isn't supported: the security key app signs with P-256 only (the SSH key app's
   `ssh-ed25519` key is the alternative).
-- `tiffin ssh-agent` serves one Dabao and one key; it doesn't forward other keys (run it beside
+- `tiffin ssh-agent` serves one Dabao and its keys; it doesn't forward other keys (run it beside
   the usual agent, or point `IdentityAgent` at it per host).
 - The signature counter is always 0 (`docs/fido.md`); OpenSSH doesn't require it to grow.

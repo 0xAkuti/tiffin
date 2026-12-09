@@ -18,6 +18,9 @@ xous-core branch `tiffin` (firmware). Dates are when the work landed; versions a
 - **Notifications** when the Dabao waits for a touch, or an app for an approval, while you look at another tab.
 - **`tools/ethpq-demo` on any chain** (`--rpc-url`), with those contracts.
 - **Post-quantum signing in less RAM** (ethpq 1.5.0): 172 KiB at most, not 192.
+- **A post-quantum SSH key** (ssh 1.3.0): `ssh-mldsa44-ed25519` (ML-DSA-44 and Ed25519) beside the
+  Ed25519 key, for logins and git signatures with OpenSSH 10.6 and later; `tiffin ssh-agent` lists
+  both, `--key --pq` prints it.
 
 ## 2026-12-08
 
