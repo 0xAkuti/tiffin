@@ -93,7 +93,12 @@ def deploy(chain):
         if not chain.has_code(c["address"]):
             print(f"    deploying {c['name']} …", flush=True)
             chain.send(CONTRACTS["deployer"], CONTRACTS["salt"] + c["initCode"].removeprefix("0x"))
-            if not chain.has_code(c["address"]):
+            # a node behind the one with the receipt may not have the code yet
+            for _ in range(10):
+                if chain.has_code(c["address"]):
+                    break
+                time.sleep(1.5)
+            else:
                 sys.exit(f"{c['name']} isn't at {c['address']}")
 
 
@@ -181,16 +186,24 @@ def run(chain, dev, key, a, local):
     limits = "0x" + VERIFICATION_GAS.to_bytes(16, "big").hex() + CALL_GAS.to_bytes(16, "big").hex()
     fees = "0x" + tip.to_bytes(16, "big").hex() + max_fee.to_bytes(16, "big").hex()
 
-    def op(sig="0x", pre_gas=0):
-        nonce = chain.call(ep, "getNonce(address,uint192)(uint256)", account, 0)
-        deployed = chain.has_code(account)
-        init = "0x" if deployed else factory + chain.cast("calldata", "createAccount(bytes32,address,uint256)", key, NONE, "0")[2:]
-        return f"({account},{nonce},{init},{pay},{limits},{pre_gas},{fees},0x,{sig})", deployed
+    def state(after=None):
+        """The account's nonce and whether it exists, read once for each operation: the RPC may be several nodes,
+        some a block behind, so this waits until the nonce is past `after`, the last operation's."""
+        for _ in range(20):
+            nonce = int(chain.call(ep, "getNonce(address,uint192)(uint256)", account, 0))
+            if after is None or nonce > after:
+                return nonce, nonce > 0 or chain.has_code(account)
+            time.sleep(1.5)
+        sys.exit("    the chain doesn't show the last operation")
 
-    def pre_gas():
+    def op(nonce, deployed, sig="0x", pre_gas=0):
+        init = "0x" if deployed else factory + chain.cast("calldata", "createAccount(bytes32,address,uint256)", key, NONE, "0")[2:]
+        return f"({account},{nonce},{init},{pay},{limits},{pre_gas},{fees},0x,{sig})"
+
+    def pre_gas(nonce, deployed):
         """What the operation's calldata costs the submitter, which the EntryPoint doesn't measure: what this chain
         charges for it (with a floor price, as on Sepolia, that also covers some of what is measured)."""
-        o, deployed = op("0x00" + "ff" * 7740)
+        o = op(nonce, deployed, "0x00" + "ff" * 7740)
         data = chain.cast("calldata", f"handleOps({OP}[],address)", f"[{o}]", chain.me)
         tx = json.dumps({"from": chain.me, "to": chain.me, "data": data})
         charged = int(chain.cast("rpc", "--rpc-url", chain.rpc, "eth_estimateGas", tx).strip('"'), 16)
@@ -199,11 +212,12 @@ def run(chain, dev, key, a, local):
         measured = 130_000 + (0 if deployed else 200_000) + CALL_GAS
         return max(charged - measured, plain) + 25_000
 
+    nonce = None
     for i in range(a.sends):
-        _, deployed = op()
+        nonce, deployed = state(nonce)
         print(f"{3 + i}. Send {amount / 10**18:g} ETH{'' if deployed else ' (this also creates the account)'}")
-        pre = pre_gas()
-        digest = chain.call(ep, f"getUserOpHash({OP})(bytes32)", op(pre_gas=pre)[0])
+        pre = pre_gas(nonce, deployed)
+        digest = chain.call(ep, f"getUserOpHash({OP})(bytes32)", op(nonce, deployed, pre_gas=pre))
         if not a.software:
             print("    touch the Dabao …", flush=True)
         if a.press:
@@ -211,7 +225,7 @@ def run(chain, dev, key, a, local):
         sig = dev.sign(bytes.fromhex(digest[2:]), show)
         clear()
         print(f"    signed in {dev.ms / 1000:.1f} s: {len(sig)} bytes")
-        r = chain.send(ep, f"handleOps({OP}[],address)", f"[{op('0x00' + sig.hex(), pre)[0]}]", chain.me)
+        r = chain.send(ep, f"handleOps({OP}[],address)", f"[{op(nonce, deployed, '0x00' + sig.hex(), pre)}]", chain.me)
         event = next((log for log in r["logs"] if log["topics"][0] == OP_EVENT), None)
         if not event or int(event["data"][2 + 64:2 + 128], 16) != 1:
             sys.exit(f"    the chain didn't accept it: {chain.link(r['transactionHash'])}")
