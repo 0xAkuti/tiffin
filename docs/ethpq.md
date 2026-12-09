@@ -56,14 +56,16 @@ page's own Ed25519 key, x25519 and ChaCha20-Poly1305 envelopes, sessions (kept i
 requests, pings, events and disconnecting. The relay (relay.walletconnect.org) needs a project ID, free at
 walletconnect.com: built in with `VITE_WC_PROJECT_ID`, or entered on the page.
 
-Apps reach the account while Tiffin is open in the browser, on any of its pages: what they ask waits at the top
-of the Ethereum PQ page, the app gets a count in the sidebar and the tab's title, and someone on another tab or
-window gets a notification. A touch and the Dabao do the rest. The page connects again after a reload, and
+Apps reach the account while Tiffin is open in the browser, on any of its pages: what they ask opens in a
+sheet over whichever page is open, one at a time (closed, it waits; "N waiting" on the Ethereum PQ page opens
+it again), the app gets a count in the sidebar and the tab's title, and someone on another tab or window gets
+a notification. A touch and the Dabao do the rest. The page connects again after a reload, and
 asks the wallet it used then (without a prompt, if it still allows the site).
 
 - `eth_sendTransaction` and `wallet_sendCalls` (EIP-5792, a batch in one operation): sent as from the page's
   Send, by the browser wallet. The app gets the bundle transaction's hash. Several sends waiting from one app
-  on one chain can go together, in one operation with one touch ("All 2 in one"): if one fails, none happens.
+  on one chain show together and go in one operation with one touch ("Approve 2"): if one fails, none happens.
+  "One at a time" splits them.
 - `personal_sign` and `eth_signTypedData_v4`: the Dabao signs the account's `replaySafeHash` of the message's
   hash (EIP-712 in the account's domain), and the app checks it with the account's `isValidSignature`
   (EIP-1271). Before the account exists on the chain the signature comes with how to make it (ERC-6492),
