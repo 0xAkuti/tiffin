@@ -17,9 +17,23 @@ tiffin ethpq sign 0x<hash>      # touch the Dabao; a 7,740-byte signature
 
 The web app's Ethereum PQ page (tiffin-web) uses the key with a browser wallet such as MetaMask or Rabby, on
 whatever EVM chain the wallet is on; it suggests Sepolia. It shows the account's address and balance, adds
-funds from the wallet, and sends ETH: the Dabao signs the operation after a touch, the wallet submits it to
-the EntryPoint and pays the gas, and the account pays the wallet back. Only the Dabao's key can spend from
-the account; it has no elliptic-curve key.
+funds from the wallet, and sends ETH or calls contracts, several in one go if wanted: the Dabao signs the
+operation after a touch, the wallet submits it to the EntryPoint and pays the gas, and the account pays the
+wallet back. Only the Dabao's key can spend from the account; it has no elliptic-curve key.
+
+- **Contract calls.** For a contract verified on Sourcify (a proxy's implementation included) the page lists
+  its functions and takes their arguments; otherwise call data in hex. The page asks sourcify.dev about each
+  address typed in. Calls are tried on the chain before the touch (once the account exists), so one that
+  would fail is caught; in a batch none happens if one fails. The Dabao has no screen: the page is what shows
+  what is signed.
+- **Balance.** What operations set aside for gas and didn't use stays with the EntryPoint as the account's
+  deposit, and the next operation uses it first; the page counts it in the balance.
+- **Paying the wallet back.** The EntryPoint pays for the gas it measures; the operation's 7.7 KB of calldata
+  it doesn't, so the page asks the chain what it charges for it (with a floor price, as on Sepolia, that
+  also covers part of what is measured). Measured on the board: 98-102% of what the wallet paid, on a local
+  chain and on a Sepolia fork, except the first operation on Sepolia (79%: making the account costs 500,000
+  gas more there, which the EntryPoint doesn't count). On rollups the wallet also pays their L1 data fee,
+  which isn't paid back.
 
 - **Same addresses on every chain.** The contracts (EntryPoint v0.9, the leanSPHINCS verifier, the account
   factory, from PQAI-Accounts) are made through the usual CREATE2 deployer, so they, and the Dabao's account,
