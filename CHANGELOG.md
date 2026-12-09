@@ -8,6 +8,9 @@ xous-core branch `tiffin` (firmware). Dates are when the work landed; versions a
 - **A post-quantum account in the web app**: send ETH and call contracts (functions from Sourcify, several
   calls at once) from the Dabao's smart account on any EVM chain, with a browser wallet paying the gas and
   paid back at the chain's own prices (Sepolia by default). The contracts have the same addresses everywhere.
+- **Ethereum apps with the post-quantum account** (WalletConnect, written for the page without the SDK):
+  apps' transactions, batches, messages and typed data, each signed by the Dabao after a touch; messages
+  checked by the account (EIP-1271, ERC-6492 before it exists).
 - **`tools/ethpq-demo` on any chain** (`--rpc-url`), with those contracts.
 - **Post-quantum signing in less RAM** (ethpq 1.5.0): 172 KiB at most, not 192.
 
