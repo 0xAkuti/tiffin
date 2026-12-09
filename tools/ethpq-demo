@@ -184,7 +184,6 @@ def run(chain, dev, key, a, local):
 
     pay = chain.cast("calldata", "execute(address,uint256,bytes)", to, str(amount), "0x")
     limits = "0x" + VERIFICATION_GAS.to_bytes(16, "big").hex() + CALL_GAS.to_bytes(16, "big").hex()
-    fees = "0x" + tip.to_bytes(16, "big").hex() + max_fee.to_bytes(16, "big").hex()
 
     def state(after=None):
         """The account's nonce and whether it exists, read once for each operation: the RPC may be several nodes,
@@ -197,6 +196,7 @@ def run(chain, dev, key, a, local):
         sys.exit("    the chain doesn't show the last operation")
 
     def op(nonce, deployed, sig="0x", pre_gas=0):
+        fees = "0x" + tip.to_bytes(16, "big").hex() + max_fee.to_bytes(16, "big").hex()
         init = "0x" if deployed else factory + chain.cast("calldata", "createAccount(bytes32,address,uint256)", key, NONE, "0")[2:]
         return f"({account},{nonce},{init},{pay},{limits},{pre_gas},{fees},0x,{sig})"
 
@@ -215,6 +215,7 @@ def run(chain, dev, key, a, local):
     nonce = None
     for i in range(a.sends):
         nonce, deployed = state(nonce)
+        tip, max_fee = chain.fees()
         print(f"{3 + i}. Send {amount / 10**18:g} ETH{'' if deployed else ' (this also creates the account)'}")
         pre = pre_gas(nonce, deployed)
         digest = chain.call(ep, f"getUserOpHash({OP})(bytes32)", op(nonce, deployed, pre_gas=pre))
@@ -225,7 +226,9 @@ def run(chain, dev, key, a, local):
         sig = dev.sign(bytes.fromhex(digest[2:]), show)
         clear()
         print(f"    signed in {dev.ms / 1000:.1f} s: {len(sig)} bytes")
-        r = chain.send(ep, f"handleOps({OP}[],address)", f"[{op(nonce, deployed, '0x00' + sig.hex(), pre)}]", chain.me)
+        # at the operation's price, which the account pays back
+        r = chain.send(ep, f"handleOps({OP}[],address)", f"[{op(nonce, deployed, '0x00' + sig.hex(), pre)}]", chain.me,
+                       "--priority-gas-price", str(tip), "--gas-price", str(max_fee))
         event = next((log for log in r["logs"] if log["topics"][0] == OP_EVENT), None)
         if not event or int(event["data"][2 + 64:2 + 128], 16) != 1:
             sys.exit(f"    the chain didn't accept it: {chain.link(r['transactionHash'])}")
