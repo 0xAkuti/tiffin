@@ -93,8 +93,13 @@ servers and tools that don't know the new type.
   bring it back.
 - **Signatures.** 2484 bytes. Both halves sign the same 127 bytes: a fixed prefix and label and
   the SHA-512 of the data. ML-DSA's randomness comes from the key service (hedged signing). The
-  library is tiffin-apps `libs/tiffin-ssh-pq` (RustCrypto `ml-dsa`), checked against the composite
-  test vector OpenSSH tests itself with.
+  library is tiffin-apps `libs/tiffin-ssh-pq` (fips204), checked against the composite test
+  vector OpenSSH tests itself with. A signature takes about 2.5 s on the board, touch included.
+- **Memory.** ML-DSA needs much more stack than the app has: on the board, signing takes more
+  than 160 KiB. So the key is made from its seeds for each use, in a thread of its own (256 KiB
+  of stack, of which about 172 KiB are used) that ends afterwards. The app holds about 100 KiB
+  between signatures and 276 KiB at most; it declares 296K, against 124K before the
+  post-quantum key, so it may need another app stopped to start.
 - **Where it works.** OpenSSH 10.6 or later at both ends. GitHub doesn't take the key type yet
   (2026-12); Hugging Face does.
 
