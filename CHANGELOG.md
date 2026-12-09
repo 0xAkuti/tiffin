@@ -3,10 +3,14 @@
 Tiffin spans four repositories: this one (CLI, bridge, docs), `tiffin-sdk`, `tiffin-apps`, and
 xous-core branch `tiffin` (firmware). Dates are when the work landed; versions are the apps'.
 
+## 2026-12-09
+
+- **Post-quantum signing in less RAM** (ethpq 1.5.0): 172 KiB at most, not 192.
+
 ## 2026-12-08
 
 - **Post-quantum signatures in about 2 seconds** (ethpq 1.4.1): the app prepares half of the next 16 in its spare time.
-- **4.5 seconds unprepared**, 1.5 with the fast key (ethpq 1.3.0): three BIO cores hash
+- **4.5 seconds unprepared** (ethpq 1.3.0): three BIO cores hash
   along and do whole chains of hashes by themselves; one core reads both touch pads.
 - **Fix** (ethpq 1.3.0): a signature could end up in a request made while it was being checked.
 - **Fix**: a finger already on PB1 when a request comes no longer approves it. It must be let go first.
@@ -15,7 +19,6 @@ xous-core branch `tiffin` (firmware). Dates are when the work landed; versions a
 
 - **Post-quantum Ethereum** (ethpq 1.1.0): leanSPHINCS signatures (EIP-8141) in about 6 seconds,
   checked on a local chain by PQAI-Accounts' contract (`docs/ethpq.md`).
-- **A fast post-quantum key** (ethpq 1.2.0, `tiffin ethpq --fast`): about 2 seconds, 65,536 signatures.
 - **The SHA-3 engine**: firmware does Keccak for apps on the hash engine and the CPU at once; its DMA
   stays locked. Two BIO cores hash along.
 - **Fix**: an app with threads could hang after a restart or an update.
