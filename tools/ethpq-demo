@@ -171,9 +171,7 @@ def run(chain, dev, key, a, local):
     deploy(chain)
     account = chain.call(factory, "getAddress(bytes32,address,uint256)(address)", key, NONE, 0)
     tip, max_fee = chain.fees()
-    # about what the operation's calldata costs the submitter: at most 64 gas a byte (Sepolia's floor price)
-    pre_gas = 21_000 + 64 * 7_800
-    need = a.sends * (amount + (VERIFICATION_GAS + CALL_GAS + pre_gas) * max_fee)
+    need = a.sends * (amount + (VERIFICATION_GAS + CALL_GAS + 600_000) * max_fee)
     have = chain.balance(account)
     if have < need:
         chain.send(account, "--value", str(need - have))
@@ -183,16 +181,29 @@ def run(chain, dev, key, a, local):
     limits = "0x" + VERIFICATION_GAS.to_bytes(16, "big").hex() + CALL_GAS.to_bytes(16, "big").hex()
     fees = "0x" + tip.to_bytes(16, "big").hex() + max_fee.to_bytes(16, "big").hex()
 
-    def op(sig="0x"):
+    def op(sig="0x", pre_gas=0):
         nonce = chain.call(ep, "getNonce(address,uint192)(uint256)", account, 0)
         deployed = chain.has_code(account)
         init = "0x" if deployed else factory + chain.cast("calldata", "createAccount(bytes32,address,uint256)", key, NONE, "0")[2:]
         return f"({account},{nonce},{init},{pay},{limits},{pre_gas},{fees},0x,{sig})", deployed
 
+    def pre_gas():
+        """What the operation's calldata costs the submitter, which the EntryPoint doesn't measure: what this chain
+        charges for it (with a floor price, as on Sepolia, that also covers some of what is measured)."""
+        o, deployed = op("0x00" + "ff" * 7740)
+        data = chain.cast("calldata", f"handleOps({OP}[],address)", f"[{o}]", chain.me)
+        tx = json.dumps({"from": chain.me, "to": chain.me, "data": data})
+        charged = int(chain.cast("rpc", "--rpc-url", chain.rpc, "eth_estimateGas", tx).strip('"'), 16)
+        raw = bytes.fromhex(data[2:])
+        plain = 21_000 + sum(16 if b else 4 for b in raw)
+        measured = 130_000 + (0 if deployed else 200_000) + CALL_GAS
+        return max(charged - measured, plain) + 25_000
+
     for i in range(a.sends):
         _, deployed = op()
         print(f"{3 + i}. Send {amount / 10**18:g} ETH{'' if deployed else ' (this also creates the account)'}")
-        digest = chain.call(ep, f"getUserOpHash({OP})(bytes32)", op()[0])
+        pre = pre_gas()
+        digest = chain.call(ep, f"getUserOpHash({OP})(bytes32)", op(pre_gas=pre)[0])
         if not a.software:
             print("    touch the Dabao …", flush=True)
         if a.press:
@@ -200,7 +211,7 @@ def run(chain, dev, key, a, local):
         sig = dev.sign(bytes.fromhex(digest[2:]), show)
         clear()
         print(f"    signed in {dev.ms / 1000:.1f} s: {len(sig)} bytes")
-        r = chain.send(ep, f"handleOps({OP}[],address)", f"[{op('0x00' + sig.hex())[0]}]", chain.me)
+        r = chain.send(ep, f"handleOps({OP}[],address)", f"[{op('0x00' + sig.hex(), pre)[0]}]", chain.me)
         event = next((log for log in r["logs"] if log["topics"][0] == OP_EVENT), None)
         if not event or int(event["data"][2 + 64:2 + 128], 16) != 1:
             sys.exit(f"    the chain didn't accept it: {chain.link(r['transactionHash'])}")
