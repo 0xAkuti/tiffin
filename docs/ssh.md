@@ -93,13 +93,16 @@ servers and tools that don't know the new type.
   bring it back.
 - **Signatures.** 2484 bytes. Both halves sign the same 127 bytes: a fixed prefix and label and
   the SHA-512 of the data. ML-DSA's randomness comes from the key service (hedged signing). The
-  library is tiffin-apps `libs/tiffin-ssh-pq` (fips204), checked against the composite test
-  vector OpenSSH tests itself with. A signature takes about 2.5 s on the board, touch included.
-- **Memory.** ML-DSA needs much more stack than the app has: on the board, signing takes more
-  than 160 KiB. So the key is made from its seeds for each use, in a thread of its own (256 KiB
-  of stack, of which about 172 KiB are used) that ends afterwards. The app holds about 100 KiB
-  between signatures and 276 KiB at most; it declares 296K, against 124K before the
-  post-quantum key, so it may need another app stopped to start.
+  library is tiffin-apps `libs/tiffin-ssh-pq`, with an ML-DSA-44 of its own made for little
+  memory. It gives the same bytes as the NIST test vectors (100 keys and signatures) and the
+  fips204 crate, and passes the composite test vector OpenSSH tests itself with.
+- **Speed.** The key is made once, at the first use after a start (about 60 ms). A signature then
+  takes 30 to 70 ms on the device: about 17 ms of it is Ed25519, and each ML-DSA try about
+  4.5 ms (4.25 tries on average). Keccak is the RISC-V assembly the Ethereum PQ library uses; the
+  hash engine service made no difference for the short hashes ML-DSA does.
+- **Memory.** Signing runs in a thread of its own (128 KiB of stack, about 56 KiB used) that ends
+  afterwards; the key (about 4 KB) stays between signatures. The app holds about 100 KiB between
+  signatures and 144 KiB at most; it declares 160K, against 124K before the post-quantum key.
 - **Where it works.** OpenSSH 10.6 or later at both ends. GitHub doesn't take the key type yet
   (2026-12); Hugging Face does.
 

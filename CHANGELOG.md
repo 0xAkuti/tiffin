@@ -20,7 +20,8 @@ xous-core branch `tiffin` (firmware). Dates are when the work landed; versions a
 - **Post-quantum signing in less RAM** (ethpq 1.5.0): 172 KiB at most, not 192.
 - **A post-quantum SSH key** (ssh 1.3.0): `ssh-mldsa44-ed25519` (ML-DSA-44 and Ed25519) beside the
   Ed25519 key, for logins and git signatures with OpenSSH 10.6 and later; `tiffin ssh-agent` lists
-  both, `--key --pq` prints it.
+  both, `--key --pq` prints it, and the web app's SSH page shows it. Its own ML-DSA-44, made for little
+  memory: 160K of RAM, a signature in 30-70 ms on the device.
 
 ## 2026-12-08
 
