@@ -26,6 +26,16 @@ wallet back. Only the Dabao's key can spend from the account; it has no elliptic
   address typed in. Calls are tried on the chain before the touch (once the account exists), so one that
   would fail is caught; in a batch none happens if one fails. The Dabao has no screen: the page is what shows
   what is signed.
+- **Tokens.** The page lists the account's ERC-20 tokens on the wallet's chain with their balances: those
+  imported by address, those a transaction from the page moved to or from the account (read from its
+  Transfer events), and a few well-known ones the account holds (Sepolia: USDC, WETH, UNI). The list is kept
+  in the browser per chain. Send takes a token and an amount in its decimals. A contract call to a token
+  (`transfer`, `approve`, `transferFrom`) takes its amount in the token's units too, with ERC-20's functions
+  when the token isn't verified on Sourcify. Apps' token transfers and approvals show as "Send 5 USDC" or
+  "Let 0x… spend 5 USDC".
+- **Progress.** Sending, adding funds and what apps ask show their steps in the dialog they started from:
+  checked on the chain, touch, signature, the wallet's confirmation, the block. Closed while it runs, the
+  result comes as a notification.
 - **Balance.** What operations set aside for gas and didn't use stays with the EntryPoint as the account's
   deposit, and the next operation uses it first; the page counts it in the balance.
 - **Paying the wallet back.** The EntryPoint pays for the gas it measures; the operation's 7.7 KB of calldata
@@ -40,7 +50,11 @@ wallet back. Only the Dabao's key can spend from the account; it has no elliptic
   factory, from PQAI-Accounts) are made through the usual CREATE2 deployer, so they, and the Dabao's account,
   have the same address everywhere. A chain without them is set up once from the page: five transactions
   from the wallet (8.2 million gas on a local chain). `tools/ethpq-contracts` makes the list from a PQAI-Accounts build;
-  the contracts are GPL-3.0, and the list says where their source is.
+  the contracts are GPL-3.0, and the list says where their source is. On Sepolia all of them are verified on
+  Sourcify (2026-12-09, from PQAI-Accounts d4d93bc): the five, the SimpleSphincsAccount implementation and
+  the SenderCreator their constructors made, and the account at 0x37E4…b08A as a proxy to the implementation.
+  The build has no metadata hash, so it is a match rather than an exact match. FrameOps is Yul, which
+  `forge verify-contract` sends as Solidity, so it went through Sourcify's API with the compiler's own input.
 - **The wallet's account must be a plain one.** The EntryPoint takes operations only from an account
   without code, so one upgraded to a smart account (EIP-7702) can't submit them; the page says so.
 - The chain needs the CREATE2 deployer (nearly all have it) and the Cancun opcodes.
