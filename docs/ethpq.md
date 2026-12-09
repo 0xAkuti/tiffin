@@ -4,7 +4,7 @@ The `ethpq` app (tiffin-apps `apps/ethpq`, `io.github.0xakuti.tiffin.ethpq`) hol
 key and signs with it after a touch. leanSPHINCS is the hash-based scheme EIP-8141 (a draft) names for
 Ethereum accounts: nothing but Keccak-256, so nothing for a quantum computer to break. Today it
 works with smart accounts whose contract checks the signature, such as ethlabs-org/PQAI-Accounts'
-`SimpleSphincsAccount` (ERC-4337). For test networks: the scheme is a draft, the contract is an
+`SimpleSphincsAccount` (ERC-4337), on any EVM chain, from the command line or the [web app](#in-the-browser). For test networks: the scheme is a draft, the contract is an
 example, and there is no screen to show what is signed.
 
 ```sh
@@ -13,16 +13,37 @@ tiffin ethpq                    # the public key, 32 bytes
 tiffin ethpq sign 0x<hash>      # touch the Dabao; a 7,740-byte signature
 ```
 
+## In the browser
+
+The web app's Ethereum PQ page (tiffin-web) uses the key with a browser wallet such as MetaMask or Rabby, on
+whatever EVM chain the wallet is on; it suggests Sepolia. It shows the account's address and balance, adds
+funds from the wallet, and sends ETH: the Dabao signs the operation after a touch, the wallet submits it to
+the EntryPoint and pays the gas, and the account pays the wallet back. Only the Dabao's key can spend from
+the account; it has no elliptic-curve key.
+
+- **Same addresses on every chain.** The contracts (EntryPoint v0.9, the leanSPHINCS verifier, the account
+  factory, from PQAI-Accounts) are made through the usual CREATE2 deployer, so they, and the Dabao's account,
+  have the same address everywhere. A chain without them is set up once from the page: five transactions
+  from the wallet (8.2 million gas on a local chain). `tools/ethpq-contracts` makes the list from a PQAI-Accounts build;
+  the contracts are GPL-3.0, and the list says where their source is.
+- **The wallet's account must be a plain one.** The EntryPoint takes operations only from an account
+  without code, so one upgraded to a smart account (EIP-7702) can't submit them; the page says so.
+- The chain needs the CREATE2 deployer (nearly all have it) and the Cancun opcodes.
+- **Gas.** On Sepolia (2026-12-09, a local fork): 1,007,365 for the send that makes the account, 555,928 for
+  the next; most of it is the signature's 7.7 KB of calldata.
+
 ## The demo
 
 ```sh
-git clone --recursive https://github.com/ethlabs-org/PQAI-Accounts && (cd PQAI-Accounts && forge build)
-tools/ethpq-demo PQAI-Accounts            # needs Foundry
+tools/ethpq-demo                                   # a local chain (anvil); needs Foundry
+ETHPQ_DEMO_KEY=0x… tools/ethpq-demo --rpc-url https://ethereum-sepolia-rpc.publicnode.com
 ```
 
-On a local chain (anvil): an account only the Dabao's key can spend from, two sends the account's
-contract checks, and one with a bit of the signature changed, which it refuses. On the board
-(2026-12-07): 509,934 gas for the send that creates the account, 339,070 for the next.
+An account only the Dabao's key can spend from, two sends the account's contract checks, and one with a bit
+of the signature changed, which the verifier refuses. Contracts the chain lacks are deployed first, at the
+same addresses as from the web app. On a local chain, anvil's test account submits and funds; on another, the
+account of `ETHPQ_DEMO_KEY` does, and gets the sent ETH (0.0001 a send) unless `--to` says otherwise. On the
+board (2026-12-09, local chain): 510,076 gas for the send that creates the account, 339,130 for the next.
 
 ## How fast
 

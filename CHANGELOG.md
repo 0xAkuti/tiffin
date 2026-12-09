@@ -5,6 +5,9 @@ xous-core branch `tiffin` (firmware). Dates are when the work landed; versions a
 
 ## 2026-12-09
 
+- **A post-quantum account in the web app**: send ETH from the Dabao's smart account on any EVM chain,
+  with a browser wallet paying the gas (Sepolia by default). The contracts have the same addresses everywhere.
+- **`tools/ethpq-demo` on any chain** (`--rpc-url`), with those contracts.
 - **Post-quantum signing in less RAM** (ethpq 1.5.0): 172 KiB at most, not 192.
 
 ## 2026-12-08
