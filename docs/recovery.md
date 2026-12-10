@@ -35,12 +35,11 @@ without it doesn't count, so setup can run again.
 
 ## Shown once
 
-The device keeps only `HKDF-SHA256(ikm = entropy, salt = "tiffin.master.v1")`, never the words
-or their entropy. No command shows them again, and they can't be read back out of the chip:
-whoever takes the device and reads its memory gets the master (this device's keys) but not the
-words. If the same phrase also backs a crypto wallet, the wallet's keys aren't exposed either:
-they come from the phrase through a different derivation (BIP39's PBKDF2 seed), and the
-device's HKDF can't be reversed.
+The device keeps only the phrase's BIP39 seed (PBKDF2, no passphrase), never the words or their
+entropy; Tiffin's own keys come from it through `HKDF-SHA256(ikm = seed, salt = "tiffin.master.v2")`.
+No command shows the words again, and they can't be read back out of the chip. The seed is the
+wallet root, though: whoever takes the device and reads its memory gets every key the phrase
+makes, in any wallet.
 
 Generating takes two steps, so a lost reply never leaves a device whose words nobody saw:
 
@@ -53,6 +52,21 @@ Generating takes two steps, so a lost reply never leaves a device whose words no
 
 The CLI converts between words and entropy (the BIP39 English list, checked against its
 SHA-256 when loaded), so the device needs no word list. There is no BIP39 passphrase.
+
+## Checking your words
+
+```
+$ tiffin setup verify
+Type your recovery phrase (or the first four letters of each word). It isn't shown.
+Recovery phrase: 
+Touch the Dabao's touch pad to check your recovery phrase (touch PC1 to refuse) …
+✓ Your recovery phrase matches this Dabao
+```
+
+The phrase travels as an import does (sealed, signed by a paired computer, mode 3), the device
+makes its BIP39 seed and compares it with its own in constant time. It answers match or no match
+and changes nothing. Each check takes a touch, so a computer can't try phrases on its own: someone
+with most of the words on the paper still has to stand at the device for every guess.
 
 ## Who may set up, and how the words travel
 
@@ -72,13 +86,13 @@ SHA-256 when loaded), so the device needs no word list. There is no BIP39 passph
 
 | Manager op (router target `-`) | Request | Reply |
 | --- | --- | --- |
-| `0x1a` status | — | origin: 0 none, 2 generated, 3 imported, 4 no words |
+| `0x1a` status | — | origin: 0 none, 2 generated, 3 imported |
 | `0x1b` start | — | challenge (32), device one-time key (32) |
-| `0x1c` setup (touch) | mode (1 generate, 2 import, 3 no words), length, host key (32), sealed (48), signature (64) | generate: length, sealed entropy |
+| `0x1c` setup (touch) | mode (1 generate, 2 import, 3 verify), length, host key (32), sealed (48), signature (64) | generate: length, sealed entropy; verify: ok, or store answer 16 (not this device's phrase) |
 | `0x1d` confirm | proof (32) | — |
 | `0x1e` reset (touch) | signature (64) over `SHA-512("tiffin.reset.v1")` | — |
 
-Owner ops: 3 setup, 4 reset (`owner_message`, `docs/app-store.md`). Code: keystore `setup.rs`,
+Owner ops: 3 setup, 4 reset, 11 verify (signs the same parts as setup) (`owner_message`, `docs/app-store.md`). Code: keystore `setup.rs`,
 usb-bao1x `manager.rs` (touch: `fido.rs` `presence_wait_self`), CLI `tools/tiffin_cli/cli.py`
 (`setup`, `reset`), `tools/tiffinlib.py` (`SetupSession`), `tools/tiffin_cli/bip39.py`.
 

@@ -35,7 +35,7 @@ A source is a `.tfn` file, an https URL, `github:OWNER/REPO[@TAG][#APP]` (a GitH
 | `firmware [update [--from LIST\|FILE] [--build B] [--wait] \| start straight\|wait \| boot]` | the firmware's version and updates; whether the bootloader waits at every start; `boot`: start the firmware from a waiting bootloader (`firmware.md`) |
 | `sync [PKG...]` | set up this computer for the apps already on the device (also done by itself: below) |
 | `APP COMMAND ...`, `run APP_ID COMMAND ...` | an app's declared commands (`tiffin APP help`) |
-| `setup [status] [--new [--12] \| --import \| --no-words]` | the device's keys, once |
+| `setup [status \| verify] [--new [--12] \| --import]` | the device's keys, once; `verify` checks your recovery phrase (touch) |
 | `reset`, `backup FILE`, `restore FILE` | erase keys and app data; save and put back app data |
 | `doctor [--udev-rule]` | what this computer and the device need, with fixes |
 | `pair [--name NAME]`, `computers [rename\|unpair NAME\|KEY\|this]` | pair this computer under a name (a 2-second hold of PB1); list, rename or unpair paired computers |
