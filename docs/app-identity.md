@@ -228,7 +228,7 @@ A path is a curve and its steps. The curve says how keys are made from the seed
 | `ed25519` | SLIP-10 | Solana, Aptos, Sui, Stellar, NEAR, TON, Tezos tz1, Hedera, ... |
 | `nist256p1` | SLIP-10 | NEO, Flow, Tezos tz3, ... |
 
-Rules (libs/tiffin-manifest `wallet`, checked when a manifest is parsed, so in the key service,
+Rules (tiffin-manifest `wallet`, checked when a manifest is parsed, so in the key service,
 the app manager, the store and the host tools alike):
 
 - 2 to 6 steps. Never shorter: `m/44'` would give every coin's keys.

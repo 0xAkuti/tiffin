@@ -67,7 +67,7 @@ Kept as small commits on the `tiffin` branch of `../xous-core`, on top of the pi
 | `fix(kernel): allow create_process only from system processes on dabao` | Apps get `AccessDenied`; new processes would run code no signature covers. |
 | `feat(bao-probe): test process creation from an app` | `probe spawn-app`. Dev only. |
 | `fix(tools): place payloads on the page after the tags` | `XousArguments::write()` agreed with `finalize()` only while the tag header stayed under the first app's in-page offset; drops the `- 0x1000` workaround in `xous-create-detached-app`. Kernel and loader images unchanged. |
-| `feat(tools): add bao app manifests and signer` | `libs/tiffin-manifest`, `tiffin-sign-app`, `TfnA` tag, `xous-create-detached-app --manifest`. See `app-identity.md`. |
+| `feat(tools): add bao app manifests and signer` | `libs/tiffin-manifest` (since `tiffin-manifest` from crates.io), `tiffin-sign-app`, `TfnA` tag, `xous-create-detached-app --manifest`. See `app-identity.md`. |
 | `feat(xtask): sign detached apps that have a bao.app` | Signs with `$TIFFIN_DEV_KEY` (`tools/xous-build` mounts `.keys/`). |
 | `feat(loader): pass app pids and code hashes to the keystore` | `TIFFIN_APPS` in PID 3's environment; PID cross-check; apps header page reserved for PID 3. |
 | `feat(keystore-api): add bao identity wire format` | `TiffinWhoAmI` (8192) and its page layout. |
