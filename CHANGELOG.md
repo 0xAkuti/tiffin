@@ -5,13 +5,17 @@ xous-core branch `tiffin` (firmware). Dates are when the work landed; versions a
 
 ## 2026-12-10
 
-- **Wallet paths for any app** (firmware 2026.12.10, SDK): an app names up to three branches of the
-  recovery phrase in its manifest (`wallets = ["m/84'/0'"]`: a coin's accounts, or one account), signed
-  with the rest, and gets their keys with `app.wallet_path`. Every step hardened, never shorter than
-  purpose and coin; BIP32 on secp256k1 (Bitcoin, Ethereum, Nostr, ...). The CLI, TUI and web install
-  screens show each as the coin it is (`Bitcoin accounts (SegWit)`, `Ethereum account 1`), marked
-  sensitive, with the path; unknown coin types are flagged. `wallet-eth` and `wallet-nostr` are
-  shorthands for `m/44'/60'` and `m/44'/1237'`, and apps built before keep working.
+- **Wallet paths for any app and chain** (firmware 2026.12.10, SDK): an app names up to eight branches of
+  the recovery phrase in its manifest, signed with the rest, on secp256k1 (BIP32: Bitcoin, Ethereum, Nostr,
+  ...), ed25519 (SLIP-10: Solana, Aptos, Sui, Stellar, NEAR, ...) or P-256 (SLIP-10: NEO, Flow, ...):
+  `wallets = ["m/84'/0'", "ed25519:m/44'/501'"]`, and gets their keys with `app.wallet_node(curve, path)`.
+  Any purpose and coin, 2 to 6 steps, every one hardened: new chains and standards need no firmware.
+  The CLI, TUI and web install screens name each path from one list of coins and purposes
+  (`Bitcoin accounts (SegWit)`, `Solana accounts`, `Derived seeds`), marked sensitive, with the path;
+  paths not on it are flagged.
+- **One manifest format** (format 3, 464 bytes, always with the wallet paths). The `wallet-eth` and
+  `wallet-nostr` permissions are gone (eth and nostr name `m/44'/60'` and `m/44'/1237'`); apps built
+  before are refused and are rebuilt, and the store starts empty once (store format 6), keys and data kept.
 
 ## 2026-12-09
 
