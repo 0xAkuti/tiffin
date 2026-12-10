@@ -56,9 +56,10 @@ NOTES_CLI = {
 
 def make_package(path, dev, app_id="com.example.hello", version="1.0.0", perms=3, code=b"code", tamper=None,
                  ram=256 * 1024, cli=None, adapter=None, title="Hello", screen=None, fmt=3, developer=None,
-                 wallets=(), area_len=224):
+                 wallets=(), area_len=224, page=None):
     """A package like `cargo tiffin build` writes (format 3; the image is not a real program).
-    `wallets`: [(curve, [indexes])], curve 1 secp256k1, 2 ed25519, 3 nist256p1."""
+    `wallets`: [(curve, [indexes])], curve 1 secp256k1, 2 ed25519, 3 nist256p1. `page`: page.html;
+    tamper "page" changes it after signing, "no-page" leaves it out."""
     major, minor, patch = map(int, version.split("."))
     app_version = major * 1_000_000 + minor * 1000 + patch
     image = b"TFNI" + struct.pack("<II", 0x10000, 0) + code
@@ -76,6 +77,8 @@ def make_package(path, dev, app_id="com.example.hello", version="1.0.0", perms=3
     for k, v in (("cli", cli), ("adapter", adapter), ("screen", screen), ("developer", developer)):
         if v is not None:
             host[k] = v
+    if page is not None:
+        host["page"] = {"sha512": hashlib.sha512(page).hexdigest(), "bytes": len(page)}
     host_json = json.dumps(host).encode()
     host_sig = dev.sign(b"tiffin.host.v1\0" + identity + struct.pack("<I", app_version) + hashlib.sha512(host_json).digest())
     elf = b"\x7fELF fake"
@@ -87,10 +90,14 @@ def make_package(path, dev, app_id="com.example.hello", version="1.0.0", perms=3
         image = image[:-1] + b"X"
     if tamper == "host":
         host_json = host_json.replace(b"a test app", b"a nice app")
+    if tamper == "page":
+        page = page.replace(b"hello", b"hullo")
     with zipfile.ZipFile(path, "w") as z:
         for n, d in (("tiffin-package.json", meta), ("manifest.bin", man), ("app.img", image), ("app.elf", elf),
                      ("host.json", host_json), ("host.sig", host_sig), ("package.sig", sig)):
             z.writestr(n, d)
+        if page is not None and tamper != "no-page":
+            z.writestr("page.html", page)
     return path
 
 
@@ -159,6 +166,13 @@ class CliTest(unittest.TestCase):
         self.assertIn("Checked    signed by its developer", out)
         for t in ("meta", "image"):
             bad = make_package(self.tmp / f"bad-{t}.tfn", self.dev, tamper=t)
+            self.assertIn("don't install it", self.tiffin("info", str(bad), ok=False))
+
+    def test_page_must_be_the_one_host_json_names(self):
+        page = b"<!doctype html><p>hello</p>"
+        self.assertIn("Checked    signed by its developer", self.tiffin("info", str(make_package(self.tmp / "p.tfn", self.dev, page=page))))
+        for t in ("page", "no-page"):
+            bad = make_package(self.tmp / f"bad-{t}.tfn", self.dev, page=page, tamper=t)
             self.assertIn("don't install it", self.tiffin("info", str(bad), ok=False))
 
     def test_ram_declared_in_the_manifest(self):

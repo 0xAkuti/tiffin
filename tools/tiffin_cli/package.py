@@ -22,6 +22,7 @@ ADAPTERS = {
 }
 
 MAX_PACKAGE = 8 * 1024 * 1024
+MAX_PAGE = 512 * 1024  # page.html, the app's page in the web app (docs/app-pages.md)
 FORMAT = 3
 PACKAGE_DOMAIN = b"tiffin.package.v3\0"
 HOST_DOMAIN = b"tiffin.host.v1\0"
@@ -144,6 +145,12 @@ def check_host(host):
         raise PackageError("host.json: bad developer name")
     if host.get("adapter") not in (None, *ADAPTERS):
         raise PackageError(f"host.json: an adapter this CLI doesn't know ({host.get('adapter')!r})")
+    page = host.get("page")
+    if page is not None and not (
+            isinstance(page, dict) and set(page) == {"sha512", "bytes"}
+            and isinstance(page["sha512"], str) and re.fullmatch(r"[0-9a-f]{128}", page["sha512"])
+            and type(page["bytes"]) is int and 1 <= page["bytes"] <= MAX_PAGE):
+        raise PackageError("host.json: bad page")
     ht = host.get("host_tool")
     if ht is not None and not (isinstance(ht, dict) and isinstance(ht.get("name"), str)):
         raise PackageError("host.json: bad host_tool")
@@ -175,6 +182,7 @@ class Package:
                 self.meta_json, self.manifest_bytes = read("tiffin-package.json"), read("manifest.bin")
                 self.image, self.elf = read("app.img"), read("app.elf")
                 self.host_json, self.host_sig, self.signature = read("host.json"), read("host.sig"), read("package.sig")
+                self.page = read("page.html") if "page.html" in z.namelist() else None
             self.meta = json.loads(self.meta_json)
             self.host = json.loads(self.host_json)
         except (OSError, KeyError, zipfile.BadZipFile, ValueError) as e:
@@ -229,6 +237,12 @@ class Package:
         if len(self.host_part()) > tiffinlib.MAX_HOST_PART:
             raise PackageError("its host part is too large")
         check_host(self.host)
+        named = self.host.get("page")
+        if (named is None) != (self.page is None):
+            raise PackageError("host.json names a page, but there is no page.html" if named
+                               else "page.html, but host.json names no page")
+        if named and (len(self.page) != named["bytes"] or hashlib.sha512(self.page).hexdigest() != named["sha512"]):
+            raise PackageError("page.html is not the page host.json names")
         return []
 
     @property
