@@ -56,7 +56,7 @@ NOTES_CLI = {
 
 def make_package(path, dev, app_id="com.example.hello", version="1.0.0", perms=3, code=b"code", tamper=None,
                  ram=256 * 1024, cli=None, adapter=None, title="Hello", screen=None, fmt=3, developer=None,
-                 wallets=(), area_len=224, page=None):
+                 wallets=(), area_len=224, page=None, page_url=None):
     """A package like `cargo tiffin build` writes (format 3; the image is not a real program).
     `wallets`: [(curve, [indexes])], curve 1 secp256k1, 2 ed25519, 3 nist256p1. `page`: page.html;
     tamper "page" changes it after signing, "no-page" leaves it out."""
@@ -79,6 +79,8 @@ def make_package(path, dev, app_id="com.example.hello", version="1.0.0", perms=3
             host[k] = v
     if page is not None:
         host["page"] = {"sha512": hashlib.sha512(page).hexdigest(), "bytes": len(page)}
+        if page_url is not None:
+            host["page"]["url"] = page_url
     host_json = json.dumps(host).encode()
     host_sig = dev.sign(b"tiffin.host.v1\0" + identity + struct.pack("<I", app_version) + hashlib.sha512(host_json).digest())
     elf = b"\x7fELF fake"
@@ -173,6 +175,11 @@ class CliTest(unittest.TestCase):
         self.assertIn("Checked    signed by its developer", self.tiffin("info", str(make_package(self.tmp / "p.tfn", self.dev, page=page))))
         for t in ("page", "no-page"):
             bad = make_package(self.tmp / f"bad-{t}.tfn", self.dev, page=page, tamper=t)
+            self.assertIn("don't install it", self.tiffin("info", str(bad), ok=False))
+        for url in ("https://raw.githubusercontent.com/o/r/v1/page.html", "ipfs://bafkreiabc"):
+            self.tiffin("info", str(make_package(self.tmp / "u.tfn", self.dev, page=page, page_url=url)))
+        for url in ("http://example.com/page.html", "ipfs://", "file:///etc/passwd"):
+            bad = make_package(self.tmp / "bad-url.tfn", self.dev, page=page, page_url=url)
             self.assertIn("don't install it", self.tiffin("info", str(bad), ok=False))
 
     def test_ram_declared_in_the_manifest(self):

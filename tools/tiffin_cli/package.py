@@ -134,6 +134,17 @@ def open_host_part(blob, dev_pubkey, identity, app_version):
     return host
 
 
+def page_url_ok(u):
+    """Whether `u` can be a page's link: https://… or ipfs://CID[/path], up to 300 characters."""
+    if not isinstance(u, str) or len(u) > 300 or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in u):
+        return False
+    for scheme in ("https://", "ipfs://"):
+        if u.startswith(scheme):
+            rest = u[len(scheme):]
+            return bool(rest) and not rest.startswith("/")
+    return False
+
+
 def check_host(host):
     """Raises PackageError unless `host` is a well-formed host.json."""
     if not isinstance(host, dict) or not isinstance(host.get("title"), str) or not host["title"].strip():
@@ -147,9 +158,10 @@ def check_host(host):
         raise PackageError(f"host.json: an adapter this CLI doesn't know ({host.get('adapter')!r})")
     page = host.get("page")
     if page is not None and not (
-            isinstance(page, dict) and set(page) == {"sha512", "bytes"}
+            isinstance(page, dict) and {"sha512", "bytes"} <= set(page) <= {"sha512", "bytes", "url"}
             and isinstance(page["sha512"], str) and re.fullmatch(r"[0-9a-f]{128}", page["sha512"])
-            and type(page["bytes"]) is int and 1 <= page["bytes"] <= MAX_PAGE):
+            and type(page["bytes"]) is int and 1 <= page["bytes"] <= MAX_PAGE
+            and ("url" not in page or page_url_ok(page["url"]))):
         raise PackageError("host.json: bad page")
     ht = host.get("host_tool")
     if ht is not None and not (isinstance(ht, dict) and isinstance(ht.get("name"), str)):
