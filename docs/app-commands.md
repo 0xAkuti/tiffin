@@ -13,6 +13,7 @@ In most cases this runs no code from the app's developer on the computer.
 | --- | --- | --- |
 | **Commands** (`cli`) | `tiffin NAME COMMAND ...`, run by the tiffin CLI from the declaration; no program to download | TOTP: `tiffin totp add/code/list/remove` |
 | **An adapter** (`adapter`) | a standard integration built into the tiffin CLI, checked at install and by `tiffin doctor` | age: `age-plugin`; fido: `browser` |
+| **A page** (`page`) | the app's own page in the web app, in a sandboxed frame that reaches only its app (`docs/app-pages.md`) | Dice, Blackjack, Passwords |
 | **A host tool** (`host-tool`, as before) | a hint where to get a program of the developer's own; never run by the CLI | an app with its own GUI |
 
 ## Commands

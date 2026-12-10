@@ -24,7 +24,7 @@ tiffin blackjack chips      # 104 chips after 4 hands
 ```
 
 Play both in the web app: **Apps → Dice**, **Apps → Blackjack**. The pages check every
-signature and every deck themselves (`tiffin-web/src/lib/tiffin/games.ts`), and say so. The
+signature and every deck themselves (each app's `page.html` in tiffin-apps, `docs/app-pages.md`), and say so. The
 logic is in tiffin-apps `libs/tiffin-fair`, with host tests for both games.
 
 ## Why a roll can't be faked

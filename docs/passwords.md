@@ -25,7 +25,7 @@ tiffin pass gen 24                      # a password, not kept
 ```
 
 In the web app: **Apps → Passwords**. Each login has **show** and **copy** (both after a touch)
-and **Remove** in its menu. **New login** makes the password on the Dabao, or keeps your own.
+and **Remove**. **New login** makes the password on the Dabao, or keeps your own.
 
 A 2-second hold of PB1 when asked unlocks the app for 5 minutes: the passwords shown in that
 time need no touch (`touch.md`). Removing always needs a touch.
