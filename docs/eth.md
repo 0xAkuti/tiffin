@@ -46,7 +46,7 @@ On Linux the browser and `cast` need access to the device: Ledger's udev rules (
 ## Keys
 
 The recovery phrase's own Ethereum accounts (app 2.0 and later): the key service gives the app the
-branch `m/44'/60'` of the phrase's BIP39 seed (permission `wallet-eth`, `app-identity.md`), and
+branch `m/44'/60'` of the phrase's BIP39 seed (permission `wallet-eth`, `app-identity.md`, "Wallet paths"), and
 the app derives the path the wallet asks for below it, up to 10 steps. Paths outside the branch
 are refused. So the addresses are the ones any wallet makes from the same phrase, and the
 branch stays in the app's memory.
