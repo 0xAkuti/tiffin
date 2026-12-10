@@ -2,13 +2,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """Bundles a firmware build for installing from the web app or `tiffin firmware` (docs/firmware.md).
 
-  tools/firmware-release default|ledger [XOUS_TARGET_DIR] [--out DIR]
+  tools/firmware-release default|ledger [XOUS_TARGET_DIR] [--out DIR] [--replace]
 
 Concatenates loader.uf2, xous.uf2 and apps.uf2 of a `tools/xous-build` run (UF2 allows it) into
 DIR/tiffin-dabao-VERSION[-ledger].uf2, checks every block as the bridge does, and adds the release
 (version, build, file, size, SHA-256) to DIR/index.json. The version is the firmware's own
-(usb-bao1x `FIRMWARE_VERSION`). Build the firmware with `--feature usb-bao1x/ledger-compat` for
-`ledger`, without it for `default`; DIR defaults to dist/firmware.
+(usb-bao1x `FIRMWARE_VERSION`, `YYYY.MM.DD.N`). A version already listed with other bytes is
+refused: bump N (`--replace` overwrites it, for a build nobody has yet). Build the firmware with
+`--feature usb-bao1x/ledger-compat` for `ledger`, without it for `default`; DIR defaults to
+dist/firmware.
 """
 import hashlib
 import json
@@ -33,8 +35,16 @@ def check(data):
             sys.exit(f"block {i // 512} isn't for the Dabao's firmware area")
 
 
+def version_key(v):
+    """`2026.12.03.10` after `2026.12.03.9`, and after `2026.12.03`."""
+    return tuple(int(x) for x in v.split("."))
+
+
 def main():
     args = sys.argv[1:]
+    replace = "--replace" in args
+    if replace:
+        args.remove("--replace")
     out = os.path.join(ROOT, "dist", "firmware")
     if "--out" in args:
         i = args.index("--out")
@@ -46,22 +56,28 @@ def main():
     target = args[1] if len(args) > 1 else os.path.join(XOUS, "target", "riscv32imac-unknown-xous-elf", "release")
     src = open(os.path.join(XOUS, "services", "usb-bao1x", "src", "manager.rs")).read()
     version = re.search(r'FIRMWARE_VERSION: &str = "([0-9.]+)"', src).group(1)
+    if not re.fullmatch(r"\d{4}\.\d{2}\.\d{2}\.[1-9]\d*", version):
+        sys.exit(f"FIRMWARE_VERSION {version} isn't YYYY.MM.DD.N")
     data = b"".join(open(os.path.join(target, f), "rb").read() for f in ("loader.uf2", "xous.uf2", "apps.uf2"))
     check(data)
+    sha = hashlib.sha256(data).hexdigest()
+    path = os.path.join(out, "index.json")
+    index = json.load(open(path)) if os.path.exists(path) else {"format": 1, "releases": []}
+    same = [r for r in index["releases"] if (r["version"], r["build"]) == (version, build)]
+    if same and same[0]["sha256"] != sha and not replace:
+        sys.exit(f"{version} ({build}) is already released with other bytes: bump the build number in "
+                 "FIRMWARE_VERSION (usb-bao1x manager.rs)")
     os.makedirs(out, exist_ok=True)
     name = f"tiffin-dabao-{version}{'-ledger' if build == 'ledger' else ''}.uf2"
     with open(os.path.join(out, name), "wb") as fh:
         fh.write(data)
-    path = os.path.join(out, "index.json")
-    index = json.load(open(path)) if os.path.exists(path) else {"format": 1, "releases": []}
     index["releases"] = [r for r in index["releases"] if (r["version"], r["build"]) != (version, build)]
-    index["releases"].append({"version": version, "build": build, "file": name, "size": len(data),
-                              "sha256": hashlib.sha256(data).hexdigest()})
-    index["releases"].sort(key=lambda r: (r["version"], r["build"]), reverse=True)
+    index["releases"].append({"version": version, "build": build, "file": name, "size": len(data), "sha256": sha})
+    index["releases"].sort(key=lambda r: (version_key(r["version"]), r["build"]), reverse=True)
     with open(path, "w") as fh:
         json.dump(index, fh, indent=1)
         fh.write("\n")
-    print(f"{name}: {len(data) // 512} blocks, sha256 {hashlib.sha256(data).hexdigest()}")
+    print(f"{name}: {len(data) // 512} blocks, sha256 {sha}")
 
 
 if __name__ == "__main__":

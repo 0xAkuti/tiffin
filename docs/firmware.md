@@ -54,7 +54,7 @@ Changing it while Tiffin runs: manager op `0x2c` with mode 0 (no wait) or 1 (wai
 paired computer (`… ‖ 10 ‖ challenge ‖ SHA-512("tiffin.boot.v1" ‖ mode)`) after a 2-second hold;
 the key service turns only this counter (keystore op `BOOT`), never the others. Op `0x2c` alone
 answers whether the bootloader waits; the app list says it too (`- bootwait 0|1`), with the
-firmware's version and build (`- firmware 2026.12.03 ledger`).
+firmware's version and build (`- firmware 2026.12.10.1 ledger`).
 
 The bridge's board keeps waiting: the bridge reflashes it by restarting it into the bootloader.
 
@@ -64,7 +64,11 @@ The bridge's board keeps waiting: the bridge reflashes it by restarting it into 
 services, built-in apps) into `dist/firmware/tiffin-dabao-VERSION[-ledger].uf2` and lists it in
 `dist/firmware/index.json` (format 1: version, build, file, size, SHA-256). `tiffin-web`'s
 `npm run firmware` puts the list and files next to the site. The version is the firmware's own
-(usb-bao1x `FIRMWARE_VERSION`, a date).
+(usb-bao1x `FIRMWARE_VERSION`): `YYYY.MM.DD.N`, the date and that day's build number from 1,
+compared part by part (`2026.12.10.10` is after `2026.12.10.9`, and every `.N` after the bare dates
+of older releases). Bump N for every build that behaves differently, even on the same day: the CLI
+and the web app decide what a Dabao can do from it. The firmware won't compile with a version of
+another form, and `firmware-release` refuses a version already listed with other bytes.
 
 To publish, make a GitHub release on `0xAkuti/tiffin` tagged `firmware-VERSION` with the UF2
 files and an `index.json` listing only them. The site's `pages` workflow mirrors the newest
