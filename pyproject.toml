@@ -30,4 +30,4 @@ packages = ["tiffin_cli", "tiffin_cli.tui"]
 py-modules = ["tiffinlib"]
 
 [tool.setuptools.package-data]
-tiffin_cli = ["bip39-english.txt"]
+tiffin_cli = ["bip39-english.txt", "wallet-paths.json"]

@@ -339,21 +339,20 @@ WHY = {"exited": "exited", "crashed": "crashed", "out-of-ram": "ran out of RAM",
 
 # --- manifests (libs/tiffin-manifest) ---
 
-MANIFEST_LEN = 240
-# format 3: format 2, then three wallet path slots of 16 bytes (libs/tiffin-manifest `wallet`)
-MANIFEST_LEN_WALLETS = 288
-WALLET_SLOTS, WALLET_SLOT = 3, 16
-WALLET_PURPOSES = (44, 48, 49, 84, 86)
-# format 2's wallet permissions as the paths they give
-LEGACY_WALLETS = {64: (44, 60), 128: (44, 1237)}
+# format 3, the only one: the fields, the signature, then eight wallet path slots of 28 bytes
+# (libs/tiffin-manifest `wallet`)
+MANIFEST_FIELDS = 240
+WALLET_SLOTS, WALLET_SLOT, WALLET_DEPTH = 8, 28, 6
+MANIFEST_LEN = MANIFEST_FIELDS + WALLET_SLOTS * WALLET_SLOT
+MANIFEST_FORMAT = 3
+CURVES = {1: "secp256k1", 2: "ed25519", 3: "nist256p1"}
 PERMS = [("keys", 1), ("usb-frames", 2), ("user-presence", 4), ("fido", 8), ("storage", 16), ("ledger-hid", 32),
-         ("wallet-eth", 64), ("wallet-nostr", 128), ("host-console", 1 << 8), ("reset", 1 << 9), ("keystore-admin", 1 << 10),
-         ("io", 1 << 11)]
+         ("host-console", 1 << 8), ("reset", 1 << 9), ("keystore-admin", 1 << 10), ("io", 1 << 11)]
 # what each permission lets an app do, for people deciding whether to install it (the web app's
 # manifest.ts has the same words): a short title and a line under it
 PERM_TITLE = {
     "keys": "Own keys", "usb-frames": "Computer access", "user-presence": "Touch approval", "fido": "Security key",
-    "storage": "Storage", "ledger-hid": "Wallet connection", "wallet-eth": "Ethereum accounts", "wallet-nostr": "Nostr identity",
+    "storage": "Storage", "ledger-hid": "Wallet connection",
     "host-console": "Console", "reset": "Restart", "keystore-admin": "All keys", "io": "Pins",
 }
 PERM_HELP = {
@@ -363,15 +362,13 @@ PERM_HELP = {
     "fido": "Signs you in to websites with passkeys",
     "storage": "Keeps data on the Dabao, sealed so only it can read it",
     "ledger-hid": "Wallet apps and websites can use it as a hardware wallet",
-    "wallet-eth": "Uses the Ethereum accounts of your recovery phrase",
-    "wallet-nostr": "Uses the Nostr key of your recovery phrase",
     "host-console": "Uses the Dabao's console (built-in apps only)",
     "reset": "Can restart the Dabao (built-in apps only)",
     "keystore-admin": "Raw access to the Dabao's keys (built-in apps only)",
     "io": "Uses the Dabao's pins and BIO cores (built-in apps only)",
 }
-# worth a second look: they reach money or every key
-SENSITIVE_PERMS = {"wallet-eth", "keystore-admin"}
+# worth a second look: they reach every key (wallet paths are marked too)
+SENSITIVE_PERMS = {"keystore-admin"}
 
 
 def perm_line(name):
@@ -379,32 +376,45 @@ def perm_line(name):
     return ("! " if name in SENSITIVE_PERMS else "") + f"{PERM_TITLE.get(name, name)}: {PERM_HELP.get(name, 'unknown')}"
 
 
-# SLIP-44 coin types whose wallets use BIP32 on secp256k1, as a wallet path does: (name, what an
-# app gets). Other coins (Solana, Cardano, ...) show as unknown. tiffin-package `COINS` and the
-# web app's manifest.ts have the same list.
-COINS = {0: ("Bitcoin", "accounts"), 1: ("Test network", "accounts"), 2: ("Litecoin", "accounts"),
-         3: ("Dogecoin", "accounts"), 5: ("Dash", "accounts"), 60: ("Ethereum", "accounts"),
-         61: ("Ethereum Classic", "accounts"), 118: ("Cosmos", "accounts"), 133: ("Zcash", "accounts"),
-         144: ("XRP", "accounts"), 145: ("Bitcoin Cash", "accounts"), 195: ("Tron", "accounts"),
-         1237: ("Nostr", "identity")}
-PURPOSE_KIND = {48: " (multisig)", 49: " (nested SegWit)", 84: " (SegWit)", 86: " (Taproot)"}
+# Names for wallet paths: purposes and coins per curve. The same file is tiffin-package's
+# `wallet-paths.json` and the web app's.
+_WALLET_NAMES = None
+
+
+def wallet_names():
+    global _WALLET_NAMES
+    if _WALLET_NAMES is None:
+        import json
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "tiffin_cli", "wallet-paths.json")) as f:
+            _WALLET_NAMES = json.load(f)
+    return _WALLET_NAMES
 
 
 def wallet_path_str(w):
-    """`m/84'/0'` for a wallet path {purpose, coin, account}."""
-    ix = [w["purpose"], w["coin"]] + ([w["account"]] if w["account"] is not None else [])
-    return "m/" + "/".join(f"{i}'" for i in ix)
+    """`m/84'/0'`, `ed25519:m/44'/501'` for a wallet path {curve, path}."""
+    curve = "" if w["curve"] == "secp256k1" else w["curve"] + ":"
+    return curve + "m/" + "/".join(f"{i}'" for i in w["path"])
 
 
 def wallet_help(w):
     """(title, line) for a wallet path, as tiffin-package `wallet_help`."""
-    name, noun = COINS.get(w["coin"], (f"Coin {w['coin']}", "keys"))
-    kind = PURPOSE_KIND.get(w["purpose"], "")
-    whole = {60: ", on every EVM chain", 1: ", on every coin's test network"}.get(
-        w["coin"], "" if w["coin"] in COINS else ", a coin type Tiffin doesn't know")
-    if w["account"] is None:
-        return f"{name} {noun}", f"Uses the {name} {noun}{kind} of your recovery phrase{whole}"
-    return f"{name} account {w['account']}", f"Uses {name} account {w['account']}{kind} of your recovery phrase{whole}"
+    names, ix = wallet_names(), w["path"]
+    p = next((p for p in names["purposes"] if p["purpose"] == ix[0]), None)
+    if p is None:
+        return f"Keys at {wallet_path_str(w)}", "Uses keys of your recovery phrase at a path Tiffin doesn't know"
+    if not p.get("coins"):
+        return p["title"], p["line"]
+    c = next((c for c in names["coins"] if c["curve"] == w["curve"] and c["coin"] == ix[1]), None)
+    if c is not None:
+        name, noun = c["name"], c.get("noun") or p.get("noun") or "accounts"
+        note = f", {c['note']}" if c.get("note") else ""
+    else:
+        name, noun = f"Coin {ix[1]}", "keys"
+        note = ", a coin Tiffin doesn't know" + ("" if w["curve"] == "secp256k1" else f" ({w['curve']})")
+    kind = f" ({p['kind']})" if p.get("kind") else ""
+    if len(ix) == 2:
+        return f"{name} {noun}", f"Uses the {name} {noun}{kind} of your recovery phrase{note}"
+    return f"{name} account {ix[2]}", f"Uses {name} account {ix[2]}{kind} of your recovery phrase{note}"
 
 
 def wallet_line(w):
@@ -414,10 +424,8 @@ def wallet_line(w):
 
 
 def access_lines(perms, wallets):
-    """What an app can do, a line each: its permissions, then its wallet paths (format 2's wallet
-    permissions are among them)."""
-    names = [n for n in perm_names(perms) if not n.startswith("wallet-")]
-    return [perm_line(n) for n in names] + [wallet_line(w) for w in wallets]
+    """What an app can do, a line each: its permissions, then its wallet paths."""
+    return [perm_line(n) for n in perm_names(perms)] + [wallet_line(w) for w in wallets]
 
 
 SYSTEM_PERMS = 0xFF00
@@ -429,14 +437,8 @@ def perm_names(bits):
     return names + ([f"unknown:{unknown:#x}"] if unknown else [])
 
 
-def manifest_len(m):
-    """The length of the manifest `m` starts with, from its format; None for another format."""
-    fmt = struct.unpack_from("<I", m, 0)[0] if len(m) >= 4 else None
-    return {2: MANIFEST_LEN, 3: MANIFEST_LEN_WALLETS}.get(fmt)
-
-
-def parse_wallets(area, perms):
-    """Format 3's wallet paths, checked as libs/tiffin-manifest does."""
+def parse_wallets(area):
+    """The wallet paths, checked as libs/tiffin-manifest does."""
     out = []
     for k in range(WALLET_SLOTS):
         slot = area[k * WALLET_SLOT:(k + 1) * WALLET_SLOT]
@@ -444,41 +446,38 @@ def parse_wallets(area, perms):
             if any(area[(k + 1) * WALLET_SLOT:]):
                 raise ValueError("unsupported manifest (an unused wallet path before a used one)")
             break
-        scheme, depth, r0, r1 = slot[:4]
-        purpose, coin, account = struct.unpack_from("<3I", slot, 4)
-        ok = (scheme == 1 and r0 == r1 == 0 and purpose in WALLET_PURPOSES and coin < 1 << 31
-              and ((depth == 2 and account == 0) or (depth == 3 and account < 1 << 31)))
+        curve, depth, r0, r1 = slot[:4]
+        ix = list(struct.unpack_from(f"<{WALLET_DEPTH}I", slot, 4))
+        ok = (curve in CURVES and r0 == r1 == 0 and 2 <= depth <= WALLET_DEPTH
+              and all(i < 1 << 31 for i in ix) and not any(ix[depth:]))
         if not ok:
             raise ValueError("unsupported manifest (a wallet path)")
-        out.append({"purpose": purpose, "coin": coin, "account": account if depth == 3 else None})
-    ix = [[w["purpose"], w["coin"]] + ([w["account"]] if w["account"] is not None else []) for w in out]
-    overlap = any(a[:len(b)] == b or b[:len(a)] == a for i, a in enumerate(ix) for b in ix[i + 1:])
-    if not out or overlap or perms & sum(LEGACY_WALLETS):
-        raise ValueError("unsupported manifest (its wallet paths)")
+        out.append({"curve": CURVES[curve], "path": ix[:depth]})
+    if any(a["curve"] == b["curve"] and (a["path"][:len(b["path"])] == b["path"] or b["path"][:len(a["path"])] == a["path"])
+           for i, a in enumerate(out) for b in out[i + 1:]):
+        raise ValueError("unsupported manifest (its wallet paths overlap)")
     return out
 
 
 def parse_manifest(m):
-    n = manifest_len(m)
-    if n is None:
-        raise ValueError("unsupported manifest")
-    if len(m) != n:
-        raise ValueError(f"manifest is {len(m)} bytes, not {n}")
+    fmt = struct.unpack_from("<I", m, 0)[0] if len(m) >= 4 else None
+    if fmt != MANIFEST_FORMAT:
+        raise ValueError("unsupported manifest (made for an older Tiffin: rebuild the app)" if fmt in (1, 2)
+                         else "unsupported manifest")
+    if len(m) != MANIFEST_LEN:
+        raise ValueError(f"manifest is {len(m)} bytes, not {MANIFEST_LEN}")
     fmt, version, word, id_len = struct.unpack_from("<4I", m, 0)
     # permissions in the low 16 bits, the app's RAM beyond its code and data in 4 KiB pages above
-    # (format 2, docs/ram.md); format 3 adds wallet paths
+    # (docs/ram.md); the wallet paths after the signature
     perms, ram = word & 0xFFFF, (word >> 16) * 4096
-    if not 1 <= id_len <= 64 or not ram:
+    if not 1 <= id_len <= 64 or not ram or perms & ~sum(b for _, b in PERMS):
         raise ValueError("unsupported manifest")
     app_id = m[16:16 + id_len].decode("ascii")
-    if fmt == 3:
-        wallets = parse_wallets(m[MANIFEST_LEN:], perms)
-    else:
-        wallets = [{"purpose": p, "coin": c, "account": None} for bit, (p, c) in LEGACY_WALLETS.items() if perms & bit]
     d = {"format": fmt, "version": version, "permissions": perms, "ram": ram, "app_id": app_id,
-         "dev_pubkey": m[80:112], "code_hash": m[112:176], "signature": m[176:240], "wallets": wallets}
+         "dev_pubkey": m[80:112], "code_hash": m[112:176], "signature": m[176:240],
+         "wallets": parse_wallets(m[MANIFEST_FIELDS:])}
     d["message"] = (b"tiffin.app.v1\0" + struct.pack("<4I", fmt, version, word, id_len) + m[16:16 + id_len]
-                    + d["dev_pubkey"] + d["code_hash"] + (m[MANIFEST_LEN:] if fmt == 3 else b""))
+                    + d["dev_pubkey"] + d["code_hash"] + m[MANIFEST_FIELDS:])
     d["identity"] = hashlib.sha512(b"tiffin.id.v1\0" + d["dev_pubkey"] + struct.pack("<I", id_len)
                                    + m[16:16 + id_len]).digest()[:32]
     return d

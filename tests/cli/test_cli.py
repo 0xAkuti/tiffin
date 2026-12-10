@@ -55,22 +55,17 @@ NOTES_CLI = {
 
 
 def make_package(path, dev, app_id="com.example.hello", version="1.0.0", perms=3, code=b"code", tamper=None,
-                 ram=256 * 1024, cli=None, adapter=None, title="Hello", screen=None, fmt=2, developer=None,
-                 wallets=None):
+                 ram=256 * 1024, cli=None, adapter=None, title="Hello", screen=None, fmt=3, developer=None,
+                 wallets=(), area_len=224):
     """A package like `cargo tiffin build` writes (format 3; the image is not a real program).
-    `wallets`: [(purpose, coin, account or None)] for a format 3 manifest."""
+    `wallets`: [(curve, [indexes])], curve 1 secp256k1, 2 ed25519, 3 nist256p1."""
     major, minor, patch = map(int, version.split("."))
     app_version = major * 1_000_000 + minor * 1000 + patch
     image = b"TFNI" + struct.pack("<II", 0x10000, 0) + code
     code_hash = hashlib.sha512(b"tiffin.code.v1\0" + image[4:]).digest()
     aid = app_id.encode()
-    head = struct.pack("<4I", fmt, app_version, perms | (ram // 4096) << 16, len(aid))
-    area = b""
-    if wallets is not None:
-        fmt = 3
-        for purpose, coin, account in wallets:
-            area += bytes([1, 2 if account is None else 3, 0, 0]) + struct.pack("<3I", purpose, coin, account or 0)
-        area = area.ljust(48, b"\0")
+    area = b"".join(bytes([curve, len(ix), 0, 0]) + struct.pack("<6I", *(list(ix) + [0] * 6)[:6]) for curve, ix in wallets)
+    area = area.ljust(area_len, b"\0")
     head = struct.pack("<4I", fmt, app_version, perms | (ram // 4096) << 16, len(aid))
     msg = b"tiffin.app.v1\0" + head + aid + raw(dev) + code_hash + area
     man = head + aid.ljust(64, b"\0") + raw(dev) + code_hash + dev.sign(msg) + area
@@ -173,39 +168,49 @@ class CliTest(unittest.TestCase):
         self.assertIn("Checked    signed by its developer", out)
         self.assertNotIn("doesn't say how much RAM", out)
         self.assertIn("unsupported manifest", self.tiffin("info", str(make_package(self.tmp / "o.tfn", self.dev, ram=0)), ok=False))
-        # format 2 (RAM beyond the code) or 3 (with wallet paths): not format 1 (the whole app)
-        for fmt in (1, 4):
+        # format 3 only
+        for fmt in (1, 2, 4):
             bad = make_package(self.tmp / f"f{fmt}.tfn", self.dev, fmt=fmt)
             self.assertIn("unsupported manifest", self.tiffin("info", str(bad), ok=False))
-        bad = make_package(self.tmp / "f3.tfn", self.dev, fmt=3)
-        self.assertIn("manifest is 240 bytes, not 288", self.tiffin("info", str(bad), ok=False))
+        bad = make_package(self.tmp / "f2.tfn", self.dev, fmt=2, area_len=0)
+        self.assertIn("made for an older Tiffin: rebuild the app", self.tiffin("info", str(bad), ok=False))
+        bad = make_package(self.tmp / "short.tfn", self.dev, area_len=48)
+        self.assertIn("manifest is 288 bytes, not 464", self.tiffin("info", str(bad), ok=False))
         self.tiffin("install", str(p), "--ram", "--yes")
         out = self.tiffin("list")
         self.assertRegex(self.tiffin("list", "-v"), r"Hello +com\.example\.hello +1\.0\.0 .* 100 \(150\) / 320 ")
 
     def test_install_screen_names_the_wallets(self):
         btc = make_package(self.tmp / "btc-1.0.0.tfn", self.dev, app_id="com.example.btc", perms=3,
-                           wallets=[(84, 0, None), (44, 60, 2), (44, 501, None)])
+                           wallets=[(1, [84, 0]), (1, [44, 60, 2]), (1, [44, 501]), (2, [44, 501]), (2, [44, 784, 0, 0, 0]),
+                                    (3, [44, 888]), (1, [83696968, 39]), (2, [7, 1])])
         out = self.tiffin("info", str(btc))
         self.assertIn("Checked    signed by its developer", out)
         self.assertIn("! Bitcoin accounts: Uses the Bitcoin accounts (SegWit) of your recovery phrase (m/84'/0')", out)
         self.assertIn("! Ethereum account 2: Uses Ethereum account 2 of your recovery phrase, on every EVM chain (m/44'/60'/2')", out)
-        self.assertIn("! Coin 501 keys: Uses the Coin 501 keys of your recovery phrase, a coin type Tiffin doesn't know", out)
+        self.assertIn("! Coin 501 keys: Uses the Coin 501 keys of your recovery phrase, a coin Tiffin doesn't know (m/44'/501')", out)
+        self.assertIn("! Solana accounts: Uses the Solana accounts of your recovery phrase (ed25519:m/44'/501')", out)
+        self.assertIn("! Sui account 0: Uses Sui account 0 of your recovery phrase (ed25519:m/44'/784'/0'/0'/0')", out)
+        self.assertIn("! NEO accounts: Uses the NEO accounts of your recovery phrase (nist256p1:m/44'/888')", out)
+        self.assertIn("! Derived seeds: Makes new recovery phrases and keys from yours (m/83696968'/39')", out)
+        self.assertIn("! Keys at ed25519:m/7'/1': Uses keys of your recovery phrase at a path Tiffin doesn't know", out)
         info = json.loads(self.tiffin("info", str(btc), "--json"))
-        self.assertEqual(info["wallets"], ["m/84'/0'", "m/44'/60'/2'", "m/44'/501'"])
-        # format 2's wallet permissions are shown as the paths they give
-        eth = make_package(self.tmp / "eth-1.0.0.tfn", self.dev, app_id="com.example.eth", perms=3 | 64 | 128)
-        out = self.tiffin("info", str(eth))
-        self.assertIn("! Ethereum accounts: Uses the Ethereum accounts of your recovery phrase, on every EVM chain (m/44'/60')", out)
-        self.assertIn("! Nostr identity: Uses the Nostr identity of your recovery phrase (m/44'/1237')", out)
-        self.assertNotIn("wallet-eth", out)
-        # paths that overlap, or a format 2 wallet bit beside paths, don't parse
-        for perms, w in ((3, [(84, 0, None), (84, 0, 1)]), (3 | 64, [(84, 0, None)]), (3, [(45, 0, None)]), (3, [])):
+        self.assertEqual(info["wallets"][:4], ["m/84'/0'", "m/44'/60'/2'", "m/44'/501'", "ed25519:m/44'/501'"])
+        # paths that overlap on a curve, an unknown curve, a short path, the old wallet bits
+        for perms, w in ((3, [(1, [84, 0]), (1, [84, 0, 1])]), (3, [(4, [44, 0])]), (3, [(1, [44])]),
+                         (3 | 64, [(1, [84, 0])]), (3 | 128, [])):
             bad = make_package(self.tmp / "bad.tfn", self.dev, perms=perms, wallets=w)
             self.assertIn("unsupported manifest", self.tiffin("info", str(bad), ok=False))
         # and the device takes it
         self.tiffin("install", str(btc), "--ram", "--yes")
         self.assertIn("com.example.btc", self.tiffin("list", "-v"))
+
+    def test_wallet_names_match_the_sdk(self):
+        here = REPO / "tools" / "tiffin_cli" / "wallet-paths.json"
+        sdk = REPO.parent / "tiffin-sdk" / "crates" / "tiffin-package" / "src" / "wallet-paths.json"
+        if not sdk.exists():
+            self.skipTest("no tiffin-sdk next to this repository")
+        self.assertEqual(json.loads(here.read_text()), json.loads(sdk.read_text()))
 
     def test_list_shows_apps_that_ended(self):
         p = make_package(self.tmp / "hello-1.0.0.tfn", self.dev, ram=320 * 1024)

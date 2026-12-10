@@ -70,14 +70,13 @@ def verify(pk, sig, msg):
 def manifest(m):
     fmt, version, word, n = struct.unpack_from("<4I", m, 0)
     app_id, dev, code, sig = m[16:16 + n], m[80:112], m[112:176], m[176:240]
-    # format 3: wallet paths after the signature, signed after the code hash
-    msg = (b"tiffin.app.v1\0" + struct.pack("<4I", fmt, version, word, n) + app_id + dev + code
-           + (m[240:288] if fmt == 3 else b""))
+    # wallet paths after the signature, signed after the code hash
+    msg = b"tiffin.app.v1\0" + struct.pack("<4I", fmt, version, word, n) + app_id + dev + code + m[240:464]
     ident = hashlib.sha512(b"tiffin.id.v1\0" + dev + struct.pack("<I", n) + app_id).digest()[:32]
     # libs/tiffin-manifest: RAM in 4 KiB pages above 16 bits of permissions
     perms, ram = word & 0xFFFF, (word >> 16) * 4096
     return {"app_id": app_id.decode(), "version": version, "perms": perms, "dev": dev, "code": code,
-            "ok": len(m) == {2: 240, 3: 288}.get(fmt) and ram > 0 and verify(dev, sig, msg), "identity": ident, "ram": ram}
+            "ok": fmt == 3 and len(m) == 464 and ram > 0 and verify(dev, sig, msg), "identity": ident, "ram": ram}
 
 
 def store_err(code):
@@ -306,7 +305,7 @@ def router(st, p):
         st["upload"], st["upload_image"], st["stream"], st["loaded"] = "00" * total, image_len, None, True
         return b"\x00"
     if op == 0x28:  # as usb-bao1x manager.rs: a kept app streamed into the store
-        n = {2: 240, 3: 288}.get(struct.unpack_from("<I", body, 128)[0], 240)
+        n = 464
         total, image_len = struct.unpack("<II", body[128 + n:136 + n])
         st["stream"] = {"sig": body[:64].hex(), "hash": body[64:128].hex(), "man": body[128:128 + n].hex(),
                         "total": total, "image_len": image_len}
