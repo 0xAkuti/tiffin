@@ -905,6 +905,22 @@ class Tiffin:
         del entropy
         return n
 
+    def verify_phrase(self, phrase):
+        """Whether `phrase` is the Dabao's recovery phrase. Changes nothing."""
+        from .bip39 import Bip39Error, normalize, to_entropy
+        if self.setup_status()[0] == 0:
+            raise TiffinError("The Dabao isn't set up yet", "tiffin setup")
+        try:
+            entropy = to_entropy(normalize(phrase))
+        except Bip39Error as e:
+            raise TiffinError(_cap(e), "check the words on your paper")
+        key = self.paired_key(pair_if_needed=True)
+        s = self.call(tiffinlib.SetupSession)
+        self.ui.touch("check your recovery phrase")
+        ok = self._session(s.verify, key.sign, entropy)
+        del entropy
+        return ok
+
     def _session(self, fn, *a):
         try:
             return fn(*a)

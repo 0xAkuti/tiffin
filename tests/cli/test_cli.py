@@ -691,6 +691,26 @@ class SetupTest(unittest.TestCase):
         self.assertIn("Recovery phrase", self.tiffin("setup", "status"))
         self.assertIn("unrecognized arguments", self.tiffin("setup", "--no-words", "--yes", ok=False))
 
+    def test_verify_phrase(self):
+        self.assertIn("isn't set up", self.tiffin("setup", "verify", stdin=self.PHRASE + "\n", ok=False))
+        self.tiffin("setup", "--import", "--yes", stdin=self.PHRASE + "\n")
+        master = self.device()["master"]
+        self.assertIn("matches this Dabao", self.tiffin("setup", "verify", stdin=self.PHRASE + "\n"))
+        prefixes = " ".join(w[:4] for w in self.PHRASE.split()).upper()
+        self.assertIn("matches this Dabao", self.tiffin("setup", "verify", stdin=prefixes + "\n"))
+        other = "legal winner thank year wave sausage worth useful legal winner thank yellow"
+        self.assertIn("isn't this Dabao's", self.tiffin("setup", "verify", stdin=other + "\n", ok=False))
+        bad = self.PHRASE.replace("hamster", "diagram", 1)
+        self.assertIn("checksum", self.tiffin("setup", "verify", stdin=bad + "\n", ok=False))
+        self.assertIn('"matches": false', self.tiffin("setup", "verify", "--json", stdin=other + "\n"))
+        d = self.device()
+        self.assertEqual((d["origin"], d["master"]), (3, master))
+
+    def test_verify_phrase_needs_the_owner(self):
+        self.tiffin("setup", "--import", "--yes", stdin=self.PHRASE + "\n")
+        (self.tmp / "home" / "owner.key").write_bytes(b"\x02" * 32)
+        self.assertIn("isn't paired", self.tiffin("setup", "verify", stdin=self.PHRASE + "\n", ok=False))
+
     def test_reset_needs_the_owner(self):
         self.tiffin("setup", "--import", "--yes", stdin=self.PHRASE + "\n")
         (self.tmp / "home" / "owner.key").write_bytes(b"\x02" * 32)

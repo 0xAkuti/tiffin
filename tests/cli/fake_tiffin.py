@@ -112,7 +112,7 @@ def master_of(entropy):
 
 
 def setup_op(st, op, body):
-    """0x1a-0x1e: as keystore setup.rs and the manager (touch assumed)."""
+    """0x1a-0x1e: as keystore setup.rs and the manager (touch assumed; mode 3 verifies a phrase)."""
     from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
     from cryptography.hazmat.primitives.ciphers.aead import AESGCMSIV
     from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
@@ -151,10 +151,13 @@ def setup_op(st, op, body):
         return b"\x01"
     mode, n, host, sealed, sig = body[0], body[1], body[2:34], body[34:82], body[82:146]
     ok_len = 16 <= n <= 32 and n % 4 == 0
-    signed = bytes([mode, n]) + host + dev + (sealed[:n + 16] if mode == 2 and ok_len else b"")
-    if not owned(st, sig, b"tiffin.owner.v1\0\x03" + ch + hashlib.sha512(signed).digest()):
+    signed = bytes([mode, n]) + host + dev + (sealed[:n + 16] if mode in (2, 3) and ok_len else b"")
+    owner_op = b"\x0b" if mode == 3 else b"\x03"
+    if not owned(st, sig, b"tiffin.owner.v1\0" + owner_op + ch + hashlib.sha512(signed).digest()):
         return store_err(1)
-    if st["origin"]:
+    if mode == 3 and not st["origin"]:
+        return store_err(14)
+    if mode != 3 and st["origin"]:
         return store_err(12)
     if not ok_len:
         return store_err(7)
@@ -164,11 +167,13 @@ def setup_op(st, op, body):
         entropy = os.urandom(n)
         st["pending"] = {"entropy": entropy.hex(), "key": key.hex()}
         return bytes([0, n]) + AESGCMSIV(key).encrypt(bytes([1]) + bytes(11), entropy, None)
-    if mode == 2:
+    if mode in (2, 3):
         try:
             entropy = AESGCMSIV(key).decrypt(bytes(12), sealed[:n + 16], None)
         except Exception:
             return store_err(7)
+        if mode == 3:  # verify: changes nothing
+            return b"\x00" if master_of(entropy).hex() == st["master"] else store_err(16)
         st["master"], st["origin"] = master_of(entropy).hex(), 3
         return b"\x00"
     return store_err(7)

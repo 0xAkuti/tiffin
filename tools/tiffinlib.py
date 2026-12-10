@@ -559,9 +559,10 @@ STORE_STATUS = {1: "this computer isn't paired with the Dabao", 2: "no computer 
                 7: "bad request", 8: "out of order; try again", 9: "the upload was damaged; try again",
                 10: "the Dabao's storage failed", 11: "not installed", 12: "the Dabao is already set up",
                 13: "the words didn't match; nothing was changed", 14: "the Dabao isn't set up yet",
-                15: "this backup belongs to another Dabao, or is damaged"}
+                15: "this backup belongs to another Dabao, or is damaged",
+                16: "that isn't this Dabao's recovery phrase"}
 OWNER_PERSIST, OWNER_REMOVE, OWNER_SETUP, OWNER_RESET, OWNER_BACKUP, OWNER_RESTORE, OWNER_UNPAIR = 1, 2, 3, 4, 5, 6, 7
-OWNER_RENAME, OWNER_WIPE_DATA, OWNER_BOOT = 8, 9, 10
+OWNER_RENAME, OWNER_WIPE_DATA, OWNER_BOOT, OWNER_VERIFY_PHRASE = 8, 9, 10, 11
 MAX_HOST_PART = 8192
 STORE_READ_MAX = 1024  # bytes one MGR_STORE_READ answers (a frame takes 2048)
 
@@ -738,7 +739,8 @@ def stored_host_part(transport, entry):
 # --- device setup: the master secret and recovery words (docs/recovery.md) ---
 
 MGR_SETUP_STATUS, MGR_SETUP_START, MGR_SETUP, MGR_SETUP_CONFIRM, MGR_RESET = 0x1a, 0x1b, 0x1c, 0x1d, 0x1e
-SETUP_GENERATE, SETUP_IMPORT = 1, 2
+SETUP_GENERATE, SETUP_IMPORT, SETUP_VERIFY = 1, 2, 3
+WRONG_PHRASE = 16  # store answer to SETUP_VERIFY: not the device's phrase
 ORIGINS = {0: "not set up", 2: "recovery phrase", 3: "recovery phrase"}
 TOUCH_TIMEOUT = 40.0  # the device waits 30 s for a touch
 
@@ -775,11 +777,12 @@ class SetupSession:
         device's entropy (not stored until `confirm`); the other modes return None."""
         from cryptography.hazmat.primitives.ciphers.aead import AESGCMSIV
         sealed = b""
-        if mode == SETUP_IMPORT:
+        if mode in (SETUP_IMPORT, SETUP_VERIFY):
             length = len(entropy)
             sealed = AESGCMSIV(self._session_key()).encrypt(bytes(12), entropy, None)
         signed = bytes([mode, length]) + self.host_key + self.device_key + sealed
-        sig = sign(owner_message(OWNER_SETUP, self.challenge, hashlib.sha512(signed).digest()))
+        op = OWNER_VERIFY_PHRASE if mode == SETUP_VERIFY else OWNER_SETUP
+        sig = sign(owner_message(op, self.challenge, hashlib.sha512(signed).digest()))
         req = bytes([MGR_SETUP, mode, length]) + self.host_key + sealed.ljust(48, b"\0") + sig
         r = _setup_call(self.t, req, TOUCH_TIMEOUT)
         if mode != SETUP_GENERATE:
@@ -788,6 +791,17 @@ class SetupSession:
         if n != length or len(r) < 1 + n + 16:
             raise RuntimeError("setup: the device's answer is malformed")
         return AESGCMSIV(self._session_key()).decrypt(bytes([1]) + bytes(11), bytes(r[1:1 + n + 16]), None)
+
+    def verify(self, sign, entropy):
+        """Whether `entropy` is the device's recovery phrase (the device asks for a touch).
+        Changes nothing on the device."""
+        try:
+            self.setup(SETUP_VERIFY, sign, entropy)
+            return True
+        except StoreError as e:
+            if e.code == WRONG_PHRASE:
+                return False
+            raise
 
     def confirm(self, entropy):
         """Stores the generated master on the device: proves we opened its phrase."""
@@ -802,11 +816,18 @@ class SetupSession:
         _setup_call(self.t, bytes([MGR_RESET]) + sig, TOUCH_TIMEOUT)
 
 
+class StoreError(RuntimeError):
+    """The key service said no: `code` is its store answer (STORE_STATUS)."""
+
+    def __init__(self, code):
+        super().__init__(STORE_STATUS.get(code, f"the Dabao said no (error {code})"))
+        self.code = code
+
+
 def _setup_call(transport, payload, timeout=TIMEOUT):
     r = transport.request(ROUTER, payload, timeout)
     if r[:1] == b"\x07" and len(r) == 5:
-        code = struct.unpack("<I", r[1:5])[0]
-        raise RuntimeError(STORE_STATUS.get(code, f"the Dabao said no (error {code})"))
+        raise StoreError(struct.unpack("<I", r[1:5])[0])
     if not r or r[0] != 0:
         raise RuntimeError(MGR_STATUS.get(r[0] if r else -1, "no answer from the Dabao"))
     return r[1:]

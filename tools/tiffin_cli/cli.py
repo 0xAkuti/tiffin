@@ -344,9 +344,11 @@ def cmd_run(tf, a):
 
 
 def cmd_setup(tf, a):
-    if a.status:
+    if a.action == "status":
         origin, text = tf.setup_status()
         return dump({"origin": origin, "text": text}) if a.json else print(text)
+    if a.action == "verify":
+        return cmd_setup_verify(tf, a)
     mode = "new" if a.new else "import" if a.import_ else None
     if mode is None:
         tf._need_unset()
@@ -373,6 +375,18 @@ def cmd_setup(tf, a):
                     raise
                 print(f"  {e.msg}")
         tf.ui.ok("Your Dabao is set up from your recovery phrase.")
+
+
+def cmd_setup_verify(tf, a):
+    print("Type your recovery phrase (or the first four letters of each word). It isn't shown.")
+    phrase = tf.ui.ask("Recovery phrase", secret=True) or ""
+    ok = tf.verify_phrase(phrase)
+    del phrase
+    if a.json:
+        return dump({"matches": ok})
+    if not ok:
+        raise TiffinError("That isn't this Dabao's recovery phrase", "check the words and their order")
+    tf.ui.ok("Your recovery phrase matches this Dabao")
 
 
 def cmd_pair(tf, a):
@@ -746,7 +760,8 @@ def parser():
     s.add_argument("app", metavar="APP")
     s.add_argument("args", nargs=argparse.REMAINDER)
     s = cmd("setup", cmd_setup, "set up the Dabao's keys, once")
-    s.add_argument("status", nargs="?", choices=["status"], help="how the keys were set up")
+    s.add_argument("action", nargs="?", choices=["status", "verify"],
+                   help="status: how the keys were set up; verify: check your recovery phrase")
     m = s.add_mutually_exclusive_group()
     m.add_argument("--new", action="store_true", help="a new recovery phrase, shown once")
     m.add_argument("--import", dest="import_", action="store_true", help="a recovery phrase you already have")
