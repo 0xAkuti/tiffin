@@ -150,6 +150,7 @@ class Main(Screen):
                     yield Static("", id="keys", classes="hint")
                     with Horizontal(classes="bar"):
                         yield Button(compact=True, label="Set up", id="setup", variant="primary")
+                        yield Button(compact=True, label="Check phrase…", id="verify")
                     yield Static("Computers", classes="section")
                     yield Static("", id="pair-state", classes="hint")
                     yield DataTable(id="computers", cursor_type="row", show_header=False)
@@ -250,6 +251,7 @@ class Main(Screen):
         # the Dabao
         self.query_one("#keys", Static).update(KEYS_LINE.get(s.origin, s.keys_text))
         self.query_one("#setup").display = s.origin == 0
+        self.query_one("#verify").display = s.origin != 0
         self.query_one("#erase").display = s.origin != 0
         self.query_one("#pair-state", Static).update(
             "This computer is paired: it can install and remove apps." if s.paired else
@@ -357,6 +359,8 @@ class Main(Screen):
             app.search([])
         elif b in ("setup", "banner-go"):
             app.setup()
+        elif b == "verify":
+            app.verify_phrase()
         elif b == "pair":
             app.op("Pairing", app.tf.pair, then=lambda r: app.notify("This computer is paired"))
         elif b == "rename":
@@ -620,6 +624,15 @@ class TiffinApp(App):
         self.push_screen(screens.Choose("Set up your Dabao", [
             ("new", "Make a new recovery phrase (recommended)"),
             ("import", "Use a recovery phrase I have")]), chosen)
+
+    def verify_phrase(self):
+        def phrase(p):
+            if p:
+                self.op("Checking", self.tf.verify_phrase, p, then=lambda ok: self.notify(
+                    "Your recovery phrase matches this Dabao" if ok else "That isn't this Dabao's recovery phrase",
+                    severity="information" if ok else "error"))
+        self.push_screen(screens.Ask("Check your recovery phrase", secret=True, ok="Check",
+                                     explain="Type the words from your paper."), phrase)
 
     def backup(self):
         def picked(path):

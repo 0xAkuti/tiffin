@@ -181,6 +181,15 @@ class TuiTest(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(self.app.main.query_one("#banner").display)
             self.assertIn("this computer", [str(c) for c in self.app.main.query_one("#computers", DataTable)
                                             .get_row_at(0)])
+            self.app.main.query_one("TabbedContent").active = "device"
+            self.assertFalse(self.app.main.query_one("#setup").display)
+            for words, said in ((PHRASE, "matches this Dabao"), ("abandon " * 11 + "about", "isn't this Dabao's")):
+                await self.click(pilot, "#verify")
+                ask = await self.wait_for(pilot, screens.Ask)
+                ask.query_one(Input).value = words
+                await self.click(pilot, "#ok")
+                await self.settle(pilot)
+                self.assertIn(said, [n.message for n in self.app._notifications][-1])
 
     async def test_check_everything(self):
         async with self.app.run_test(size=(120, 45)) as pilot:
