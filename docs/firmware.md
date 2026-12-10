@@ -66,6 +66,11 @@ services, built-in apps) into `dist/firmware/tiffin-dabao-VERSION[-ledger].uf2` 
 `npm run firmware` puts the list and files next to the site. The version is the firmware's own
 (usb-bao1x `FIRMWARE_VERSION`, a date).
 
+To publish, make a GitHub release on `0xAkuti/tiffin` tagged `firmware-VERSION` with the UF2
+files and an `index.json` listing only them. The site's `pages` workflow mirrors the newest
+`firmware-*` release to `https://tiffin.akuti.xyz/firmware/` (within 6 hours, or run it by hand);
+the web app and `tiffin firmware` read the list there.
+
 ## Not yet
 
 - **Anything signed with the developer key boots** (PROGRESS revisit 2 and 125): the hash in the
