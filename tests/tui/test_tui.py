@@ -183,7 +183,12 @@ class TuiTest(unittest.IsolatedAsyncioTestCase):
                                             .get_row_at(0)])
             self.app.main.query_one("TabbedContent").active = "device"
             self.assertFalse(self.app.main.query_one("#setup").display)
-            for words, said in ((PHRASE, "matches this Dabao"), ("abandon " * 11 + "about", "isn't this Dabao's")):
+            for firmware, words, said in (("2026.12.10", PHRASE, "Update the firmware"),
+                                          ("2026.12.10.1", PHRASE, "matches this Dabao"),
+                                          ("2026.12.10.1", "abandon " * 11 + "about", "isn't this Dabao's")):
+                st = json.loads((self.tmp / "device.json").read_text())
+                st["firmware"] = firmware
+                (self.tmp / "device.json").write_text(json.dumps(st))
                 await self.click(pilot, "#verify")
                 ask = await self.wait_for(pilot, screens.Ask)
                 ask.query_one(Input).value = words

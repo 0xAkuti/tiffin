@@ -74,6 +74,10 @@ def _cap(e):
     return s[:1].upper() + s[1:]
 
 
+# the first firmware that checks a recovery phrase (`tiffin setup verify`)
+VERIFY_FIRMWARE = "2026.12.10.1"
+
+
 def firmware_order(version):
     """A firmware version (`2026.12.03`, a later build that day `2026.12.03.2`) as numbers to compare."""
     return tuple(int(x) for x in re.findall(r"\d+", str(version)))
@@ -910,6 +914,11 @@ class Tiffin:
         from .bip39 import Bip39Error, normalize, to_entropy
         if self.setup_status()[0] == 0:
             raise TiffinError("The Dabao isn't set up yet", "tiffin setup")
+        info = {}
+        self.call(tiffinlib.device_apps, None, info)
+        running = info.get("firmware")
+        if not running or firmware_order(running[0]) < firmware_order(VERIFY_FIRMWARE):
+            raise TiffinError("Update the firmware to check your recovery phrase", "tiffin firmware update")
         try:
             entropy = to_entropy(normalize(phrase))
         except Bip39Error as e:

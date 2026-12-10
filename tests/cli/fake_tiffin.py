@@ -152,7 +152,9 @@ def setup_op(st, op, body):
     mode, n, host, sealed, sig = body[0], body[1], body[2:34], body[34:82], body[82:146]
     ok_len = 16 <= n <= 32 and n % 4 == 0
     signed = bytes([mode, n]) + host + dev + (sealed[:n + 16] if mode in (2, 3) and ok_len else b"")
-    owner_op = b"\x0b" if mode == 3 else b"\x03"
+    # firmware before 2026.12.10.1 checks a verify's signature as a setup's (and so refuses it)
+    knows_verify = [int(x) for x in st.get("firmware", "2026.12.03").split(".")] >= [2026, 12, 10, 1]
+    owner_op = b"\x0b" if mode == 3 and knows_verify else b"\x03"
     if not owned(st, sig, b"tiffin.owner.v1\0" + owner_op + ch + hashlib.sha512(signed).digest()):
         return store_err(1)
     if mode == 3 and not st["origin"]:

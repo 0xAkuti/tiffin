@@ -691,9 +691,16 @@ class SetupTest(unittest.TestCase):
         self.assertIn("Recovery phrase", self.tiffin("setup", "status"))
         self.assertIn("unrecognized arguments", self.tiffin("setup", "--no-words", "--yes", ok=False))
 
+    def firmware(self, version):
+        st = self.device()
+        st["firmware"] = version
+        (self.tmp / "device.json").write_text(json.dumps(st))
+
     def test_verify_phrase(self):
         self.assertIn("isn't set up", self.tiffin("setup", "verify", stdin=self.PHRASE + "\n", ok=False))
         self.tiffin("setup", "--import", "--yes", stdin=self.PHRASE + "\n")
+        self.assertIn("Update the firmware", self.tiffin("setup", "verify", stdin=self.PHRASE + "\n", ok=False))
+        self.firmware("2026.12.10.1")
         master = self.device()["master"]
         self.assertIn("matches this Dabao", self.tiffin("setup", "verify", stdin=self.PHRASE + "\n"))
         prefixes = " ".join(w[:4] for w in self.PHRASE.split()).upper()
@@ -708,6 +715,7 @@ class SetupTest(unittest.TestCase):
 
     def test_verify_phrase_needs_the_owner(self):
         self.tiffin("setup", "--import", "--yes", stdin=self.PHRASE + "\n")
+        self.firmware("2026.12.10.1")
         (self.tmp / "home" / "owner.key").write_bytes(b"\x02" * 32)
         self.assertIn("isn't paired", self.tiffin("setup", "verify", stdin=self.PHRASE + "\n", ok=False))
 
