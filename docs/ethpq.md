@@ -24,8 +24,9 @@ wallet back. Only the Dabao's key can spend from the account; it has no elliptic
 - **Without a wallet.** The page reads the chain through a public node (publicnode.com: Sepolia first, the
   chain last shown, or one picked; Hoodi, Base Sepolia, Ethereum, OP, Base, Arbitrum): the balance, tokens,
   details and apps work, and the Dabao signs apps' messages. What sends (Send, Add funds from the wallet,
-  setting a chain up, apps' transactions) asks for a wallet to pay the gas; Add funds also shows the address
-  to send ETH to from anywhere.
+  setting a chain up, apps' transactions) asks for a wallet to pay the gas.
+- **Add funds by QR code.** With a wallet or without, Add funds shows the account's address as a QR code
+  (EIP-681, `ethereum:<address>@<chain id>`) for a phone's wallet to send to.
 
 - **Contract calls.** For a contract verified on Sourcify (a proxy's implementation included) the page lists
   its functions and takes their arguments; otherwise call data in hex. The page asks sourcify.dev about each
