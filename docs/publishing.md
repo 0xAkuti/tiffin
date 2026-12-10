@@ -32,6 +32,9 @@ workflows and docs, `tiffin-apps/Cargo.lock` included, point there).
 Later: publish `tiffin-manifest`, `tiffin-app`, `tiffin-package` and `cargo-tiffin` to crates.io (in that
 order), then change the template's dependency from git to `tiffin-app = "0.1"`.
 
-The CLI is published to PyPI as `tiffin` (its page is `README-pypi.md`): bump the version in
-`pyproject.toml` and `tools/tiffin_cli/__init__.py`, `uv build --wheel`, then
-`uv publish dist/tiffin-VERSION-py3-none-any.whl` with a PyPI token.
+The CLI is published to PyPI as `tiffin` (its page is `README-pypi.md`) by the `pypi` workflow:
+bump the version in `pyproject.toml` and `tools/tiffin_cli/__init__.py`, push, then tag
+`git tag cli-vVERSION && git push origin cli-vVERSION`. The workflow checks that the tag and both
+files agree, runs the CLI and age tests, builds the wheel and publishes it through PyPI's trusted
+publishing (on PyPI, the `tiffin` project trusts repository `0xAkuti/tiffin`, workflow `pypi.yml`,
+environment `pypi`; no token).

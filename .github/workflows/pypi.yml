@@ -1,0 +1,37 @@
+# Publishes the tiffin CLI to PyPI when a tag like cli-v0.3.0 is pushed. PyPI trusts this workflow
+# (trusted publishing: repository 0xAkuti/tiffin, workflow pypi.yml, environment pypi), so no token
+# is stored here.
+name: pypi
+on:
+  push:
+    tags: ["cli-v*"]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: The tag, pyproject.toml and the CLI name the same version
+        run: |
+          v="${GITHUB_REF_NAME#cli-v}"
+          grep -qx "version = \"$v\"" pyproject.toml || { echo "pyproject.toml isn't $v"; exit 1; }
+          grep -qx "__version__ = \"$v\"" tools/tiffin_cli/__init__.py || { echo "tools/tiffin_cli/__init__.py isn't $v"; exit 1; }
+      - name: Tests (the CLI against a fake device and a local GitHub, the age plugin against a fake device)
+        run: |
+          uv venv .venv && uv pip install --python .venv/bin/python .
+          .venv/bin/python -m unittest discover -s tests/cli
+          .venv/bin/python -m unittest discover -s tests/age
+      - run: uv build --wheel
+      - name: The wheel installs and runs
+        run: uvx --from "$(ls dist/*.whl)" tiffin --version
+      - uses: actions/upload-artifact@v4
+        with: { name: dist, path: dist/ }
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: { name: pypi, url: https://pypi.org/p/tiffin }
+    permissions: { id-token: write }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: dist, path: dist }
+      - uses: pypa/gh-action-pypi-publish@release/v1
