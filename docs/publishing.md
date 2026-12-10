@@ -29,8 +29,9 @@ workflows and docs, `tiffin-apps/Cargo.lock` included, point there).
    `uv tool install git+https://github.com/0xAkuti/tiffin`),
    `tiffin search`, `tiffin install hello --ram`.
 
-Later: publish `tiffin-manifest`, `tiffin-app`, `tiffin-package` and `cargo-tiffin` to crates.io (in that
-order), then change the template's dependency from git to `tiffin-app = "0.1"`.
+The SDK's crates (`tiffin-manifest`, `tiffin-dlmalloc`, `tiffin-app`, `tiffin-package`,
+`cargo-tiffin`) go to crates.io from `tiffin-sdk`'s `publish` workflow: bump `version` in its
+`Cargo.toml`, push, then tag `vVERSION`. New apps from `cargo tiffin new` depend on that release.
 
 The CLI is published to PyPI as `tiffin` (its page is `README-pypi.md`) by the `pypi` workflow:
 bump the version in `pyproject.toml` and `tools/tiffin_cli/__init__.py`, push, then tag
