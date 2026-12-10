@@ -5,6 +5,9 @@ xous-core branch `tiffin` (firmware). Dates are when the work landed; versions a
 
 ## 2026-12-10
 
+- **Free memory as the Dabao counts it** (CLI 0.4.1, web app): RAM kept for running apps up to their
+  declared limits no longer shows as free; the web app's bar shows it striped per app, and `tiffin usage`
+  has an UP TO column. Free is what a new app could be given.
 - **Check your recovery phrase** (firmware 2026.12.10.1, CLI 0.4.0): `tiffin setup verify`, "Check phrase…" in the
   TUI and "Check" in the web app. The Dabao compares the phrase with its own after a touch and only says
   whether it matches; nothing changes. Older firmware is asked to update first.
