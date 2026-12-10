@@ -35,7 +35,7 @@ UDEV_RULE = ('# Dabao boards running Tiffin: the logged-in user may use them (ti
              'SUBSYSTEM=="tty", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="6196", TAG+="uaccess", '
              'ENV{ID_MM_DEVICE_IGNORE}="1"\n')
 # where the firmware list is (the web app serves it; TIFFIN_FIRMWARE_INDEX or a path overrides)
-FIRMWARE_INDEX = "https://0xakuti.github.io/tiffin-web/firmware/index.json"
+FIRMWARE_INDEX = "https://tiffin.akuti.xyz/firmware/index.json"
 # names an app's commands can't take: tiffin's own commands (cli.py keeps this in step)
 RESERVED = {"list", "lock", "search", "info", "install", "update", "remove", "stop", "start", "sync", "setup", "reset", "backup",
             "restore", "doctor", "pair", "computers", "index", "run", "tui", "dev", "help", "version", "passkeys",

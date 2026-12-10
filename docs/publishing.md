@@ -20,9 +20,10 @@ workflows and docs, `tiffin-apps/Cargo.lock` included, point there).
 4. In `tiffin-apps`, add the secret `TIFFIN_DEVELOPER_KEY` (contents of `tiffin/.keys/tiffin-dev.key`),
    then tag a release: `git tag v2026.12.01 && git push --tags`. The workflow checks that
    `index.json` names the key that signed the packages.
-5. In `tiffin-web`, turn on Pages (Settings › Pages › Source: GitHub Actions). Its `pages`
+5. In `tiffin-web`, turn on Pages (Settings › Pages › Source: GitHub Actions; custom domain
+   `tiffin.akuti.xyz`, a DNS `CNAME tiffin → 0xakuti.github.io`, then Enforce HTTPS). Its `pages`
    workflow mirrors the latest `tiffin-apps` release next to the site (browsers can't download
-   release assets) and publishes `https://0xakuti.github.io/tiffin-web/`; it reruns every 6 hours
+   release assets) and publishes `https://tiffin.akuti.xyz/`; it reruns every 6 hours
    to pick up new releases.
 6. Check from a clean machine: `uv tool install tiffin` (or, before the PyPI release,
    `uv tool install git+https://github.com/0xAkuti/tiffin`),
