@@ -80,7 +80,7 @@ computer updated the app, this one learns the new version from the device.
 
 `tiffin APP help` lists the commands. The reference implementation is
 `tools/tiffin_cli/appcli.py`. The SDK checks the same rules at build time
-(`tiffin-sdk/crates/tiffin-package/src/cli.rs`).
+(`tiffin-sdk/cargo-tiffin/src/package/cli.rs`).
 
 ## Adapters
 

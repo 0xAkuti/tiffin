@@ -247,9 +247,9 @@ the app manager, the store and the host tools alike):
 - Not yet: Cardano (BIP32-Ed25519, which wallets make from the phrase's entropy, not its seed)
   and Polkadot (sr25519).
 
-Install screens (tiffin-package `wallet_help`, tiffinlib `wallet_help`, the web app's
+Install screens (cargo-tiffin `wallet_help`, tiffinlib `wallet_help`, the web app's
 `walletInfo`) name each path from `wallet-paths.json` (the same file in tiffin-sdk
-`crates/tiffin-package/src`, here in `tools/tiffin_cli` and in tiffin-web `src/lib/tiffin`),
+`cargo-tiffin/src/package`, here in `tools/tiffin_cli` and in tiffin-web `src/lib/tiffin`),
 never from text the app supplies:
 
 - Purposes whose second step is a SLIP-44 coin (44, 48, 49, 84, 86, 87, 352, 1017) name the coin

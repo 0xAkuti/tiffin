@@ -376,7 +376,7 @@ def perm_line(name):
     return ("! " if name in SENSITIVE_PERMS else "") + f"{PERM_TITLE.get(name, name)}: {PERM_HELP.get(name, 'unknown')}"
 
 
-# Names for wallet paths: purposes and coins per curve. The same file is tiffin-package's
+# Names for wallet paths: purposes and coins per curve. The same file is cargo-tiffin's
 # `wallet-paths.json` and the web app's.
 _WALLET_NAMES = None
 
@@ -397,7 +397,7 @@ def wallet_path_str(w):
 
 
 def wallet_help(w):
-    """(title, line) for a wallet path, as tiffin-package `wallet_help`."""
+    """(title, line) for a wallet path, as cargo-tiffin `wallet_help`."""
     names, ix = wallet_names(), w["path"]
     p = next((p for p in names["purposes"] if p["purpose"] == ix[0]), None)
     if p is None:

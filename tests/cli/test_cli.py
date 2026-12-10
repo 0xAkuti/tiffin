@@ -228,7 +228,7 @@ class CliTest(unittest.TestCase):
 
     def test_wallet_names_match_the_sdk(self):
         here = REPO / "tools" / "tiffin_cli" / "wallet-paths.json"
-        sdk = REPO.parent / "tiffin-sdk" / "crates" / "tiffin-package" / "src" / "wallet-paths.json"
+        sdk = REPO.parent / "tiffin-sdk" / "cargo-tiffin" / "src" / "package" / "wallet-paths.json"
         if not sdk.exists():
             self.skipTest("no tiffin-sdk next to this repository")
         self.assertEqual(json.loads(here.read_text()), json.loads(sdk.read_text()))
