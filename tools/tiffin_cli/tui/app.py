@@ -422,12 +422,13 @@ class Main(Screen):
     def show_usage(self, u):
         def kib(n):
             return f"{(n + 1023) // 1024} KiB" if n < 1048576 else f"{n / 1048576:.1f} MiB"
-        total, free = u.get("ram", (0, 0))
+        total = u.get("ram", (0, 0))[0]
         st_total, st_used = u.get("store", (0, 0))
         slots, used, slot = u.get("data", (0, 0, 512))
-        lines = [f"[b]Memory[/b]  {kib(total - free)} of {kib(total)} used ({kib(free)} free)",
-                 f"  Firmware and services  {kib(u['system'])}"]
-        lines += [f"  {r['title']}  {kib(r['ram'])}" for r in u["apps"] if r["ram"]]
+        lines = [f"[b]Memory[/b]  {kib(total - u['room'])} of {kib(total)} used ({kib(u['room'])} free)",
+                 f"  Firmware and services  {kib(u['system'] + u['reserve'])}"]
+        lines += [f"  {r['title']}  {kib(r['ram'])}" + (f" (up to {kib(r['ram_limit'])})" if r["ram_limit"] else "")
+                  for r in u["apps"] if r["ram"]]
         lines += [f"[b]Storage[/b]  apps {kib(st_used)} of {kib(st_total)} · app data {kib(used * slot)} of "
                   f"{kib(slots * slot)}" + (f" · firmware {kib(u['rram'][1])} (fixed)" if "rram" in u else "")]
         for r in u["apps"]:

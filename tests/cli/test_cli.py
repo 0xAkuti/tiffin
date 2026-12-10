@@ -511,8 +511,12 @@ class CliTest(unittest.TestCase):
         greeter = next(r for r in u["apps"] if r["title"] == "Greeter")
         self.assertEqual((greeter["ram"], greeter["stored"] > 0, greeter["data"]), (100 * 1024, True, 0))
         self.assertEqual(u["system"], 2048 * 1024 - 600 * 1024 - 2 * 100 * 1024)  # the console holds 100 KiB too
+        # free is what a new app could get: the Greeter may grow to its limit, the system keeps 64 KiB
+        kept = greeter["ram_limit"] - 100 * 1024
+        self.assertEqual((u["kept"], u["reserve"], u["room"]), (kept, 64 * 1024, 600 * 1024 - kept - 64 * 1024))
         out = self.tiffin("usage")
         self.assertIn("Memory (RAM)", out)
+        self.assertIn(f"{(600 * 1024 - kept - 64 * 1024) // 1024} KiB free", out)
         self.assertIn("Firmware (fixed)", out)
 
     def test_firmware_status_and_how_it_starts(self):

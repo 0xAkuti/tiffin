@@ -467,11 +467,15 @@ def cmd_usage(tf, a):
     u = tf.usage()
     if a.json:
         return dump(u)
-    total, free = u.get("ram", (0, 0))
-    print(OUT.bold(f"Memory (RAM): {kib(total - free)} of {kib(total)} used, {kib(free)} free"))
-    rows = [["Firmware and services", kib(u["system"])]]
-    rows += [[r["title"], kib(r["ram"])] for r in u["apps"] if r["ram"]]
-    print(table(rows, ["", "RAM"]))
+    total = u.get("ram", (0, 0))[0]
+    print(OUT.bold(f"Memory (RAM): {kib(total - u['room'])} of {kib(total)} used, {kib(u['room'])} free"))
+    rows = [["Firmware and services", kib(u["system"]), ""]]
+    if u["reserve"]:
+        rows.append(["Kept free for the system", kib(u["reserve"]), ""])
+    rows += [[r["title"], kib(r["ram"]), kib(r["ram_limit"]) if r["ram_limit"] else "-"] for r in u["apps"] if r["ram"]]
+    print(table(rows, ["", "RAM", "UP TO"]))
+    if u["kept"]:
+        print(OUT.dim(f"{kib(u['kept'])} is kept for running apps to grow up to their limits"))
     st_total, st_used = u.get("store", (0, 0))
     slots, used, slot = u.get("data", (0, 0, 512))
     print()

@@ -632,8 +632,10 @@ class Tiffin:
 
     def usage(self):
         """What uses the Dabao's RAM and storage: tiffinlib.usage, with `apps`: [{title, key,
-        ram, stored, data}] for every app (running, installed or with data left), `system`: RAM the
-        firmware and services hold, `orphans`: [{identity, data}] of data no installed app owns."""
+        ram, ram_limit, stored, data}] for every app (running, installed or with data left), `system`:
+        RAM the firmware and services hold, `orphans`: [{identity, data}] of data no installed app
+        owns, `room`: RAM a new app could be given (as the Dabao counts it), `kept`: RAM kept for
+        running apps up to their limits, `reserve`: free RAM the system keeps for itself."""
         u = self.call(tiffinlib.usage)
         s = self.snapshot()
         slot = u["data"][2] if "data" in u else 512
@@ -650,6 +652,7 @@ class Tiffin:
             rec_ident = ((inst.get(a.get("app_id") or "") or {}).get("host") or {}).get("identity", "")
             rows.append({"title": a["title"], "app_id": a.get("app_id"), "key": ident,
                          "place": a.get("place", "kept"), "ram": a.get("ram") if a["kind"] == "running" else None,
+                         "ram_limit": a.get("ram_limit") if a["kind"] == "running" else None,
                          "stored": u["apps"].get(ident, 0), "data": u["app_data"].get(full, 0) * slot if full else 0,
                          "identity": full or (rec_ident if rec_ident.startswith(ident) else "")})
         known = {r["identity"] for r in rows if r["identity"]}
@@ -657,7 +660,10 @@ class Tiffin:
                    if i not in known and not any(i.startswith(k) for k in seen)]
         total, free = u.get("ram", (0, 0))
         held = sum(r["ram"] or 0 for r in rows)
-        return dict(u, apps=rows, orphans=orphans, system=max(total - free - held, 0))
+        kept = sum(max((r["ram_limit"] or 0) - r["ram"], 0) for r in rows if r["ram"])
+        room = min(free, s.ram_room if s.ram_room is not None else max(free - kept, 0))
+        return dict(u, apps=rows, orphans=orphans, system=max(total - free - held, 0), room=room, kept=kept,
+                    reserve=max(free - kept - room, 0))
 
     def stop(self, which):
         """Stops installed apps matching an app id or PID until the Dabao restarts; returns them."""
