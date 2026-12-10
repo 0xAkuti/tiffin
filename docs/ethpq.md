@@ -21,6 +21,12 @@ funds from the wallet, and sends ETH or calls contracts, several in one go if wa
 operation after a touch, the wallet submits it to the EntryPoint and pays the gas, and the account pays the
 wallet back. Only the Dabao's key can spend from the account; it has no elliptic-curve key.
 
+- **Without a wallet.** The page reads the chain through a public node (publicnode.com: Sepolia first, the
+  chain last shown, or one picked; Hoodi, Base Sepolia, Ethereum, OP, Base, Arbitrum): the balance, tokens,
+  details and apps work, and the Dabao signs apps' messages. What sends (Send, Add funds from the wallet,
+  setting a chain up, apps' transactions) asks for a wallet to pay the gas; Add funds also shows the address
+  to send ETH to from anywhere.
+
 - **Contract calls.** For a contract verified on Sourcify (a proxy's implementation included) the page lists
   its functions and takes their arguments; otherwise call data in hex. The page asks sourcify.dev about each
   address typed in. Calls are tried on the chain before the touch (once the account exists), so one that
@@ -84,9 +90,11 @@ asks the wallet it used then (without a prompt, if it still allows the site).
   hash (EIP-712 in the account's domain), and the app checks it with the account's `isValidSignature`
   (EIP-1271). Before the account exists on the chain the signature comes with how to make it (ERC-6492),
   which viem and universal validators take. Apps that only recover elliptic-curve signatures can't check it.
-- `wallet_switchEthereumChain` switches the browser wallet; `eth_chainId`, `eth_accounts`,
-  `wallet_getCapabilities` and `wallet_getCallsStatus` are answered without asking.
-- A request for another chain switches the browser wallet to it first.
+- `wallet_switchEthereumChain` switches the browser wallet (without one, the chain the page reads);
+  `eth_chainId`, `eth_accounts`, `wallet_getCapabilities` and `wallet_getCallsStatus` are answered without
+  asking.
+- A request for another chain switches the browser wallet to it first (without one, the chain the page reads,
+  if it has a public node).
 
 Tested on Sepolia with WalletConnect's sample dapp (react-app.walletconnect.com, SDK 2.23) through the real
 relay: it connects; the Dabao signs its `personal_sign`, which the dapp checks as valid with the account's
