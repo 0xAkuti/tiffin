@@ -5,6 +5,11 @@ xous-core branch `tiffin` (firmware). Dates are when the work landed; versions a
 
 ## 2026-12-10
 
+- **Check your recovery phrase** (firmware 2026.12.10.1, CLI 0.4.0): `tiffin setup verify`, "Check phrase…" in the
+  TUI and "Check" in the web app. The Dabao compares the phrase with its own after a touch and only says
+  whether it matches; nothing changes. Older firmware is asked to update first.
+- **Firmware versions are `YYYY.MM.DD.N`**, the date and that day's build number, so two builds of one day
+  can't share a version; `tools/firmware-release` refuses a version listed with other bytes.
 - **Wallet paths for any app and chain** (firmware 2026.12.10, SDK): an app names up to eight branches of
   the recovery phrase in its manifest, signed with the rest, on secp256k1 (BIP32: Bitcoin, Ethereum, Nostr,
   ...), ed25519 (SLIP-10: Solana, Aptos, Sui, Stellar, NEAR, ...) or P-256 (SLIP-10: NEO, Flow, ...):
