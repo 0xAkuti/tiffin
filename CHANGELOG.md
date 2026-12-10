@@ -3,6 +3,16 @@
 Tiffin spans four repositories: this one (CLI, bridge, docs), `tiffin-sdk`, `tiffin-apps`, and
 xous-core branch `tiffin` (firmware). Dates are when the work landed; versions are the apps'.
 
+## 2026-12-10
+
+- **Wallet paths for any app** (firmware 2026.12.10, SDK): an app names up to three branches of the
+  recovery phrase in its manifest (`wallets = ["m/84'/0'"]`: a coin's accounts, or one account), signed
+  with the rest, and gets their keys with `app.wallet_path`. Every step hardened, never shorter than
+  purpose and coin; BIP32 on secp256k1 (Bitcoin, Ethereum, Nostr, ...). The CLI, TUI and web install
+  screens show each as the coin it is (`Bitcoin accounts (SegWit)`, `Ethereum account 1`), marked
+  sensitive, with the path; unknown coin types are flagged. `wallet-eth` and `wallet-nostr` are
+  shorthands for `m/44'/60'` and `m/44'/1237'`, and apps built before keep working.
+
 ## 2026-12-09
 
 - **A post-quantum account in the web app**: send ETH and call contracts (functions from Sourcify, several
