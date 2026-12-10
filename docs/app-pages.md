@@ -1,7 +1,9 @@
 # App pages
 
 Status: works against the fake Dabao in Chromium (2026-12-10): Dice, Blackjack and Passwords are
-pages now, and a hostile page stays in its frame (`tiffin-web` `e2e/pages.spec.ts`).
+pages now; a hostile page stays in its frame; another browser finds a kept app's page by its link,
+else an index (`tiffin-web` `e2e/pages.spec.ts`). Dice's page on the board. IPFS: the gateway
+mapping is tested; ipfs.io and dweb.link allow browsers, but rate-limit busy addresses (429).
 
 An app can bring its own page for the web app: one HTML file, `page.html`, in its package. The web
 app shows it in a sandboxed frame under the app's name, and the page reaches the Dabao only through
@@ -17,12 +19,13 @@ and a program of the developer's own.
 ```toml
 [package.metadata.tiffin]
 page = "page.html"   # next to Cargo.toml
+page-url = "https://raw.githubusercontent.com/you/app/{ref}/page.html"   # optional
 ```
 
 `cargo tiffin build` puts the file in the `.tfn` as `page.html` and names it in `host.json`:
 
 ```json
-"page": {"sha512": "<128 hex digits>", "bytes": 10177}
+"page": {"sha512": "<128 hex digits>", "bytes": 10177, "url": "https://raw.githubusercontent.com/you/app/v1.2.0/page.html"}
 ```
 
 `host.json` is signed (`host.sig`, `package.sig`), so the page is the developer's through its hash.
@@ -30,9 +33,24 @@ page = "page.html"   # next to Cargo.toml
 package whose `page.html` and `host.json` don't match, or that has one without the other. Older
 readers ignore both.
 
-The Dabao keeps only `host.json` with a kept app (8 KiB), not the page. A browser shows the page
-it has with that hash: kept from an install or a `.tfn` opened there, or downloaded from an app
-index that lists the package. Otherwise the app's screen asks for its `.tfn`.
+The Dabao keeps only `host.json` with a kept app (8 KiB), not the page. A browser looks for the
+page with that hash, in this order:
+
+1. its own copy, from an install or a `.tfn` opened there;
+2. the link (`url`): `https://…` on a site that lets browsers download (raw.githubusercontent.com,
+   GitHub Pages; not GitHub release assets), or `ipfs://CID[/path]` through public gateways
+   (ipfs.io, dweb.link);
+3. an app index that lists the package (only its newest version);
+4. otherwise the app's screen asks for its `.tfn`.
+
+The hash decides, so a link is only transport: a changed file, a wrong gateway answer or a moved
+link just isn't shown. Give a link that never changes: a release tag (`{ref}`, filled from
+`cargo tiffin build --ref REF`, else `--tag`; without either the package has no link),
+`{version}`, or an IPFS CID. Tiffin's own apps link to their page at the release tag in
+tiffin-apps; that works once the repository is public.
+
+An app loaded into RAM from another computer has no `host.json` on the Dabao, so other browsers
+don't know its page (nor its commands).
 
 ## In the page
 
