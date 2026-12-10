@@ -55,16 +55,25 @@ NOTES_CLI = {
 
 
 def make_package(path, dev, app_id="com.example.hello", version="1.0.0", perms=3, code=b"code", tamper=None,
-                 ram=256 * 1024, cli=None, adapter=None, title="Hello", screen=None, fmt=2, developer=None):
-    """A package like `cargo tiffin build` writes (format 3; the image is not a real program)."""
+                 ram=256 * 1024, cli=None, adapter=None, title="Hello", screen=None, fmt=2, developer=None,
+                 wallets=None):
+    """A package like `cargo tiffin build` writes (format 3; the image is not a real program).
+    `wallets`: [(purpose, coin, account or None)] for a format 3 manifest."""
     major, minor, patch = map(int, version.split("."))
     app_version = major * 1_000_000 + minor * 1000 + patch
     image = b"TFNI" + struct.pack("<II", 0x10000, 0) + code
     code_hash = hashlib.sha512(b"tiffin.code.v1\0" + image[4:]).digest()
     aid = app_id.encode()
     head = struct.pack("<4I", fmt, app_version, perms | (ram // 4096) << 16, len(aid))
-    msg = b"tiffin.app.v1\0" + head + aid + raw(dev) + code_hash
-    man = head + aid.ljust(64, b"\0") + raw(dev) + code_hash + dev.sign(msg)
+    area = b""
+    if wallets is not None:
+        fmt = 3
+        for purpose, coin, account in wallets:
+            area += bytes([1, 2 if account is None else 3, 0, 0]) + struct.pack("<3I", purpose, coin, account or 0)
+        area = area.ljust(48, b"\0")
+    head = struct.pack("<4I", fmt, app_version, perms | (ram // 4096) << 16, len(aid))
+    msg = b"tiffin.app.v1\0" + head + aid + raw(dev) + code_hash + area
+    man = head + aid.ljust(64, b"\0") + raw(dev) + code_hash + dev.sign(msg) + area
     identity = hashlib.sha512(b"tiffin.id.v1\0" + raw(dev) + struct.pack("<I", len(aid)) + aid).digest()[:32]
     meta = json.dumps({"format": 3, "name": app_id.split(".")[-1], "app_id": app_id, "version": version,
                        "app_version": app_version, "description": "a test app", "ram": ram}).encode()
@@ -164,13 +173,39 @@ class CliTest(unittest.TestCase):
         self.assertIn("Checked    signed by its developer", out)
         self.assertNotIn("doesn't say how much RAM", out)
         self.assertIn("unsupported manifest", self.tiffin("info", str(make_package(self.tmp / "o.tfn", self.dev, ram=0)), ok=False))
-        # only format 2 (RAM beyond the code): not format 1 (the whole app)
-        for fmt in (1, 3):
+        # format 2 (RAM beyond the code) or 3 (with wallet paths): not format 1 (the whole app)
+        for fmt in (1, 4):
             bad = make_package(self.tmp / f"f{fmt}.tfn", self.dev, fmt=fmt)
             self.assertIn("unsupported manifest", self.tiffin("info", str(bad), ok=False))
+        bad = make_package(self.tmp / "f3.tfn", self.dev, fmt=3)
+        self.assertIn("manifest is 240 bytes, not 288", self.tiffin("info", str(bad), ok=False))
         self.tiffin("install", str(p), "--ram", "--yes")
         out = self.tiffin("list")
         self.assertRegex(self.tiffin("list", "-v"), r"Hello +com\.example\.hello +1\.0\.0 .* 100 \(150\) / 320 ")
+
+    def test_install_screen_names_the_wallets(self):
+        btc = make_package(self.tmp / "btc-1.0.0.tfn", self.dev, app_id="com.example.btc", perms=3,
+                           wallets=[(84, 0, None), (44, 60, 2), (44, 501, None)])
+        out = self.tiffin("info", str(btc))
+        self.assertIn("Checked    signed by its developer", out)
+        self.assertIn("! Bitcoin accounts: Uses the Bitcoin accounts (SegWit) of your recovery phrase (m/84'/0')", out)
+        self.assertIn("! Ethereum account 2: Uses Ethereum account 2 of your recovery phrase, on every EVM chain (m/44'/60'/2')", out)
+        self.assertIn("! Coin 501 keys: Uses the Coin 501 keys of your recovery phrase, a coin type Tiffin doesn't know", out)
+        info = json.loads(self.tiffin("info", str(btc), "--json"))
+        self.assertEqual(info["wallets"], ["m/84'/0'", "m/44'/60'/2'", "m/44'/501'"])
+        # format 2's wallet permissions are shown as the paths they give
+        eth = make_package(self.tmp / "eth-1.0.0.tfn", self.dev, app_id="com.example.eth", perms=3 | 64 | 128)
+        out = self.tiffin("info", str(eth))
+        self.assertIn("! Ethereum accounts: Uses the Ethereum accounts of your recovery phrase, on every EVM chain (m/44'/60')", out)
+        self.assertIn("! Nostr identity: Uses the Nostr identity of your recovery phrase (m/44'/1237')", out)
+        self.assertNotIn("wallet-eth", out)
+        # paths that overlap, or a format 2 wallet bit beside paths, don't parse
+        for perms, w in ((3, [(84, 0, None), (84, 0, 1)]), (3 | 64, [(84, 0, None)]), (3, [(45, 0, None)]), (3, [])):
+            bad = make_package(self.tmp / "bad.tfn", self.dev, perms=perms, wallets=w)
+            self.assertIn("unsupported manifest", self.tiffin("info", str(bad), ok=False))
+        # and the device takes it
+        self.tiffin("install", str(btc), "--ram", "--yes")
+        self.assertIn("com.example.btc", self.tiffin("list", "-v"))
 
     def test_list_shows_apps_that_ended(self):
         p = make_package(self.tmp / "hello-1.0.0.tfn", self.dev, ram=320 * 1024)

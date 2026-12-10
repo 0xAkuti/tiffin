@@ -244,7 +244,8 @@ def cmd_info(tf, a):
     if a.json:
         return dump({"ok": True, "app_id": p.app_id, "title": p.title, "about": p.about, "version": p.version,
                      "developer": p.developer.hex(), "identity": p.identity.hex(),
-                     "permissions": tiffinlib.perm_names(p.permissions), "ram": p.ram, "cli": p.cli,
+                     "permissions": tiffinlib.perm_names(p.permissions),
+                     "wallets": [tiffinlib.wallet_path_str(w) for w in p.wallets], "ram": p.ram, "cli": p.cli,
                      "screen": p.screen, "adapter": p.adapter, "index_developer": r.pin,
                      "developer_name": r.pin_name or p.host.get("developer"),
                      "developer_named_by": "index" if r.pin_name else ("package" if p.host.get("developer") else None),
