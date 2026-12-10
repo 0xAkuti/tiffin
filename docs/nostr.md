@@ -30,8 +30,8 @@ The signer keeps going on the site's other pages, and starts again the next time
 that take a recovery phrase make the same key, and restoring the phrase on another Dabao brings
 it back.
 
-The key service gives the app the branch `m/44'/1237'` (permission `wallet-nostr`, like
-`wallet-eth` for `m/44'/60'`; `app-identity.md`, "Wallet paths"), and the app derives the rest. The key stays in
+The key service gives the app the branch `m/44'/1237'` (its manifest's wallet path, as eth's is
+`m/44'/60'`; `app-identity.md`, "Wallet paths"), and the app derives the rest. The key stays in
 the app's memory.
 
 ## The app's requests

@@ -37,14 +37,14 @@ builds the bundle could give any app any id); the code hash alone (every update 
 ## Manifest
 
 At most one `TfnA` tag per app in the apps image. The tag is `u32le(index)` followed by the
-manifest (240 bytes, or 288 in format 3), where `index` is the position of the app's `IniF` tag in the apps image
+manifest (464 bytes), where `index` is the position of the app's `IniF` tag in the apps image
 (0 = first app). The index is covered by the bundle signature; the manifest's code hash ties
 it to the code, so a manifest attached to the wrong app fails the hash check. Apps without a
 manifest (dabao-console) simply have no tag. All integers little-endian:
 
 | Offset | Size | Field |
 | --- | --- | --- |
-| 0 | 4 | `format` = 2 (format 1, whose RAM covered the whole app, is no longer accepted) |
+| 0 | 4 | `format` = 3 (formats 1 and 2 are no longer accepted) |
 | 4 | 4 | `app_version` (monotonic, for anti-rollback) |
 | 8 | 4 | `permissions` (bit field requested by the developer, see below) in the low 16 bits, and the app's RAM in 4 KiB pages in the high 16: what it may hold beyond its code and data (`docs/ram.md`) |
 | 12 | 4 | `app_id_len` |
@@ -52,19 +52,20 @@ manifest (dabao-console) simply have no tag. All integers little-endian:
 | 80 | 32 | `dev_pubkey` |
 | 112 | 64 | `code_hash` (SHA-512) |
 | 176 | 64 | `signature`: ed25519 (`verify_strict`) by `dev_pubkey` over the message below |
+| 240 | 224 | the wallet paths: eight 28-byte slots (see "Wallet paths") |
 
 ```
 message = "tiffin.app.v1\0" || format || app_version || permissions || app_id_len
-          || app_id (app_id_len bytes) || dev_pubkey || code_hash [|| wallet paths (format 3)]
+          || app_id (app_id_len bytes) || dev_pubkey || code_hash || wallet paths (224 bytes)
 ```
 
-**Format 3** (288 bytes, 2026-12-10) is format 2 followed by the app's wallet paths (see
-"Wallet paths" below): three 16-byte slots at 240, each `scheme u8` (1: BIP32 on secp256k1),
-`depth u8` (2 or 3), two zero bytes, `purpose u32`, `coin u32`, `account u32` (zero at depth 2);
-unused slots are zero and come last. The 48 bytes are signed after the code hash. Only an app
-that declares wallet paths is format 3; the firmware reads both formats, so apps built before
-keep working and an app without paths still runs on older firmware. A format 3 manifest has
-neither of format 2's wallet bits.
+Each wallet path slot is `curve u8` (1 secp256k1, 2 ed25519, 3 NIST P-256), `depth u8` (2 to
+6), two zero bytes, then six `u32` indexes without the hardened bit, zero past the depth.
+Unused slots are zero and come last.
+
+Format 2 (240 bytes, no wallet paths, wallet permission bits 6 and 7) and format 3 as it was
+for a day (288 bytes, three BIP32 slots) are no longer accepted (2026-12-10): apps are rebuilt
+with the SDK of that date.
 
 ### Code hash
 
@@ -187,8 +188,7 @@ in the signed bundle (the `tiffin` CLI will show them at install). Names as `tif
 | 3 | `fido` | the FIDO HID interface, one app at a time (usb-bao1x `fido.rs`, `docs/fido.md`) |
 | 4 | `storage` | records on the device, sealed for the app (`docs/app-data.md`) |
 | 5 | `ledger-hid` | the Ledger-compatible HID interface, one app at a time (`docs/eth.md`) |
-| 6 | `wallet-eth` | format 2 only: the wallet path `m/44'/60'` (see "Wallet paths") |
-| 7 | `wallet-nostr` | format 2 only: the wallet path `m/44'/1237'` |
+| 6, 7 | | unused (were `wallet-eth` and `wallet-nostr`, now wallet paths); refused |
 | 8 | `host-console` | full use of usb-bao1x: serial console hooks, CDC writes, keystrokes |
 | 9 | `reset` | reset the chip (susres reboot ops) |
 | 10 | `keystore-admin` | raw keystore operations: app-key slots outside the Tiffin range, wrap/unwrap oracle, ephemeral key, flags, bootwait, counters |
@@ -216,34 +216,55 @@ An app may use branches of the recovery phrase's BIP39 seed, so its accounts are
 wallets make from the same words (`docs/eth.md`, `docs/nostr.md`). The manifest names them, the
 developer signs them with the rest, and the owner sees them before installing; the key service
 hands out a node (`TiffinWalletNode` 8206, `keystore_api::tiffin::WalletOp`) only at a path the
-caller's verified manifest names, or below one. Format 2 has two fixed grants, the bits
-`wallet-eth` (`m/44'/60'`) and `wallet-nostr` (`m/44'/1237'`); format 3 names up to three paths
-of its own. `cargo tiffin` turns `wallets = ["m/84'/0'"]` in the package metadata into format 3
-(with `wallet-eth`/`wallet-nostr` as paths beside it), and keeps format 2 without it.
+caller's verified manifest names on the same curve, or below one. `cargo tiffin` reads them from
+`wallets = ["m/44'/60'", "ed25519:m/44'/501'"]` in the package metadata.
+
+A path is a curve and its steps. The curve says how keys are made from the seed
+(libs/tiffin-wallet):
+
+| Curve | Derivation | Chains |
+| --- | --- | --- |
+| `secp256k1` (the default) | BIP32 | Bitcoin, Ethereum and every EVM chain, Cosmos, Tron, XRP, Nostr, ... |
+| `ed25519` | SLIP-10 | Solana, Aptos, Sui, Stellar, NEAR, TON, Tezos tz1, Hedera, ... |
+| `nist256p1` | SLIP-10 | NEO, Flow, Tezos tz3, ... |
 
 Rules (libs/tiffin-manifest `wallet`, checked when a manifest is parsed, so in the key service,
 the app manager, the store and the host tools alike):
 
-- `m/purpose'/coin'` or `m/purpose'/coin'/account'`, purpose 44, 48, 49, 84 or 86. Never
-  shorter: `m` or `m/44'` would give every coin's keys.
+- 2 to 6 steps. Never shorter: `m/44'` would give every coin's keys.
 - Every step hardened. With a non-hardened child's private key and its parent's extended public
   key (wallets share these for watch-only accounts), anyone gets the parent's private key, and
-  every account below it. The app derives non-hardened steps itself, inside its own branch.
-- At most three paths, none equal to or below another (one grant, one encoding).
-- BIP32 on secp256k1 only (scheme 1). Solana, Cardano, Polkadot and others use other schemes
-  and need firmware support.
-- Tiffin's own keys don't come from a BIP32 path: the master is `HKDF(seed, MASTER_SALT)`, so no
-  path reaches another app's keys.
+  every account below it. The app derives non-hardened steps itself, inside its own branch;
+  the key service derives hardened ones only (up to 10 steps).
+- Any purpose and coin. The firmware has no list of them, so an app for a chain or a standard
+  Tiffin doesn't know (BIP-87 multisig, BIP-352 silent payments, BIP-85 child phrases, EIP-2645,
+  SLIP-44's thousands of coins) needs no firmware change. Which keys a path reaches is for the
+  owner to judge, from the names install screens give it (below).
+- At most eight paths, none equal to or below another on the same curve (one grant, one
+  encoding). The same numbers on two curves are two unrelated sets of keys.
+- Tiffin's own keys don't come from these derivations: the master is `HKDF(seed, MASTER_SALT)`,
+  so no path reaches another app's keys.
+- Not yet: Cardano (BIP32-Ed25519, which wallets make from the phrase's entropy, not its seed)
+  and Polkadot (sr25519).
 
 Install screens (tiffin-package `wallet_help`, tiffinlib `wallet_help`, the web app's
-`walletInfo`) name each path from a SLIP-44 list of coins whose wallets use BIP32 on secp256k1,
-never from text the app supplies: `Bitcoin accounts (SegWit)`, `Ethereum account 1` (on every EVM
-chain), `Nostr identity`, `Test network accounts` (every coin's test networks). A coin type
-not on the list shows as `Coin N keys`, "a coin type Tiffin doesn't know". All are marked
-sensitive and show the path.
+`walletInfo`) name each path from `wallet-paths.json` (the same file in tiffin-sdk
+`crates/tiffin-package/src`, here in `tools/tiffin_cli` and in tiffin-web `src/lib/tiffin`),
+never from text the app supplies:
 
-The device's app list (`apps`) has no wallet paths: an installed format 3 app's details show its
-other permissions only (format 2's wallet bits are shown).
+- Purposes whose second step is a SLIP-44 coin (44, 48, 49, 84, 86, 87, 352, 1017) name the coin
+  on that curve: `Bitcoin accounts (SegWit)`, `Ethereum account 1` (on every EVM chain),
+  `Solana accounts`, `Nostr identity`. A third step is the account. A coin not on the list for
+  that curve is `Coin N keys`, "a coin Tiffin doesn't know".
+- Other known purposes have a name of their own: `Derived seeds` (BIP-85), `Layer 2 keys`
+  (EIP-2645), `Sign-in keys` (SLIP-13), `Encryption keys` (SLIP-17).
+- Anything else is `Keys at <path>`, "a path Tiffin doesn't know".
+
+All are marked sensitive and show the path (`ed25519:m/44'/501'`; secp256k1 has no prefix).
+Adding a coin or a purpose to the list changes only the host tools.
+
+The device's app list (`apps`) has no wallet paths: an installed app's details show its
+other permissions only.
 
 ## Anti-rollback (later)
 

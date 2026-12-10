@@ -54,7 +54,7 @@ image that would reach them. Flashing firmware doesn't touch them. The first pag
 then up to seven runs of pages: first page, pages); each entry is whole pages: a header page,
 then the runtime image, then its host part, in those runs in order. A new entry takes the
 smallest free run that holds it (best fit), else the largest free runs, so free space never
-needs entries moved (a power cut while moving one could lose it). The header (324 bytes): `"TFNS"`, format, image length, host part length,
+needs entries moved (a power cut while moving one could lose it). The header (548 bytes): `"TFNS"`, format, image length, host part length,
 SHA-512(manifest ‖ image ‖ host part), the manifest, and `pad`, where the image starts in its
 first page. An app takes only the pages it needs (fido about 220 KiB, age about 115), so the
 store holds as many apps as fit, not a fixed three. The header and then the directory entry are
@@ -127,10 +127,12 @@ running), maps the read-only pages, pins the entry and answers the identity; the
 that fails is skipped; the boot continues. `tiffin install` (which keeps the app) starts the
 new entry the same way; `tiffin install --ram` loads it into RAM.
 
-**RAM.** The manifest's `ram` (format 2) is what the app may hold beyond its image; an app running
+**RAM.** The manifest's `ram` is what the app may hold beyond its image; an app running
 from the store is held to that plus the pages of its image that aren't mapped from there (data,
-bss, the start page; `docs/ram.md`). Store format 4 (directory version 3) holds only such apps:
-firmware with it starts with an empty store, and apps are installed again.
+bss, the start page; `docs/ram.md`). Store format 6 (directory version 4, 2026-12-10) holds
+manifests of format 3 only (wallet paths on a curve): firmware with it starts with an empty
+store, and apps are installed again, rebuilt with the SDK of that date. Their keys and data
+stay.
 
 ## Board results (2026-11-28, single owner)
 
