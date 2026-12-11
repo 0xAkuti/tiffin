@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""tiffin: apps for your Dabao (docs/tiffin-cli.md).
+"""tiffin: apps for your Dabao (https://tiffin.akuti.xyz/docs/reference/cli/).
 
   tiffin tui                 everything below, in a full-screen app
 

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""tiffin tui: Tiffin as an app in the terminal (docs/tiffin-cli.md, TUI).
+"""tiffin tui: Tiffin as an app in the terminal (https://tiffin.akuti.xyz/docs/reference/cli/).
 
 Three tabs: your apps (each opens its own screen, `appview.py`), getting apps, and your Dabao
 (keys, paired computers, backups). Everything goes through the CLI's core (`ops.py`); device
