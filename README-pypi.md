@@ -14,7 +14,7 @@ each app: its commands, the age plugin, the SSH agent. It has a terminal UI and 
 
 ## Requirements
 
-- A Dabao running Tiffin firmware ([build](https://github.com/0xAkuti/tiffin/blob/main/docs/BUILD.md)).
+- A Dabao running Tiffin firmware ([install it](https://tiffin.akuti.xyz/docs/use/install-firmware/)).
 - Python 3.9 or later.
 - Linux: read/write access to the device's hidraw node. `tiffin doctor --udev-rule` prints a udev rule.
 - macOS, Windows: hidapi (installed as a dependency).
@@ -88,10 +88,11 @@ The board has two touch pads:
 
 ## Documentation
 
-- [CLI and TUI](https://github.com/0xAkuti/tiffin/blob/main/docs/tiffin-cli.md)
-- [Touch](https://github.com/0xAkuti/tiffin/blob/main/docs/touch.md)
-- [Security model](https://github.com/0xAkuti/tiffin/blob/main/docs/security.md)
-- [App SDK](https://github.com/0xAkuti/tiffin-sdk/blob/main/docs/developer-guide.md)
+- [Quickstart](https://tiffin.akuti.xyz/docs/get-started/quickstart-cli/)
+- [Command reference](https://tiffin.akuti.xyz/docs/reference/cli/)
+- [Touch](https://tiffin.akuti.xyz/docs/use/touch/)
+- [Security model](https://tiffin.akuti.xyz/docs/concepts/security-model/)
+- [Build apps](https://tiffin.akuti.xyz/docs/develop/overview/)
 
 ## License
 

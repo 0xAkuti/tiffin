@@ -20,10 +20,10 @@ What runs on a Dabao today, each app isolated from the others:
 
 Every secret is used only after a touch of the Dabao's touch pad (a BIO core runs the sensor): a
 tap of PB1 approves, a touch of PC1 refuses, and a 2-second hold unlocks age or SSH signing for 5 minutes
-(`tiffin lock` ends it; `docs/touch.md`). Kept apps run their code in place from the on-chip RRAM, so
-five or six run at once in the chip's 2 MiB of RAM. A malicious app with a valid manifest tries 34
-ways to get at the others: all stopped (`docs/malicious-app.md`). What this protects against,
-and what it doesn't: `docs/security.md`.
+(`tiffin lock` ends it; [touches](https://tiffin.akuti.xyz/docs/use/touch/)). Kept apps run their code in place from the on-chip RRAM, so
+five or six run at once in the chip's 2 MiB of RAM. A malicious app with a valid manifest tries 40
+ways to get at the others: all stopped ([malicious app](https://tiffin.akuti.xyz/docs/concepts/malicious-app/)). What this protects against,
+and what it doesn't: [security model](https://tiffin.akuti.xyz/docs/concepts/security-model/).
 
 ## Use
 
@@ -37,38 +37,18 @@ tiffin install age && age-plugin-tiffin --identity > tiffin.txt
 tiffin tui                                           # all of it, full screen
 ```
 
-Or in the browser, nothing to install: [tiffin-web](https://github.com/0xAkuti/tiffin-web)
+Or in the browser, nothing to install: [the manager](https://tiffin.akuti.xyz/manage/)
 (Chrome or Edge, over WebHID) installs and manages apps, runs their screens, decrypts and encrypts
 with age, and sets up, pairs and backs up the Dabao.
 
-Make an app: `cargo install --git https://github.com/0xAkuti/tiffin-sdk cargo-tiffin`, then
-`cargo tiffin new` (`tiffin-sdk/docs/developer-guide.md`).
+Make an app: `cargo install cargo-tiffin`, then `cargo tiffin new` ([Build apps](https://tiffin.akuti.xyz/docs/develop/overview/)).
 
 ## Docs
 
-| Doc | What |
-| --- | --- |
-| `docs/apps.md` | the app system: SDK, packages, releases, indexes, install, trust |
-| `docs/tiffin-cli.md` | the `tiffin` command |
-| `docs/app-identity.md` | app identity, manifests, the key service |
-| `docs/usb-router.md` | how programs on the computer talk to apps |
-| `docs/hot-install.md`, `docs/app-store.md` | installing without reflashing; the owner-signed store |
-| `docs/app-data.md` | small sealed records apps keep on the device |
-| `docs/recovery.md` | `tiffin setup`: the device's keys, recovery words shown once or imported; app data backups |
-| `docs/age.md`, `docs/totp.md`, `docs/fido.md` | the apps: age, TOTP, the FIDO2 security key |
-| `docs/ssh.md` | SSH logins and git commit signing with the security key |
-| `docs/eth.md`, `docs/nostr.md` | the Ethereum app (the Dabao as a Ledger, your accounts) and the Nostr app (a remote signer) |
-| `docs/ethpq.md` | the Ethereum PQ app: post-quantum signatures, on the chip's SHA-3 engine and BIO cores |
-| `docs/passwords.md` | the Passwords app: logins kept on the Dabao, passwords made by its random number generator |
-| `docs/games.md` | Dice and Blackjack: signed rolls, and a deck the Dabao locks in before dealing |
-| `docs/guides/` | using the Dabao with other programs: SSH and git, disk and Bitwarden unlock, Nostr apps, passkey wallets |
-| `docs/security.md` | the threat model: what is protected, against whom, and the known gaps |
-| `docs/malicious-app.md` | a malicious app against the isolation: 34 attacks stopped |
-| `docs/ram.md` | RAM limits per app, code run from the store |
-| `docs/demo.md` | the three-minute demo, with the commands |
-| `docs/day1.md` | what the xous-core source says about isolation on this chip |
-| `docs/BUILD.md` | building the firmware, pins, Tiffin's patches to xous-core |
-| `docs/publishing.md` | pushing the repositories |
+The documentation is at [tiffin.akuti.xyz/docs](https://tiffin.akuti.xyz/docs/): using a Dabao, the apps, guides, building
+apps, how Tiffin works, the reference and the internals. Its source is in
+[tiffin-web](https://github.com/0xAkuti/tiffin-web/tree/main/docs). `docs/BUILD.md` here holds the firmware
+build pins and Tiffin's patches to xous-core.
 
 ## Layout
 

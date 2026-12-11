@@ -18,7 +18,7 @@ No compiler is needed on the host, only Docker:
 
 ```sh
 tools/xous-build dabao dabao-console --no-timestamp --kernel-feature debug-proc
-# also build the isolation probe (docs/day1.md) and the malicious-app demo
+# also build the isolation probe and the malicious-app demo
 # (docs/malicious-app.md; dev only), then package them to load at runtime:
 tools/xous-build dabao dabao-console tiffin-probe tiffin-evil --no-timestamp --kernel-feature debug-proc
 tiffin dev package tiffin-evil && tiffin install tiffin-evil.tfn --ram
