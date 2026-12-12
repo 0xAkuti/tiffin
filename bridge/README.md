@@ -63,7 +63,10 @@ Verified in the xous-core source (`bao1x-boot/boot1/src/repl.rs`), not guessed:
 - Getting from a running Xous back to boot1 needs a reset. The gate tries, in order:
   1. `xous_reboot_cmd` from `gate.conf` (empty by default; stock dabao-console has no reboot
      command; Tiffin's build has `reboot`, so set `xous_reboot_cmd = reboot`). With it, a flash
-     from a running Xous takes about 40 s for the apps image, with no one at the board;
+     from a running Xous takes about 40 s for the apps image, with no one at the board. Only
+     Tiffin's **bench** builds have the console (`tools/xous-build dabao dabao-console ...`);
+     a release build has no serial port, so after flashing one, getting back to boot1 needs a
+     human (PROG held while plugging in);
   2. power-cycling the configured hub port;
   3. otherwise it answers `ERR WRONG_MODE`, and a human presses RESET or replugs.
 
@@ -176,7 +179,8 @@ Host dabao-host
 2. Do **not** disable bootwait (see above). `tools/board console bootwait check` should
    report `Enable`.
 3. Flash loader, kernel and apps at the same revision once:
-   `tools/board flash-build` (concatenates `loader.uf2 xous.uf2 apps.uf2`).
+   `tools/board flash-build` (concatenates `loader.uf2 xous.uf2 apps.uf2`). Flash bench builds
+   only: the console, `console`, `watch` and hands-free reflashing need it.
 4. Use a dev board with test keys only. Loading your own firmware puts the chip in developer
    mode and erases its factory secrets; anything the agent can reach, it can read.
 
