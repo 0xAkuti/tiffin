@@ -506,7 +506,7 @@ MGR_STATUS = {1: "bad request", 2: "the app is too large for the Dabao", 3: "the
               4: "the Dabao refused the app (signature, or it is already running)",
               5: "not enough memory on the Dabao: stop an app first", 6: "that app can't be stopped",
               8: "nobody touched the Dabao", 9: "the Dabao is already waiting for a touch",
-              10: "refused on the Dabao"}
+              10: "refused on the Dabao", 11: "another app on the Dabao already uses this wallet"}
 CHUNK = 2043  # frame payload 2048 minus op and offset
 
 
@@ -525,6 +525,24 @@ def unload_app(transport, pid):
 
 
 MGR_START = 0x2d
+MGR_TOUCH_CHECK = 0x2e
+
+
+def touch_needed(transport, request):
+    """What the Dabao would wait for before it runs `request` (a manager request): 0 nothing,
+    1 a touch, 2 a hold of PB1 (firmware 2026.12.12.2 on: installing an app it doesn't have, an
+    update with new rights, removing an app with wallet paths). Older firmware: 0."""
+    r = transport.request(ROUTER, bytes([MGR_TOUCH_CHECK]) + request)
+    return r[1] if r and r[0] == 0 and len(r) == 2 else 0
+
+
+def _touch_first(transport, request, touch):
+    """Asks `touch(hold)` to tell the person if the Dabao will wait for a touch before `request`;
+    returns the timeout for it."""
+    need = touch_needed(transport, request) if touch else 0
+    if need:
+        touch(need == 2)
+    return TOUCH_TIMEOUT if need else TIMEOUT
 
 
 def start_app(transport, identity):
@@ -562,7 +580,8 @@ STORE_STATUS = {1: "this computer isn't paired with the Dabao", 2: "no computer 
                 10: "the Dabao's storage failed", 11: "not installed", 12: "the Dabao is already set up",
                 13: "the words didn't match; nothing was changed", 14: "the Dabao isn't set up yet",
                 15: "this backup belongs to another Dabao, or is damaged",
-                16: "that isn't this Dabao's recovery phrase"}
+                16: "that isn't this Dabao's recovery phrase",
+                17: "another app on the Dabao already uses this wallet"}
 OWNER_PERSIST, OWNER_REMOVE, OWNER_SETUP, OWNER_RESET, OWNER_BACKUP, OWNER_RESTORE, OWNER_UNPAIR = 1, 2, 3, 4, 5, 6, 7
 OWNER_RENAME, OWNER_WIPE_DATA, OWNER_BOOT, OWNER_VERIFY_PHRASE = 8, 9, 10, 11
 MAX_HOST_PART = 8192
@@ -681,31 +700,36 @@ def upload(transport, image, host=b""):
             raise RuntimeError(MGR_STATUS.get(r[0] if r else -1, "no answer from the Dabao"))
 
 
-def upload_kept(transport, image, manifest, sign, host=b""):
+def upload_kept(transport, image, manifest, sign, host=b"", touch=None):
     """Uploads an app straight into the Dabao's store (nothing of it held in RAM there); the
-    owner signs first."""
+    owner signs first. `touch(hold)` is called if the Dabao waits for one first (a new app, or
+    new rights)."""
     data = image + host
     challenge = _store(transport, bytes([MGR_CHALLENGE]))[:32]
     digest = hashlib.sha512(manifest + data).digest()
     sig = sign(owner_message(OWNER_PERSIST, challenge, digest))
-    r = transport.request(ROUTER, bytes([MGR_PERSIST_STREAM]) + sig + digest + manifest
-                          + struct.pack("<II", len(data), len(image)))
-    _store_reply(r)
+    req = bytes([MGR_PERSIST_STREAM]) + sig + digest + manifest + struct.pack("<II", len(data), len(image))
+    _store_reply(transport.request(ROUTER, req, _touch_first(transport, req, touch)))
     reqs = [(ROUTER, bytes([MGR_CHUNK]) + struct.pack("<I", off) + data[off:off + CHUNK])
             for off in range(0, len(data), CHUNK)]
     for r in transport.request_many(reqs):
         _store_reply(r)
 
 
-def start_uploaded(transport, manifest):
-    r = _mgr(transport, bytes([MGR_COMMIT]) + manifest)
+def start_uploaded(transport, manifest, touch=None):
+    """Starts what was uploaded (`upload` or `upload_kept`). `touch(hold)`: as in `upload_kept`,
+    for an app loaded into RAM."""
+    req = bytes([MGR_COMMIT]) + manifest
+    r = _mgr_reply(transport.request(ROUTER, req, _touch_first(transport, req, touch)))
     return r[0], r[1:33]
 
 
-def forget_app(transport, identity, sign):
+def forget_app(transport, identity, sign, touch=None):
+    """Removes an app from the store; `touch(hold)` as in `upload_kept` (an app with wallet paths)."""
     challenge = _store(transport, bytes([MGR_CHALLENGE]))[:32]
     sig = sign(owner_message(OWNER_REMOVE, challenge, hashlib.sha512(identity).digest()))
-    _store(transport, bytes([MGR_FORGET]) + identity + sig)
+    req = bytes([MGR_FORGET]) + identity + sig
+    _store(transport, req, _touch_first(transport, req, touch))
 
 
 def stored_apps(transport):

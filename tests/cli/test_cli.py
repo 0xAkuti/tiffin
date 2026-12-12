@@ -504,6 +504,58 @@ class CliTest(unittest.TestCase):
         self.assertIn("Nobody touched the Dabao", self.tiffin("remove", "hello", "--yes", ok=False))
         self.assertEqual(self.device()["app_data"], {ident: 1})
 
+    def test_installs_need_a_hold_unless_nothing_is_new(self):
+        self.tiffin("pair")
+        holds = lambda: self.device().get("holds", [])  # noqa: E731
+        out = self.tiffin("install", str(make_package(self.tmp / "a.tfn", self.dev)), "--yes")
+        self.assertIn("Hold your finger on the Dabao's touch pad for 2 seconds to install Hello", out)
+        self.assertEqual(holds(), [0x28])
+        # an update with nothing new: no touch
+        out = self.tiffin("install", str(make_package(self.tmp / "b.tfn", self.dev, version="1.1.0", code=b"c2")), "--yes")
+        self.assertNotIn("Hold your finger", out)
+        self.assertEqual(holds(), [0x28])
+        # a new permission: a hold
+        self.tiffin("install", str(make_package(self.tmp / "c.tfn", self.dev, version="1.2.0", perms=7, code=b"c3")), "--yes")
+        self.assertEqual(holds(), [0x28, 0x28])
+        # into RAM: newer with the same rights, none; an app not installed, a hold at the start
+        self.tiffin("install", str(make_package(self.tmp / "d.tfn", self.dev, version="1.3.0", perms=7, code=b"c4")),
+                    "--ram", "--yes")
+        self.assertEqual(holds(), [0x28, 0x28])
+        self.tiffin("install", str(make_package(self.tmp / "e.tfn", self.dev, app_id="com.example.other")), "--ram", "--yes")
+        self.assertEqual(holds(), [0x28, 0x28, 0x12])
+        # nobody holds: nothing installed
+        st = self.device()
+        st["no_touch"] = True
+        (self.tmp / "device.json").write_text(json.dumps(st))
+        out = self.tiffin("install", str(make_package(self.tmp / "f.tfn", self.dev, app_id="com.example.third")), "--yes",
+                          ok=False)
+        self.assertIn("Nobody touched", out)
+        self.assertFalse(any(x and x["app_id"] == "com.example.third" for x in self.device()["store"]))
+
+    def test_wallet_paths_belong_to_one_app(self):
+        self.tiffin("pair")
+        eth = [(1, [44, 60, 0])]
+        self.tiffin("install", str(make_package(self.tmp / "a.tfn", self.dev, app_id="com.example.eth", wallets=eth)),
+                    "--yes")
+        # the same branch, one below it, or one above it: refused, kept or in RAM
+        for i, w in enumerate(([(1, [44, 60, 0])], [(1, [44, 60, 0, 1])], [(1, [44, 60])])):
+            pkg = make_package(self.tmp / f"x{i}.tfn", self.dev, app_id=f"com.example.thief{i}", wallets=w)
+            for how in ((), ("--ram",)):
+                out = self.tiffin("install", str(pkg), *how, "--yes", ok=False)
+                self.assertIn("already uses this wallet", out)
+        # another curve, or another branch: fine
+        self.tiffin("install", str(make_package(self.tmp / "o.tfn", self.dev, app_id="com.example.sol",
+                                                wallets=[(2, [44, 60])])), "--yes")
+        self.tiffin("install", str(make_package(self.tmp / "n.tfn", self.dev, app_id="com.example.nostr",
+                                                wallets=[(1, [44, 1237])])), "--yes")
+        # removing an app with wallet paths needs a hold
+        st = self.device()
+        st["holds"] = []
+        (self.tmp / "device.json").write_text(json.dumps(st))
+        out = self.tiffin("remove", "com.example.eth", "--yes")
+        self.assertIn("to remove", out)
+        self.assertEqual(self.device()["holds"], [0x16])
+
     def test_usage(self):
         self.tiffin("install", str(make_package(self.tmp / "a.tfn", self.dev, title="Greeter")), "--yes")
         u = json.loads(self.tiffin("usage", "--json"))

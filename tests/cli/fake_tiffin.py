@@ -75,8 +75,48 @@ def manifest(m):
     ident = hashlib.sha512(b"tiffin.id.v1\0" + dev + struct.pack("<I", n) + app_id).digest()[:32]
     # libs/tiffin-manifest: RAM in 4 KiB pages above 16 bits of permissions
     perms, ram = word & 0xFFFF, (word >> 16) * 4096
+    wallets = []
+    for i in range(8):  # tiffin-manifest wallet slots: curve, depth, 2 zero bytes, 6 indexes
+        s = m[240 + 28 * i:268 + 28 * i]
+        if any(s):
+            wallets.append((s[0], struct.unpack_from("<6I", s, 4)[:s[1]]))
     return {"app_id": app_id.decode(), "version": version, "perms": perms, "dev": dev, "code": code,
-            "ok": fmt == 3 and len(m) == 464 and ram > 0 and verify(dev, sig, msg), "identity": ident, "ram": ram}
+            "ok": fmt == 3 and len(m) == 464 and ram > 0 and verify(dev, sig, msg), "identity": ident, "ram": ram,
+            "wallets": wallets}
+
+
+def covers(a, b):
+    """Wallet path `a` is `b` or above it (same curve)."""
+    return a[0] == b[0] and b[1][:len(a[1])] == a[1]
+
+
+def wallet_taken(st, m):
+    """As keystore tiffin.rs: another app, running or installed, has an overlapping wallet path."""
+    others = [[tuple(w) for w in a.get("wallets", [])] for a in st["apps"] if a["identity"] != m["identity"].hex()]
+    others += [manifest(bytes.fromhex(s["manifest"]))["wallets"] for s in st["store"]
+               if s and s["identity"] != m["identity"].hex()]
+    return any(covers(w, o) or covers(o, w) for ws in others for o in ws for w in m["wallets"])
+
+
+def touch_needed(st, p):
+    """As usb-bao1x manager.rs `touch_needed` for installs and removals: 0 none, 2 a hold."""
+    def install(man, ram):
+        new = manifest(man)
+        old = [manifest(bytes.fromhex(s["manifest"])) for s in st["store"] if s and s["identity"] == new["identity"].hex()]
+        if not old:
+            return 2
+        o = max(old, key=lambda x: x["version"])
+        adds = new["perms"] & ~o["perms"] or any(not any(covers(x, w) for x in o["wallets"]) for w in new["wallets"])
+        return 2 if adds or (ram and new["version"] < o["version"]) else 0
+    op, body = p[0], p[1:]
+    if op == 0x28 and len(body) == 128 + 464 + 8:
+        return install(body[128:592], False)
+    if op == 0x12 and st.get("loaded"):
+        return install(body, True)
+    if op == 0x16 and len(body) == 96:
+        return 2 if any(s and s["identity"] == body[:32].hex() and manifest(bytes.fromhex(s["manifest"]))["wallets"]
+                        for s in st["store"]) else 0
+    return 0
 
 
 def store_err(code):
@@ -89,10 +129,12 @@ def start(st, image, man):
         return b"\x03"
     if not m["ok"] or m["perms"] & 0xFF00 or any(a["identity"] == m["identity"].hex() for a in st["apps"]):
         return b"\x04"
+    if wallet_taken(st, m):
+        return b"\x0b"
     pid = next(p for p in range(9, 32) if all(a["pid"] != p for a in st["apps"]))
     st["apps"].append({"pid": pid, "app_id": m["app_id"], "version": m["version"], "perms": m["perms"],
                        "identity": m["identity"].hex(), "dev": m["dev"][:8].hex(), "runtime": True,
-                       "ram_limit": m["ram"]})
+                       "ram_limit": m["ram"], "wallets": m["wallets"]})
     st.setdefault("stopped", [])[:] = [s for s in st.get("stopped", []) if s["identity"] != m["identity"].hex()[:16]]
     return bytes([0, pid]) + m["identity"]
 
@@ -278,6 +320,8 @@ def persist(st, sig, man, up):
     old = [i for i, s in enumerate(st["store"]) if s and s["identity"] == m["identity"].hex()]
     if old and st["store"][old[0]]["version"] > m["version"]:
         return store_err(5)
+    if wallet_taken(st, m):
+        return store_err(17)
     free = [i for i, s in enumerate(st["store"]) if s is None]
     used = sum(store_pages(s["image_len"] + s["host_len"]) for i, s in enumerate(st["store"]) if s and i not in old)
     if not free or used + store_pages(len(up)) > STORE_PAGES:
@@ -310,6 +354,13 @@ def router(st, p):
         return setup_op(st, op, body)
     if 0x20 <= op <= 0x24:
         return backup_op(st, op, body)
+    if op == 0x2e:  # what a request would wait for
+        return bytes([0, touch_needed(st, body)]) if body and body[0] != 0x2e else b"\x01"
+    need = touch_needed(st, p)
+    if need:  # the device waits for a hold of PB1; given here unless `no_touch`
+        if st.get("no_touch"):
+            return b"\x08"
+        st.setdefault("holds", []).append(op)
     up = bytes.fromhex(st["upload"])
     if op == 0x10:
         total, image_len = struct.unpack("<II", body[:8])

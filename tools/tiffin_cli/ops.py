@@ -560,12 +560,14 @@ class Tiffin:
         if ask and not self.ui.confirm(f"{what} {p.title}?"):
             raise Cancelled()
         key = self.paired_key(pair_if_needed=True) if keep else None
+        # a new app, or new rights: the Dabao waits for a hold (it says which, `touch_needed`)
+        hold_to = lambda hold: self.ui.touch(f"{what.lower()} {p.title}", hold=hold)  # noqa: E731
         t0 = time.monotonic()
         for a in same:  # the old version stops; the new one starts with the same identity and keys
             self.call(tiffinlib.unload_app, a["pid"])
         self.ui.progress(0, len(p.image), p.title)
         if keep:  # straight into the store, signed by this computer
-            self.call(tiffinlib.upload_kept, p.image, p.manifest_bytes, key.sign, p.host_part())
+            self.call(tiffinlib.upload_kept, p.image, p.manifest_bytes, key.sign, p.host_part(), touch=hold_to)
         else:
             self.call(tiffinlib.upload, p.image)
         self.ui.progress(len(p.image), len(p.image), p.title)
@@ -573,7 +575,7 @@ class Tiffin:
         source = None if os.path.exists(os.path.expanduser(spec)) else spec
         if keep:
             self.remember(p, source, "kept", website)  # stored now, even if starting it fails: it starts at boot
-        pid, ident = self.call(tiffinlib.start_uploaded, p.manifest_bytes)
+        pid, ident = self.call(tiffinlib.start_uploaded, p.manifest_bytes, touch=None if keep else hold_to)
         if ident != p.identity:
             raise TiffinError(f"The Dabao started another app than {p.title}")
         self.remember(p, source, "kept" if keep else "ram", website)
@@ -627,7 +629,8 @@ class Tiffin:
             raise Cancelled()
         key = self.paired_key(pair_if_needed=True) if stored or to_wipe else None
         for s in stored:
-            self.call(tiffinlib.forget_app, s["identity"], key.sign)
+            self.call(tiffinlib.forget_app, s["identity"], key.sign,
+                      touch=lambda hold: self.ui.touch(f"remove {title}", hold=hold))
         for a in running:
             if a["runtime"]:
                 self.call(tiffinlib.unload_app, a["pid"])
