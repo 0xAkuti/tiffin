@@ -19,8 +19,9 @@ class UI:
         """Yes or no. `danger`: say so (the TUI shows it red; the CLI is the same)."""
         return False
 
-    def type_to_confirm(self, question, word):
-        """True only if the user types `word` (for things that erase data)."""
+    def type_to_confirm(self, question, word, always_ask=False):
+        """True only if the user types `word` (for things that erase data). `always_ask`: --yes
+        doesn't answer it (things that can't be undone)."""
         return False
 
     def ask(self, prompt, secret=False):
@@ -57,5 +58,5 @@ class Quiet(UI):
     def confirm(self, question, danger=False):
         return self.yes
 
-    def type_to_confirm(self, question, word):
-        return self.yes
+    def type_to_confirm(self, question, word, always_ask=False):
+        return self.yes and not always_ask

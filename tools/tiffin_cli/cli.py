@@ -109,11 +109,11 @@ class TermUI(UI):
             raise TiffinError("Not a terminal", "add --yes to go ahead")
         return input(f"{OUT.red(question) if danger else OUT.bold(question)} [y/N] ").strip().lower() in ("y", "yes")
 
-    def type_to_confirm(self, question, word):
-        if self.yes:
+    def type_to_confirm(self, question, word, always_ask=False):
+        if self.yes and not always_ask:
             return True
         if not tty():
-            raise TiffinError("Not a terminal", "add --yes to go ahead")
+            raise TiffinError("Not a terminal", "run it in a terminal to type the answer" if always_ask else "add --yes to go ahead")
         return input(f"{OUT.red(question)}: ").strip() == word
 
     def ask(self, prompt, secret=False):

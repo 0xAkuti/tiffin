@@ -36,7 +36,7 @@ class TuiUI(UI):
     def confirm(self, question, danger=False):
         return bool(self._modal(screens.Confirm(question, danger)))
 
-    def type_to_confirm(self, question, word):
+    def type_to_confirm(self, question, word, always_ask=False):
         return bool(self._modal(screens.TypeWord(question, word)))
 
     def ask(self, prompt, secret=False):

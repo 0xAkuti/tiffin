@@ -16,6 +16,7 @@ import time
 VID, PID = 0x1D50, 0x6196
 FAMILY, LOW, HIGH = 0xA7D76373, 0x6006_0000, 0x6000_0000 + 0x3D_A000
 ANSWER = 1.0
+AUDIT = 5.0  # the audit hashes the boot partitions first
 TRIES = 3
 
 
@@ -41,6 +42,17 @@ def uf2_blocks(data):
             raise Boot1Error(f"firmware that would overwrite the boot code (block {i // 512})")
         out.append((b, addr, size))
     return out
+
+
+def parse_audit(text):
+    """boot1's `audit` output, as the web app's `parseAudit`."""
+    if "In-system keys have" not in text:
+        return None
+    key = re.search(r"Next stage:.*?key (\d)/", text)
+    version = re.search(r"Semver is: (\S+)", text)
+    return {"developer_mode": "== IN DEVELOPER MODE ==" in text,
+            "firmware": ("developer" if key.group(1) == "3" else "factory") if key else "none",
+            "version": version.group(1) if version else None}
 
 
 class Boot1:
@@ -78,6 +90,13 @@ class Boot1:
         if not m:
             raise Boot1Error("the Dabao's bootloader didn't say how it starts")
         return m.group(1) == "Enable"
+
+    def audit(self):
+        """What boot1's `audit` says about the chip (bao1x-boot/boot1/src/audit.rs):
+        {developer_mode, firmware: none/developer/factory, version}, or None when its answer can't
+        be read (treat as not in developer mode)."""
+        self.port.write(b"audit\r")
+        return parse_audit(self.port.read_until(re.compile(r"In-system keys have"), AUDIT))
 
     def boot(self):
         self.port.write(b"localecho on\r")

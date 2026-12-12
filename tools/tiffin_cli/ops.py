@@ -255,6 +255,9 @@ class Tiffin:
         try:
             b = boot1.Boot1(boot1.SerialPort(port))
             b.start()
+            if not self.developer_mode_ok(b):
+                b.port.close()
+                raise Cancelled()
             if progress:
                 progress(0, len(blocks))
             b.flash(blocks, progress)
@@ -262,6 +265,19 @@ class Tiffin:
             b.boot()
         except (boot1.Boot1Error, OSError) as e:
             raise TiffinError(_cap(e), "the Dabao stays in its bootloader: try again")
+
+    def developer_mode_ok(self, b):
+        """Whether firmware may go on the Dabao waiting in boot1 `b`: it is in developer mode
+        already, or the user types `developer` to switch it (--yes never answers that). An answer
+        boot1 doesn't give counts as not in developer mode."""
+        audit = b.audit()
+        if audit and audit["developer_mode"]:
+            return True
+        if audit is None:
+            self.ui.warn("The Dabao's bootloader didn't say whether it is in developer mode.")
+        self.ui.warn("This can't be undone. Installing Tiffin switches the Dabao to developer mode: it erases its "
+                     "factory secrets for good, and then runs any firmware signed with the public developer key.")
+        return self.ui.type_to_confirm("Type developer to switch to developer mode", "developer", always_ask=True)
 
     def _flash_through_bridge(self, tool, data):
         """The development bridge flashes itself (its `flash` verb; the board keeps waiting in boot1)."""
