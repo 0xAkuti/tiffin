@@ -6,11 +6,12 @@
 
 Concatenates loader.uf2, xous.uf2 and apps.uf2 of a `tools/xous-build` run (UF2 allows it) into
 DIR/tiffin-dabao-VERSION[-ledger].uf2, checks every block as the bridge does, and adds the release
-(version, build, file, size, SHA-256) to DIR/index.json. The version is the firmware's own
-(usb-bao1x `FIRMWARE_VERSION`, `YYYY.MM.DD.N`). A version already listed with other bytes is
-refused: bump N (`--replace` overwrites it, for a build nobody has yet). Build the firmware with
-`--feature usb-bao1x/ledger-compat` for `ledger`, without it for `default`; DIR defaults to
-dist/firmware.
+(version, build, file, size, SHA-256) to DIR/index.json. Version, build and profile are read from
+the image itself (usb-bao1x `FIRMWARE_ID`: `tiffin-firmware VERSION BUILD PROFILE`); the build
+must be the one named here, and a bench build (with the console; docs: Build the firmware) is refused.
+A version already listed with other bytes is refused: bump N (`--replace` overwrites it, for a
+build nobody has yet). Build the firmware with `tools/xous-build dabao` (no dabao-console), adding
+`--feature usb-bao1x/ledger-compat` for `ledger`; DIR defaults to dist/firmware.
 """
 import hashlib
 import json
@@ -35,6 +36,19 @@ def check(data):
             sys.exit(f"block {i // 512} isn't for the Dabao's firmware area")
 
 
+def firmware_id(data):
+    """(version, build, profile) from the image's `FIRMWARE_ID`, read across block boundaries."""
+    blocks = {}
+    for i in range(0, len(data), 512):
+        addr, size = struct.unpack_from("<2I", data, i + 12)
+        blocks[addr] = data[i + 32:i + 32 + size]
+    payload = b"".join(blocks[a] for a in sorted(blocks))
+    found = set(re.findall(rb"tiffin-firmware (\d{4}\.\d{2}\.\d{2}\.[1-9]\d*) (default|ledger) (release|bench)\0", payload))
+    if len(found) != 1:
+        sys.exit(f"{'no' if not found else 'more than one'} firmware version in the image")
+    return tuple(x.decode() for x in found.pop())
+
+
 def version_key(v):
     """`2026.12.03.10` after `2026.12.03.9`, and after `2026.12.03`."""
     return tuple(int(x) for x in v.split("."))
@@ -54,12 +68,13 @@ def main():
         sys.exit(__doc__)
     build = args[0]
     target = args[1] if len(args) > 1 else os.path.join(XOUS, "target", "riscv32imac-unknown-xous-elf", "release")
-    src = open(os.path.join(XOUS, "services", "usb-bao1x", "src", "manager.rs")).read()
-    version = re.search(r'FIRMWARE_VERSION: &str = "([0-9.]+)"', src).group(1)
-    if not re.fullmatch(r"\d{4}\.\d{2}\.\d{2}\.[1-9]\d*", version):
-        sys.exit(f"FIRMWARE_VERSION {version} isn't YYYY.MM.DD.N")
     data = b"".join(open(os.path.join(target, f), "rb").read() for f in ("loader.uf2", "xous.uf2", "apps.uf2"))
     check(data)
+    version, built, profile = firmware_id(data)
+    if profile != "release":
+        sys.exit(f"this is a {profile} build (it has the console): build without dabao-console")
+    if built != build:
+        sys.exit(f"this is the {built} build, not {build}")
     sha = hashlib.sha256(data).hexdigest()
     path = os.path.join(out, "index.json")
     index = json.load(open(path)) if os.path.exists(path) else {"format": 1, "releases": []}
