@@ -5,6 +5,9 @@ xous-core branch `tiffin` (firmware). Dates are when the work landed; versions a
 
 ## 2026-12-12
 
+- **The Dabao's log on any build** (firmware 2026.12.12.3, CLI 0.5.0): `tiffin doctor --log` reads the
+  last 8 KiB of log lines, signed by a paired computer. Release builds have no console, so this is where
+  their logs go.
 - **A hold for installs** (firmware 2026.12.12.2, CLI 0.5.0, web app): a new app, an update that asks for
   more permissions or wallet paths, an older version loaded into RAM, and removing an app with wallet
   paths all need a 2-second hold of PB1. An update that asks for nothing new still needs no touch. The CLI
