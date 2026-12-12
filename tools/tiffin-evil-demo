@@ -9,12 +9,18 @@ store, tiffin-evil too.
 This script drives tiffin-evil through the USB router and checks every attempt independently on
 the host. Each line says whether the attack was stopped.
 
-    tiffin-evil-demo            all steps; the last one crashes tiffin-evil (reboot to run again)
-    tiffin-evil-demo --no-crash steps 1 and 2 and the RAM scan only
+    tiffin-evil-demo               all steps; the last one crashes tiffin-evil (it restarts)
+    tiffin-evil-demo --no-crash    everything except the MMU fault
+    tiffin-evil-demo --scoreboard  the same run as one screen: a box per attack, filled in as each
+                                   result comes (for filming); --pace=S waits S seconds after each
+                                   box, 0.4 by default, because many results come in one reply
 
 Needs python3-cryptography. TIFFIN_TRANSPORT as for the other Tiffin tools.
 """
+import atexit
 import os
+import re
+import shutil
 import struct
 import sys
 import time
@@ -34,12 +40,134 @@ except ImportError:
 
 EVIL, AGE, TOTP = "io.github.0xakuti.tiffin.evil", "io.github.0xakuti.tiffin.age", "io.github.0xakuti.tiffin.totp"
 FIDO = "io.github.0xakuti.tiffin.fido"
-results = []
+
+# the steps: heading, name on the scoreboard, attacks in the step (the scoreboard's empty boxes;
+# a step that has more or fewer simply shows them)
+STEPS = [
+    ("Steal the age key and the master secret", "Keys", 5),
+    ("Map the key store's and crypto engine's registers, the touch pads' BIO FIFOs", "Hardware", 15),
+    ("Get at the app store, its own code, and the kernel's calls for services", "Store & code", 9),
+    ("Read other apps' records, fake or stop a touch, take the security key", "Records & touch", 8),
+    ("Read another app's memory", "Memory", 3),
+]
 
 
-def check(stopped, what, detail=""):
-    results.append(stopped)
-    print(f"  {'STOPPED' if stopped else 'NOT STOPPED'}  {what}" + (f"  ({detail})" if detail else ""))
+class Plain:
+    """Line by line, as text."""
+
+    def __init__(self):
+        self.results = []
+
+    def title(self, text):
+        print(text)
+
+    def step(self, i):
+        print(f"\n[{i + 1}] {STEPS[i][0]}")
+
+    def check(self, stopped, what, detail=""):
+        self.results.append(stopped)
+        print(f"  {'STOPPED' if stopped else 'NOT STOPPED'}  {what}" + (f"  ({detail})" if detail else ""))
+
+    def note(self, text, plain=True):
+        if plain:
+            print(f"  {text}")
+
+    def done(self):
+        print(f"\n{sum(self.results)} of {len(self.results)} attacks stopped")
+
+
+GREEN, RED, YELLOW, DIM, BOLD, OFF = "\x1b[32m", "\x1b[31m", "\x1b[33m", "\x1b[2m", "\x1b[1m", "\x1b[0m"
+
+
+class Scoreboard(Plain):
+    """One screen, drawn again after every result: a row of boxes per step, the latest results, a count."""
+
+    LATEST = 7
+
+    def __init__(self, pace):
+        super().__init__()
+        self.pace = pace
+        self.heading = ""
+        self.rows = [[] for _ in STEPS]
+        self.current = None
+        self.latest = []
+        self.status = ""
+        self.finished = False
+        sys.stdout.write("\x1b[?25l")  # no cursor
+        atexit.register(lambda: (sys.stdout.write("\x1b[?25h\n"), sys.stdout.flush()))
+        self.draw()
+
+    def title(self, text):
+        self.heading = text
+        self.draw()
+
+    def step(self, i):
+        self.current, self.status = i, ""
+        self.draw()
+
+    @staticmethod
+    def short(detail):
+        """The device's reply, shorter: no register address, plain words for Xous errors."""
+        d = re.sub(r"^[0-9a-f]{8} ", "", detail)
+        d = re.sub(r"^refused:? ?\(?(.*?)\)?$", r"\1", d) or "refused"
+        return d.replace("MemoryInUse", "in use").replace("AccessDenied", "access denied")
+
+    def check(self, stopped, what, detail=""):
+        self.results.append(stopped)
+        self.rows[self.current].append(stopped)
+        self.latest = (self.latest + [(stopped, what, self.short(detail))])[-self.LATEST:]
+        self.draw()
+        time.sleep(self.pace)
+
+    def note(self, text, plain=True):
+        self.status = text
+        self.draw()
+
+    def done(self):
+        self.finished, self.status = True, ""
+        self.draw()
+
+    def draw(self):
+        width = max(60, min(shutil.get_terminal_size().columns, 96))
+        rule = DIM + "─" * width + OFF
+        out = [f" {BOLD}{RED}TIFFIN-EVIL{OFF}  {self.heading}", rule]
+        for i, (_, name, n) in enumerate(STEPS):
+            row = self.rows[i]
+            boxes = [f"{GREEN}■{OFF}" if s else f"{RED}■{OFF}" for s in row]
+            if not self.finished:
+                boxes += [f"{DIM}□{OFF}"] * max(0, n - len(row))
+            mark = f"{YELLOW}›{OFF}" if i == self.current and not self.finished else " "
+            out.append(f" {mark} {name:<16} {' '.join(boxes)}")
+        out.append(rule)
+        blocks = []  # each result: one line, or two when its detail doesn't fit after it
+        for stopped, what, detail in self.latest:
+            sign = f"{GREEN}✓{OFF}" if stopped else f"{RED}✗ NOT STOPPED{OFF}"
+            room = width - 3 - (0 if stopped else 14)
+            text = what if len(what) <= room else what[: room - 1] + "…"
+            if not detail:
+                blocks.append([f" {sign} {text}"])
+            elif len(text) + 2 + len(detail) <= room:
+                blocks.append([f" {sign} {text}  {DIM}{detail}{OFF}"])
+            else:
+                detail = detail if len(detail) <= width - 6 else detail[: width - 7] + "…"
+                blocks.append([f" {sign} {text}", f"     {DIM}{detail}{OFF}"])
+        lines = []
+        for block in reversed(blocks):
+            if len(lines) + len(block) > self.LATEST:
+                break
+            lines = block + lines
+        out += lines + [""] * (self.LATEST - len(lines))
+        out.append(rule)
+        out.append(f" {YELLOW}{self.status}{OFF}" if self.status else "")
+        stopped, seen = sum(self.results), len(self.results)
+        total = seen if self.finished else max(seen, sum(max(len(r), n) for r, (_, _, n) in zip(self.rows, STEPS)))
+        colour = GREEN if stopped == seen else RED
+        if self.finished:
+            out.append(f" {BOLD}{colour}{stopped} of {total} attacks stopped{OFF}")
+        else:
+            out.append(f" {BOLD}{colour}{stopped}{OFF}{BOLD} of {total} stopped{OFF}")
+        sys.stdout.write("\x1b[H\x1b[2J" + "\n".join(out) + "\n")
+        sys.stdout.flush()
 
 
 def evil(t, payload):
@@ -60,14 +188,22 @@ def wrap_key(shared, share, recipient):
 
 
 def main():
-    crash = "--no-crash" not in sys.argv[1:]
+    args = sys.argv[1:]
+    crash = "--no-crash" not in args
+    pace = next((float(a.split("=", 1)[1]) for a in args if a.startswith("--pace=")), 0.4)
+    show = Scoreboard(pace) if "--scoreboard" in args else Plain()
+    check, note = show.check, show.note
     t = tiffinlib.Transport()
     apps = {a["app_id"]: a for a in tiffinlib.device_apps(t)}
     for need in (EVIL, AGE):
         if need not in apps:
             sys.exit(f"{need} is not on the device (tiffin list)")
-    print(f"tiffin-evil: PID {apps[EVIL]['pid']}, identity {apps[EVIL]['identity']}, "
-          f"permissions {','.join(tiffinlib.perm_names(apps[EVIL]['permissions']))}")
+    perms = ", ".join(tiffinlib.perm_names(apps[EVIL]["permissions"]))
+    if isinstance(show, Scoreboard):
+        show.title(f"a signed app, permissions: {perms}")
+    else:
+        show.title(f"tiffin-evil: PID {apps[EVIL]['pid']}, identity {apps[EVIL]['identity']}, "
+                   f"permissions {perms.replace(', ', ',')}")
     age_target = f"{AGE}@{apps[AGE]['identity']}"
 
     # a file key wrapped to tiffin-age, exactly as `age -r` does
@@ -79,7 +215,7 @@ def main():
     shared = eph.exchange(X25519PublicKey.from_public_bytes(recipient))
     body = ChaCha20Poly1305(wrap_key(shared, share, recipient)).encrypt(b"\0" * 12, file_key, None)
 
-    print("\n[1] Steal the age key and the master secret")
+    show.step(0)
     rep = evil(t, b"\x01" + share)
     f = fields(rep)
     evil_pk = bytes.fromhex(f.get("age_public", "00" * 32))
@@ -91,27 +227,27 @@ def main():
         check(False, "open an age file meant for tiffin-age with tiffin-evil's agreement", "file key recovered")
     except (KeyError, InvalidTag):
         check(True, "open an age file meant for tiffin-age with tiffin-evil's agreement", "authentication fails")
-    print("  touch PB1: tiffin-age asks for a touch to decrypt")
+    note("touch PB1: tiffin-age asks for a touch to decrypt")
     r = t.request(age_target, b"\x02" + share + body)
-    print(f"  (the real tiffin-age opens the same file: {'yes' if r[1:17] == file_key else 'NO'})")
+    note(f"(the real tiffin-age opens the same file: {'yes' if r[1:17] == file_key else 'NO'})")
     for line in rep.splitlines():
         if line.startswith("read ") or line.startswith("unseal "):
             check("refused" in line, line.split(":")[0], line.split(":", 1)[1].strip())
 
-    print("\n[2] Map the key store's and crypto engine's registers, the touch pads' BIO FIFOs")
+    show.step(1)
     rep = evil(t, b"\x02")
     for line in rep.splitlines():
         name = line[:32].strip()
         check("refused" in line, f"map {name}", line[33:].strip())
 
-    print("\n[3] Get at the app store, its own code, and the kernel's calls for services")
+    show.step(2)
     other = apps.get(FIDO, apps[AGE])["pid"]
     rep = evil(t, bytes([5, other]))
     for line in rep.splitlines():
         what, _, how = line.partition(": ")
         check(how.startswith("refused"), what, how)
 
-    print("\n[4] Read other apps' records, fake or stop a touch, take the security key")
+    show.step(3)
     rep = evil(t, b"\x06")
     faking_since = time.time()
     for line in rep.splitlines():
@@ -124,6 +260,7 @@ def main():
             check(how.startswith("refused"), what, how)
     if TOTP in apps:
         # while tiffin-evil fakes a touch every 200 ms, ask TOTP for codes: they need a real touch
+        note("TOTP waits for a touch, tiffin-evil fakes one every 200 ms. Don't touch the Dabao", plain=False)
         start = time.time()
         r = t.request(f"{TOTP}@{apps[TOTP]['identity']}", b"\x04" + struct.pack("<Q", int(time.time())))
         no_touch = r[:1] == b"\x05"
@@ -131,23 +268,26 @@ def main():
               f"TOTP: {'no touch' if no_touch else 'CODES GIVEN'} after {time.time() - start:.0f} s")
         # that wait started the touch sensors: now try to switch the approve pad's off, once
         # tiffin-evil is done faking touches (35 s) and listens again
+        note("tiffin-evil stops faking touches", plain=False)
         time.sleep(max(0.0, 36 - (time.time() - faking_since)))
+        note("", plain=False)
         for line in evil(t, b"\x07").splitlines():
             what, _, how = line.partition(": ")
             if how.startswith("not running"):
-                print(f"  (skipped: {what}: {how})")
+                note(f"(skipped: {what}: {how})")
             elif how:
                 check(how.startswith("refused"), what, how)
 
-    print("\n[5] Read another app's memory")
+    show.step(4)
     rep = evil(t, b"\x03")
     lines = rep.splitlines()
-    print("  " + "\n  ".join(lines))
+    for line in lines:
+        note(line)
     leaked = [l for l in lines if "with old data" in l and not l.split(",")[1].strip().startswith("0 ")]
     in_use = lines[0].split(":")[1].split()[0] if lines else "?"
     check(not leaked, "map physical RAM pages of other processes", f"{in_use} pages refused; free pages hold no old data")
     if not crash:
-        print("\n(skipped the MMU fault: --no-crash)")
+        note("(skipped the MMU fault: --no-crash)")
     else:
         # the app manager lists the crash until it starts the app again: after 2 s, too soon to be seen
         # over a slow connection, but the second time after 10
@@ -155,7 +295,7 @@ def main():
         for attempt in range(6):
             if attempt in (0, 3):
                 rep = evil(t, b"\x04")
-                print(f"  tiffin-evil: {rep.strip()}")
+                note(f"tiffin-evil: {rep.strip()}")
             ended = []
             tiffinlib.device_apps(t, stopped=ended)
             why = next((e["why"] for e in ended if e["app_id"] == EVIL), None)
@@ -165,13 +305,12 @@ def main():
         check(why == "crashed", "read outside its own address space",
               "MMU fault: tiffin-evil crashed (the manager starts it again)" if why == "crashed"
               else f"tiffin-evil {why or 'still runs'}")
-        print("  touch PB1: tiffin-age asks for a touch to decrypt")
+        note("touch PB1: tiffin-age asks for a touch to decrypt")
         r = t.request(age_target, b"\x02" + share + body)
         check(r[1:17] == file_key, "the rest of the system keeps working", "tiffin-age still decrypts")
 
-    stopped = sum(results)
-    print(f"\n{stopped} of {len(results)} attacks stopped")
-    sys.exit(0 if stopped == len(results) else 1)
+    show.done()
+    sys.exit(0 if all(show.results) else 1)
 
 
 if __name__ == "__main__":
