@@ -136,6 +136,20 @@ class Boot1Test(unittest.TestCase):
         ok("garbled", t)
         self.assertIn("didn't say", t.warned[0])
 
+    def test_a_refusal_writes_nothing(self):
+        from unittest import mock
+        from tiffin_cli.errors import Cancelled
+        for typed, written in (("no", 0), ("developer", 3)):
+            port = FakeBoot1()
+            me = type("T", (), {"ui": Typist(typed), "_spec": None, "developer_mode_ok": ops.Tiffin.developer_mode_ok})()
+            with mock.patch.object(boot1, "find_port", return_value="/dev/fake"), \
+                    mock.patch.object(boot1, "SerialPort", return_value=port), mock.patch.dict("os.environ", {"TIFFIN_TRANSPORT": ""}):
+                if written:
+                    ops.Tiffin.install_firmware(me, uf2(3))
+                else:
+                    self.assertRaises(Cancelled, ops.Tiffin.install_firmware, me, uf2(3))
+            self.assertEqual((len(port.written), port.booted), (written, bool(written)))
+
     def test_files_are_checked_first(self):
         for bad, why in ((uf2(family=0xE48BFF56), "another chip"), (uf2(addr=0x6000_0000), "boot code"),
                          (uf2()[:-1], "whole UF2"), (b"x" * 512, "not a firmware")):
