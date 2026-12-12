@@ -5,6 +5,9 @@ xous-core branch `tiffin` (firmware). Dates are when the work landed; versions a
 
 ## 2026-12-12
 
+- **The CLI asks before developer mode** (CLI 0.5.0): before installing firmware it asks the bootloader
+  whether the Dabao is in developer mode already; if not, or if it doesn't say, you type `developer` to go
+  on. `--yes` doesn't answer it. The manager already asked.
 - **The Dabao's log on any build** (firmware 2026.12.12.3, CLI 0.5.0): `tiffin doctor --log` reads the
   last 8 KiB of log lines, signed by a paired computer. Release builds have no console, so this is where
   their logs go.
