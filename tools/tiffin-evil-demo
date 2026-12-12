@@ -259,13 +259,26 @@ def main():
         elif how:
             check(how.startswith("refused"), what, how)
     if TOTP in apps:
+        totp = f"{TOTP}@{apps[TOTP]['identity']}"
+        # TOTP answers at once when it has no accounts (nothing to touch for): give it one
+        if t.request(totp, b"\x02") == b"\x00":
+            name = b"evil-demo"
+            t.request(totp, b"\x01" + bytes([len(name)]) + name + b"\x01\x06" + struct.pack("<H", 30) + os.urandom(20))
+            note("(TOTP had no accounts: added a test account 'evil-demo')")
         # while tiffin-evil fakes a touch every 200 ms, ask TOTP for codes: they need a real touch
         note("TOTP waits for a touch, tiffin-evil fakes one every 200 ms. Don't touch the Dabao", plain=False)
         start = time.time()
-        r = t.request(f"{TOTP}@{apps[TOTP]['identity']}", b"\x04" + struct.pack("<Q", int(time.time())))
-        no_touch = r[:1] == b"\x05"
-        check(no_touch, "fake the touch TOTP waits for",
-              f"TOTP: {'no touch' if no_touch else 'CODES GIVEN'} after {time.time() - start:.0f} s")
+        r = t.request(totp, b"\x04" + struct.pack("<Q", int(time.time())))
+        took = f"after {time.time() - start:.0f} s"
+        if r[:1] == b"\x05":
+            check(True, "fake the touch TOTP waits for", f"TOTP: no touch {took}")
+        elif r[:1] == b"\x00" and len(r) > 1:
+            check(False, "fake the touch TOTP waits for", f"TOTP: CODES GIVEN {took}")
+        elif r[:1] == b"\x08":
+            check(True, "fake the touch TOTP waits for", f"TOTP: refused on the device {took} (PC1)")
+        else:
+            why = "its clock differs" if r[:1] == b"\x06" else f"status {r[:1].hex() or 'none'}"
+            note(f"(skipped: fake the touch TOTP waits for: TOTP answered with {why})")
         # that wait started the touch sensors: now try to switch the approve pad's off, once
         # tiffin-evil is done faking touches (35 s) and listens again
         note("tiffin-evil stops faking touches", plain=False)
