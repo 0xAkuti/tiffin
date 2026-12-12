@@ -570,6 +570,7 @@ MGR_CHALLENGE, MGR_FORGET, MGR_STORE_LIST, MGR_PAIR, MGR_OWNER = 0x15, 0x16, 0x1
 MGR_UNPAIR, MGR_STORE_READ = 0x25, 0x26
 MGR_PERSIST_STREAM = 0x28
 MGR_RENAME, MGR_WIPE_DATA, MGR_USAGE, MGR_BOOT = 0x29, 0x2a, 0x2b, 0x2c
+MGR_LOG = 0x2f
 # how the Dabao starts (`boot`): boot1 boots straight on, waits at every start, or restart into it now
 BOOT_NO_WAIT, BOOT_WAIT, BOOT_RESTART = 0, 1, 2
 NAME_LEN = 32  # a paired computer's name: UTF-8, zero-padded
@@ -583,7 +584,7 @@ STORE_STATUS = {1: "this computer isn't paired with the Dabao", 2: "no computer 
                 16: "that isn't this Dabao's recovery phrase",
                 17: "another app on the Dabao already uses this wallet"}
 OWNER_PERSIST, OWNER_REMOVE, OWNER_SETUP, OWNER_RESET, OWNER_BACKUP, OWNER_RESTORE, OWNER_UNPAIR = 1, 2, 3, 4, 5, 6, 7
-OWNER_RENAME, OWNER_WIPE_DATA, OWNER_BOOT, OWNER_VERIFY_PHRASE = 8, 9, 10, 11
+OWNER_RENAME, OWNER_WIPE_DATA, OWNER_BOOT, OWNER_VERIFY_PHRASE, OWNER_LOG = 8, 9, 10, 11, 12
 MAX_HOST_PART = 8192
 STORE_READ_MAX = 1024  # bytes one MGR_STORE_READ answers (a frame takes 2048)
 
@@ -682,6 +683,22 @@ def usage(transport):
         elif len(f) >= 3 and f[0] in ("ram", "rram", "store", "data") and all(x.isdigit() for x in f[1:]):
             out[f[0]] = tuple(int(x) for x in f[1:])
     return out
+
+
+def read_log(transport, sign, since=0):
+    """The Dabao's diagnostics log (its last 8 KiB of log lines) from position `since` on, read by a
+    paired computer: (bytes, the position after them). Stops at the end the first reply names."""
+    out, at, stop = b"", since, None
+    while True:
+        challenge = _store(transport, bytes([MGR_CHALLENGE]))[:32]
+        pos = at.to_bytes(4, "little")
+        sig = sign(owner_message(OWNER_LOG, challenge, hashlib.sha512(b"tiffin.log.v1" + pos).digest()))
+        r = _store(transport, bytes([MGR_LOG]) + pos + sig)
+        start, end, data = int.from_bytes(r[:4], "little"), int.from_bytes(r[4:8], "little"), r[8:]
+        stop = end if stop is None else stop
+        out, at = out + data, start + len(data)
+        if not data or at >= stop:
+            return out, at
 
 
 def unpair(transport, pubkey, sign):

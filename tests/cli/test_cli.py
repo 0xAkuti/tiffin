@@ -786,6 +786,21 @@ class SetupTest(unittest.TestCase):
         (self.tmp / "home" / "owner.key").write_bytes(b"\x02" * 32)
         self.assertIn("isn't paired", self.tiffin("setup", "verify", stdin=self.PHRASE + "\n", ok=False))
 
+    def test_doctor_reads_the_log(self):
+        self.tiffin("setup", "--import", "--yes", stdin=self.PHRASE + "\n")
+        self.assertIn("Update the firmware", self.tiffin("doctor", "--log", ok=False))
+        self.firmware("2026.12.12.3")
+        st = self.device()
+        st["log"] = "".join(f"INFO:app: line {i}\r\n" for i in range(1000))  # more than the 8 KiB kept
+        (self.tmp / "device.json").write_text(json.dumps(st))
+        out = self.tiffin("doctor", "--log")
+        self.assertTrue(out.endswith("INFO:app: line 999\n"), out[-40:])
+        self.assertNotIn("line 0\n", out)
+        self.assertNotIn("\r", out)
+        self.assertLessEqual(len(out.encode()), 8192)
+        (self.tmp / "home" / "owner.key").write_bytes(b"\x02" * 32)
+        self.assertIn("isn't paired", self.tiffin("doctor", "--log", ok=False))
+
     def test_reset_needs_the_owner(self):
         self.tiffin("setup", "--import", "--yes", stdin=self.PHRASE + "\n")
         (self.tmp / "home" / "owner.key").write_bytes(b"\x02" * 32)

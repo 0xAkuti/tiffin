@@ -677,6 +677,9 @@ def cmd_doctor(tf, a):
     if a.udev_rule:
         sys.stdout.write(UDEV_RULE)
         return
+    if a.log:
+        sys.stdout.write(tf.device_log())
+        return
     checks = tf.doctor()
     if a.json:
         dump([c.__dict__ for c in checks])
@@ -814,6 +817,7 @@ def parser():
     s.add_argument("file")
     s = cmd("doctor", cmd_doctor, "check that everything works")
     s.add_argument("--udev-rule", action="store_true", help="print the udev rule that lets you use the Dabao")
+    s.add_argument("--log", action="store_true", help="print the Dabao's recent log (paired computers)")
     s = cmd("index", cmd_index, "your app indexes")
     s.add_argument("action", nargs="?", choices=["list", "add", "remove"], default="list")
     s.add_argument("url", nargs="?")

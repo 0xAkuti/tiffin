@@ -480,6 +480,23 @@ def router(st, p):
         if body[0] == 2:
             st["restarted_into_boot1"] = True
         return bytes([0, int(st["bootwait"])])
+    if op == 0x2f:  # the diagnostics log from a position on (signed), as usb-bao1x manager.rs
+        if len(body) != 68:
+            return b"\x01"
+        ch, st["challenge"] = st["challenge"], None
+        if ch is None:
+            return store_err(8)
+        if not owned(st, body[4:], b"tiffin.owner.v1\0\x0c" + bytes.fromhex(ch)
+                     + hashlib.sha512(b"tiffin.log.v1" + body[:4]).digest()):
+            return store_err(1)
+        log = st.get("log", "INFO:usb_bao1x::manager: app manager ready (manager.rs:1)\r\n").encode()
+        log = log[-8192:]
+        end = len(st.get("log", "").encode()) or len(log)
+        first = end - len(log)
+        frm = int.from_bytes(body[:4], "little")
+        at = frm if first <= frm <= end else first
+        data = log[at - first:at - first + 2000]
+        return b"\x00" + at.to_bytes(4, "little") + end.to_bytes(4, "little") + data
     if op == 0x2b:  # usage, as usb-bao1x manager.rs
         stored = [s for s in st["store"] if s]
         used = 1 + sum(store_pages(s["image_len"] + s["host_len"]) for s in stored)

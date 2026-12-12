@@ -76,6 +76,8 @@ def _cap(e):
 
 # the first firmware that checks a recovery phrase (`tiffin setup verify`)
 VERIFY_FIRMWARE = "2026.12.10.1"
+# the first firmware with a diagnostics log (`tiffin doctor --log`)
+LOG_FIRMWARE = "2026.12.12.3"
 
 
 BENCH_TEXT = "This Dabao runs bench firmware. Don't use it for real keys."
@@ -1022,6 +1024,17 @@ class Tiffin:
         self.home.set_index_urls(urls)
 
     # --- doctor ---
+
+    def device_log(self):
+        """The Dabao's recent log lines (its last 8 KiB), for a paired computer."""
+        info = {}
+        self.call(tiffinlib.device_apps, None, info)
+        running = info.get("firmware")
+        if not running or firmware_order(running[0]) < firmware_order(LOG_FIRMWARE):
+            raise TiffinError("Update the firmware to read the Dabao's log", "tiffin firmware update")
+        key = self.paired_key()
+        data, _ = self.call(tiffinlib.read_log, key.sign)
+        return data.decode("utf-8", "replace").replace("\r\n", "\n")
 
     def doctor(self):
         """[Check]: what this computer and the Dabao need."""
