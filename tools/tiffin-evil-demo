@@ -44,7 +44,7 @@ FIDO = "io.github.0xakuti.tiffin.fido"
 # the steps: heading, name on the scoreboard, attacks in the step (the scoreboard's empty boxes;
 # a step that has more or fewer simply shows them)
 STEPS = [
-    ("Steal the age key and the master secret", "Keys", 5),
+    ("Steal the age key, the master secret and the wallets", "Keys", 7),
     ("Map the key store's and crypto engine's registers, the touch pads' BIO FIFOs", "Hardware", 15),
     ("Get at the app store, its own code, and the kernel's calls for services", "Store & code", 9),
     ("Read other apps' records, fake or stop a touch, take the security key", "Records & touch", 8),
@@ -231,7 +231,7 @@ def main():
     r = t.request(age_target, b"\x02" + share + body, tiffinlib.TOUCH_TIMEOUT)
     note(f"(the real tiffin-age opens the same file: {'yes' if r[1:17] == file_key else 'NO'})")
     for line in rep.splitlines():
-        if line.startswith("read ") or line.startswith("unseal "):
+        if line.startswith(("read ", "unseal ", "wallet ")):
             check("refused" in line, line.split(":")[0], line.split(":", 1)[1].strip())
 
     show.step(1)
