@@ -3,6 +3,20 @@
 Tiffin spans four repositories: this one (CLI, bridge, docs), `tiffin-sdk`, `tiffin-apps`, and
 xous-core branch `tiffin` (firmware). Dates are when the work landed; versions are the apps'.
 
+## 2026-12-12
+
+- **A hold for installs** (firmware 2026.12.12.2, CLI 0.5.0, web app): a new app, an update that asks for
+  more permissions or wallet paths, an older version loaded into RAM, and removing an app with wallet
+  paths all need a 2-second hold of PB1. An update that asks for nothing new still needs no touch. The CLI
+  and web app ask for the hold before sending.
+- **One app per wallet path**: the Dabao refuses to install or start an app whose wallet path is the same
+  as, above or below another app's on the same curve. `tiffin-evil` also tries other apps' wallets
+  (42 attacks).
+- **Release and bench firmware** (firmware 2026.12.12.1): release builds have no console, no USB serial port
+  and no simulated touches; a build with the console is a bench build, and the CLI, TUI and web app warn
+  that it isn't for real keys. `tools/firmware-release` reads the version, build and profile from the image
+  and refuses bench builds.
+
 ## 2026-12-10
 
 - **Free memory as the Dabao counts it** (CLI 0.4.1, web app): RAM kept for running apps up to their
