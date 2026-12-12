@@ -29,7 +29,7 @@ import urllib.parse
 APP_ID = "io.github.0xakuti.tiffin.nostr"
 OP_KEY, OP_SIGN, OP_ENCRYPT, OP_DECRYPT = 1, 2, 3, 4
 STATUS = {1: "the Nostr app refused the request", 2: "nobody touched the Dabao",
-          3: "the Dabao has no Nostr key (is it set up? tiffin setup)",
+          3: "the Dabao has no Nostr key (set it up, or update its firmware)",
           4: "the Dabao is waiting for a touch for something else", 5: "refused on the Dabao",
           6: "the message isn't for this key, or it was changed"}
 MAX_PLAINTEXT = 1792
