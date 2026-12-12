@@ -5,6 +5,10 @@ xous-core branch `tiffin` (firmware). Dates are when the work landed; versions a
 
 ## 2026-12-12
 
+- **Wallet keys stay in the key service** (firmware 2026.12.12.4, SDK, Ethereum 2.3.0, Nostr 1.1.0): apps get
+  public keys, ECDSA and BIP340 signatures and ECDH from it (`wallet_public`, `wallet_sign`,
+  `wallet_sign_schnorr`, `wallet_ecdh`), below a path their manifest names; no app ever holds a wallet key.
+  `wallet_node` is gone, and apps built with it stop getting keys: update them. secp256k1 only so far.
 - **The CLI asks before developer mode** (CLI 0.5.0): before installing firmware it asks the bootloader
   whether the Dabao is in developer mode already; if not, or if it doesn't say, you type `developer` to go
   on. `--yes` doesn't answer it. The manager already asked.
