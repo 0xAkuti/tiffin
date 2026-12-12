@@ -290,15 +290,17 @@ def device_apps(transport, stopped=None, info=None):
     ram_limit: bytes or None, ram_peak: the most it held, bytes or None, touch_left: seconds left in
     its touch window, or None if none is open). Apps that ended by themselves go into `stopped` if given (dicts:
     app_id, version, why, ram, code, identity, restart_in: seconds or None). `info`, if given, gets
-    "room": the RAM a new app could be given now (bytes), "firmware": (version, build) and
-    "bootwait": whether boot1 waits at every start, when the device says."""
+    "room": the RAM a new app could be given now (bytes), "firmware": (version, build), "bench":
+    whether it is a bench build (the serial console's touches approve anything), and "bootwait":
+    whether boot1 waits at every start, when the device says."""
     text = transport.request(ROUTER, b"apps").decode("ascii", "replace")
     apps = []
     for line in text.splitlines():
         f = line.split(" ")
-        if f[:2] == ["-", "firmware"] and len(f) == 4:
+        if f[:2] == ["-", "firmware"] and len(f) in (4, 5):
             if info is not None:
                 info["firmware"] = (f[2], f[3])
+                info["bench"] = f[4:] == ["bench"]
             continue
         if f[:2] == ["-", "bootwait"] and len(f) == 3:
             if info is not None:

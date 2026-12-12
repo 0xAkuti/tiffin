@@ -519,6 +519,17 @@ class CliTest(unittest.TestCase):
         self.assertIn(f"{(600 * 1024 - kept - 64 * 1024) // 1024} KiB free", out)
         self.assertIn("Firmware (fixed)", out)
 
+    def test_bench_firmware_is_flagged(self):
+        self.tiffin("pair")
+        self.assertNotIn("bench firmware", self.tiffin("list"))
+        st = self.device()
+        st["bench"] = True
+        (self.tmp / "device.json").write_text(json.dumps(st))
+        self.assertIn("runs bench firmware", self.tiffin("list"))
+        self.assertIn("runs bench firmware", self.tiffin("firmware", "--from", str(self.tmp / "none.json")))
+        self.assertTrue(json.loads(self.tiffin("firmware", "--json", "--from", str(self.tmp / "none.json")))["bench"])
+        self.assertIn("runs bench firmware", self.tiffin("setup", "--import", "--yes", stdin=SetupTest.PHRASE + "\n"))
+
     def test_firmware_status_and_how_it_starts(self):
         self.tiffin("pair")
         out = self.tiffin("firmware", "--from", str(self.tmp / "none.json"))

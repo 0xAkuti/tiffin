@@ -299,7 +299,8 @@ def router(st, p):
                  for a in st["apps"]]
         lines += [f"- stopped {s['app_id']} {s['version']} {s['why']} {s['ram']} {s['code']} {s['identity']} "
                   f"{s['restart']}\n" for s in st.get("stopped", [])]
-        lines += [f"- firmware {st.get('firmware', '2026.12.03')} ledger\n", f"- bootwait {int(st.get('bootwait', True))}\n"]
+        lines += [f"- firmware {st.get('firmware', '2026.12.03')} ledger{' bench' if st.get('bench') else ''}\n",
+                  f"- bootwait {int(st.get('bootwait', True))}\n"]
         # as manager.rs ram_room: free RAM less what running apps may still take and the reserve
         promised = sum(max((a.get("ram_limit") or 0) - 100 * 1024, 0) for a in st["apps"])
         lines.append(f"- room {max(600 * 1024 - promised - 64 * 1024, 0)}\n")

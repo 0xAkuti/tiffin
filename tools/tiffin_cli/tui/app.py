@@ -21,7 +21,7 @@ from textual.widgets import (Button, Collapsible, DataTable, Footer, Input, List
 
 from .. import __version__
 from ..errors import Cancelled, TiffinError
-from ..ops import Tiffin
+from ..ops import BENCH_TEXT, Tiffin
 from . import screens
 from .appview import AppScreen
 from .bridge import TuiUI
@@ -269,7 +269,8 @@ class Main(Screen):
         if s.firmware:
             fw.update(f"Tiffin {s.firmware[0]}" + (" (wallet build)" if s.firmware[1] == "ledger" else "") + ". "
                       + ("It waits in its bootloader at every start until PROG is pressed." if s.boot_wait else
-                         "Installing firmware needs a hold of PB1, or PROG held while plugging in."))
+                         "Installing firmware needs a hold of PB1, or PROG held while plugging in.")
+                      + (f" {BENCH_TEXT}" if s.bench else ""))
         else:
             fw.update("Firmware from before 2026-12-03: update it to see more.")
         sw = self.query_one("#straight", Switch)

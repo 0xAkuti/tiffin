@@ -45,7 +45,7 @@ import tiffinlib
 
 from . import __version__
 from .errors import Cancelled, TiffinError
-from .ops import RESERVED, UDEV_RULE, Tiffin, firmware_order, ram_text
+from .ops import BENCH_TEXT, RESERVED, UDEV_RULE, Tiffin, firmware_order, ram_text
 from .ui import UI
 
 
@@ -206,6 +206,8 @@ def cmd_list(tf, a):
         print(OUT.dim("Unlocked apps answer without a touch until then. tiffin lock (or a touch of PC1) ends it now."))
     if s.ram_room is not None:
         print(OUT.dim(f"Room for more apps: {s.ram_room // 1024} KiB of RAM"))
+    if s.bench:
+        print(OUT.yellow(BENCH_TEXT))
     if not s.origin:
         print(OUT.yellow("The Dabao isn't set up yet: tiffin setup"))
     elif not s.paired:
@@ -445,11 +447,13 @@ def cmd_firmware(tf, a):
     newest = next((r for r in releases if s.firmware and r["build"] == s.firmware[1]), None)
     if a.json:
         return dump({"version": s.firmware[0] if s.firmware else None, "build": s.firmware[1] if s.firmware else None,
-                     "boot_wait": s.boot_wait, "newest": newest["version"] if newest else None})
+                     "bench": s.bench, "boot_wait": s.boot_wait, "newest": newest["version"] if newest else None})
     if not s.firmware:
         print("Tiffin firmware from before 2026-12-03 (it doesn't say its version): tiffin firmware update")
         return
     print(f"Tiffin {s.firmware[0]}" + (" (wallet build)" if s.firmware[1] == "ledger" else ""))
+    if s.bench:
+        print(OUT.yellow(BENCH_TEXT))
     if newest and firmware_order(newest["version"]) > firmware_order(s.firmware[0]):
         print(OUT.yellow(f"{newest['version']} is out: tiffin firmware update"))
     elif newest:

@@ -78,6 +78,9 @@ def _cap(e):
 VERIFY_FIRMWARE = "2026.12.10.1"
 
 
+BENCH_TEXT = "This Dabao runs bench firmware. Don't use it for real keys."
+
+
 def firmware_order(version):
     """A firmware version (`2026.12.03`, a later build that day `2026.12.03.2`) as numbers to compare."""
     return tuple(int(x) for x in re.findall(r"\d+", str(version)))
@@ -100,6 +103,7 @@ class Snapshot:
     transport: str
     firmware: object = None   # (version, build) of Tiffin's firmware, None if it doesn't say
     boot_wait: object = None  # whether boot1 waits at every start, None if the firmware doesn't say
+    bench: bool = False       # a bench build: its serial console can fake touches (docs: Build the firmware)
 
     def to_json(self):
         return dataclasses.asdict(self)
@@ -319,7 +323,7 @@ class Tiffin:
                         stored_count=len(stored), ram_room=info.get("room"), computers=owners,
                         computer_names=dict(named), this_computer=mine, paired=mine in owners,
                         origin=origin, keys_text=KEYS_TEXT.get(origin, str(origin)), transport=self.t.resolve(),
-                        firmware=info.get("firmware"), boot_wait=info.get("bootwait"))
+                        firmware=info.get("firmware"), boot_wait=info.get("bootwait"), bench=info.get("bench", False))
 
     @staticmethod
     def _host_for(rec, identity_prefix, version):
@@ -453,9 +457,17 @@ class Tiffin:
         """What this computer is called when it pairs: its host name."""
         return socket.gethostname().split(".")[0] or "Computer"
 
+    def bench_warning(self):
+        """Warns if the Dabao runs a bench build: its serial console can approve anything."""
+        info = {}
+        self.call(tiffinlib.device_apps, None, info)
+        if info.get("bench"):
+            self.ui.warn(BENCH_TEXT)
+
     def pair(self, name=None):
         """Pairs this computer under `name` (default: its host name) with a hold on the Dabao.
         Returns its key (hex)."""
+        self.bench_warning()
         k = self.home.owner_key(required=False) or self.home.create_owner_key()
         pub = public_key(k)
         owners = self.call(tiffinlib.owners)
@@ -881,6 +893,7 @@ class Tiffin:
         from .bip39 import normalize, to_words
         import secrets
         self._need_unset()
+        self.bench_warning()
         key = self.paired_key(pair_if_needed=True)
         s = self.call(tiffinlib.SetupSession)
         self.ui.touch("make your recovery phrase")
@@ -903,6 +916,7 @@ class Tiffin:
     def setup_import(self, phrase):
         from .bip39 import Bip39Error, normalize, to_entropy
         self._need_unset()
+        self.bench_warning()
         try:
             entropy = to_entropy(normalize(phrase))
         except Bip39Error as e:
