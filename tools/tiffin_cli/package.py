@@ -215,6 +215,7 @@ class Package:
         self.identity = self.m["identity"]
         self.permissions = self.m["permissions"]
         self.wallets = self.m["wallets"]
+        self.usb = self.m["usb"]
         self.ram = self.m["ram"]
         self.title = self.host.get("title") or self.app_id
         self.about = self.host.get("about", "")
@@ -280,7 +281,7 @@ class Package:
         f.append(("Developer", self.developer_line(index_name, index_url)))
         if website or self.website:
             f.append(("Website", website or self.website))
-        f.append(("It can", "\n".join(tiffinlib.access_lines(self.permissions, self.wallets)) or "nothing special"))
+        f.append(("It can", "\n".join(tiffinlib.access_lines(self.permissions, self.wallets, self.usb)) or "nothing special"))
         fp = app_footprint(self.image, self.ram, len(self.host_part()))
         if fp:
             f.append(("Memory", f"up to {fp['kept_ram'] // 1024} KiB of RAM ({fp['ram_ram'] // 1024} KiB with --ram)"))

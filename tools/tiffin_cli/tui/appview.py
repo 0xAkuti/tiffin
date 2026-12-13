@@ -136,7 +136,7 @@ class AppScreen(Screen):
 
     @property
     def is_security_key(self):
-        return bool(self.info.get("permissions", 0) & dict(tiffinlib.PERMS)["fido"])
+        return "security-key" in self.info.get("usb", [])
 
     def label_of(self, name):
         c = self.command(name) or {}

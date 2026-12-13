@@ -18,18 +18,29 @@ from tiffin_cli.ops import Tiffin  # noqa: E402
 
 class AppUsb(unittest.TestCase):
     def test_app_table(self):
-        for active in range(4):
-            t = Mock()
-            t.request.return_value = f"- usb {active} 3 1\n- room 1024\n".encode()
-            info = {}
-            self.assertEqual(tiffinlib.device_apps(t, info=info), [])
-            self.assertEqual(info, {"usb": {"active": active, "next": 3, "reconnect": True}, "room": 1024})
-        for row in (b"- firmware 2026.12.12.4 ledger", b"- usb 9 2 0"):
-            t.request.return_value = row
+        t = Mock()
+        t.request.return_value = (b"9 verified io.example.key 1 47 abababababababab 0101010101010101 boot\n"
+                                  b"- usb 1\n- usbif 0 ledger cdcdcdcdcdcdcdcd 0\n"
+                                  b"- usbif 1 security-key abababababababab 0\n"
+                                  b"- usbif 2 smart-card abababababababab 1 a000000308\n"
+                                  b"- usboff 1212121212121212 2 no-room\n- room 1024\n")
+        info = {}
+        apps = tiffinlib.device_apps(t, info=info)
+        self.assertEqual(apps[0]["usb"], ["security-key", "smart-card"])
+        self.assertEqual(info["room"], 1024)
+        self.assertEqual(info["usb"], {
+            "reconnect": True,
+            "interfaces": [{"interface": 0, "what": "ledger", "identity": "cd" * 8, "index": 0, "aid": None},
+                           {"interface": 1, "what": "security-key", "identity": "ab" * 8, "index": 0, "aid": None},
+                           {"interface": 2, "what": "smart-card", "identity": "ab" * 8, "index": 1, "aid": "A000000308"}],
+            "off": [{"identity": "12" * 8, "index": 2, "why": "no-room"}]})
+        # older firmware's line, and none at all: no USB status
+        for text in (b"- usb 3 3 0\n", b"- firmware 2026.12.12.4 ledger\n"):
+            t.request.return_value = text
             info = {}
             tiffinlib.device_apps(t, info=info)
             self.assertNotIn("usb", info)
-        with self.assertRaisesRegex(RuntimeError, "USB interface"):
+        with self.assertRaisesRegex(RuntimeError, "USB device"):
             tiffinlib._store_reply(bytes([7, 18, 0, 0, 0]))
 
     def test_one_image(self):

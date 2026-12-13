@@ -292,10 +292,13 @@ def device_apps(transport, stopped=None, info=None):
     app_id, version, why, ram, code, identity, restart_in: seconds or None). `info`, if given, gets
     "room": the RAM a new app could be given now (bytes), "firmware": (version, build), "bench":
     whether it is a bench build (the serial console's touches approve anything), and "bootwait":
-    whether boot1 waits at every start. "usb" gives active and next masks (1 FIDO, 2 Ledger)
-    plus a reconnect flag when the device reports them."""
+    whether boot1 waits at every start. "usb": the USB interfaces apps declared that the device
+    has now ("interfaces": dicts interface, what, identity, index, aid), those it gave nothing
+    ("off": dicts identity, index, why: conflict or no-room), and "reconnect": whether the stored
+    apps now declare a different device. Each app gets "usb", what it has (`USB_TITLE` keys)."""
     text = transport.request(ROUTER, b"apps").decode("ascii", "replace")
     apps = []
+    usb, usb_seen = {"interfaces": [], "off": [], "reconnect": False}, False
     for line in text.splitlines():
         f = line.split(" ")
         if f[:2] == ["-", "firmware"] and len(f) in (4, 5):
@@ -303,9 +306,16 @@ def device_apps(transport, stopped=None, info=None):
                 info["firmware"] = (f[2], f[3])
                 info["bench"] = f[4:] == ["bench"]
             continue
-        if f[:2] == ["-", "usb"] and len(f) == 5:
-            if info is not None and f[2] in ("0", "1", "2", "3") and f[3] in ("0", "1", "2", "3") and f[4] in ("0", "1"):
-                info["usb"] = {"active": int(f[2]), "next": int(f[3]), "reconnect": f[4] == "1"}
+        if f[:2] == ["-", "usb"] and len(f) == 3 and f[2] in ("0", "1"):
+            usb["reconnect"], usb_seen = f[2] == "1", True
+            continue
+        if f[:2] == ["-", "usbif"] and len(f) in (6, 7) and f[2].isdigit() and f[5].isdigit():
+            usb["interfaces"].append({"interface": int(f[2]), "what": f[3], "identity": f[4], "index": int(f[5]),
+                                      "aid": f[6].upper() if len(f) == 7 else None})
+            usb_seen = True
+            continue
+        if f[:2] == ["-", "usboff"] and len(f) == 5 and f[3].isdigit():
+            usb["off"].append({"identity": f[2], "index": int(f[3]), "why": f[4]})
             continue
         if f[:2] == ["-", "bootwait"] and len(f) == 3:
             if info is not None:
@@ -338,6 +348,10 @@ def device_apps(transport, stopped=None, info=None):
                 a["ram"], a["ram_limit"] = int(r[1]), None if r[2] == "-" else int(r[2])
                 a["ram_peak"] = int(r[3]) if len(r) > 3 and int(r[3]) else None
             apps.append(a)
+    for a in apps:
+        a["usb"] = [i["what"] for i in usb["interfaces"] if i["identity"] == a["identity"]]
+    if info is not None and usb_seen:
+        info["usb"] = usb
     return apps
 
 
@@ -346,30 +360,30 @@ WHY = {"exited": "exited", "crashed": "crashed", "out-of-ram": "ran out of RAM",
 
 # --- manifests (libs/tiffin-manifest) ---
 
-# format 3, the only one: the fields, the signature, then eight wallet path slots of 28 bytes
-# (libs/tiffin-manifest `wallet`)
+# format 4, the only one: the fields, the signature, eight wallet path slots of 28 bytes
+# (libs/tiffin-manifest `wallet`), then the app's USB declarations (`usb`, 512 bytes)
 MANIFEST_FIELDS = 240
 WALLET_SLOTS, WALLET_SLOT, WALLET_DEPTH = 8, 28, 6
-MANIFEST_LEN = MANIFEST_FIELDS + WALLET_SLOTS * WALLET_SLOT
-MANIFEST_FORMAT = 3
+USB_AREA, USB_MAX = 512, 4
+MANIFEST_LEN = MANIFEST_FIELDS + WALLET_SLOTS * WALLET_SLOT + USB_AREA
+MANIFEST_FORMAT = 4
 CURVES = {1: "secp256k1", 2: "ed25519", 3: "nist256p1"}
-PERMS = [("keys", 1), ("usb-frames", 2), ("user-presence", 4), ("fido", 8), ("storage", 16), ("ledger-hid", 32),
+PERMS = [("keys", 1), ("usb-frames", 2), ("user-presence", 4), ("storage", 16), ("usb", 64),
          ("host-console", 1 << 8), ("reset", 1 << 9), ("keystore-admin", 1 << 10), ("io", 1 << 11)]
-USB_ROLES = dict(PERMS)["fido"] | dict(PERMS)["ledger-hid"]
 # what each permission lets an app do, for people deciding whether to install it (the web app's
-# manifest.ts has the same words): a short title and a line under it
+# manifest.ts has the same words): a short title and a line under it. `usb` is shown as the
+# interfaces it declares (`USB_TITLE`).
 PERM_TITLE = {
-    "keys": "Own keys", "usb-frames": "Computer access", "user-presence": "Touch approval", "fido": "Security key",
-    "storage": "Storage", "ledger-hid": "Wallet connection",
+    "keys": "Own keys", "usb-frames": "Computer access", "user-presence": "Touch approval",
+    "storage": "Storage", "usb": "USB devices",
     "host-console": "Console", "reset": "Restart", "keystore-admin": "All keys", "io": "Pins",
 }
 PERM_HELP = {
     "keys": "Keys from your recovery phrase that only this app can use",
     "usb-frames": "Programs on this computer can send it requests",
     "user-presence": "Can ask you to touch the Dabao to approve something",
-    "fido": "Signs you in to websites with passkeys",
     "storage": "Keeps data on the Dabao, sealed so only it can read it",
-    "ledger-hid": "The whole Dabao appears as a Ledger to your computer after you plug it back in",
+    "usb": "Shows up on your computer as its own USB devices",
     "host-console": "Uses the Dabao's console (built-in apps only)",
     "reset": "Can restart the Dabao (built-in apps only)",
     "keystore-admin": "Raw access to the Dabao's keys (built-in apps only)",
@@ -377,6 +391,60 @@ PERM_HELP = {
 }
 # worth a second look: they reach every key (wallet paths are marked too)
 SENSITIVE_PERMS = {"keystore-admin"}
+
+
+# the USB interfaces an app declares (libs/tiffin-manifest `usb`): HID classes by their byte,
+# then the smart card reader's applets and the Ledger channel
+USB_CLASSES = {1: "security-key", 2: "vendor-hid", 3: "media-keys", 4: "mouse", 5: "keyboard"}
+USB_TITLE = {"security-key": "Security key", "vendor-hid": "Vendor HID", "media-keys": "Media keys", "mouse": "Mouse",
+             "keyboard": "Keyboard", "smart-card": "Smart card", "ledger": "Ledger"}
+USB_HELP = {
+    "security-key": "Signs you in to websites with passkeys",
+    "vendor-hid": "Programs made for it can talk to it",
+    "media-keys": "Can press volume and media keys on your computer",
+    "mouse": "Can move the pointer and click on your computer",
+    "keyboard": "Can type on your computer",
+    "smart-card": "Programs that use smart cards can reach it",
+    "ledger": "The whole Dabao appears as a Ledger to your computer after you plug it back in",
+}
+# they act on the computer as you would
+SENSITIVE_USB = {"keyboard", "mouse", "media-keys"}
+
+
+def parse_usb(area):
+    """The USB declarations: dicts what (`USB_TITLE` keys), aid (hex, smart cards) and descriptor
+    (bytes, HID). The class byte is the developer's tool's reading of the report descriptor; the
+    signature covers it and the Dabao checks it again."""
+    bad = ValueError("unsupported manifest (its USB declarations)")
+    n = area[0]
+    if n > USB_MAX or any(area[1:4]):
+        raise bad
+    out, at = [], 4
+    for _ in range(n):
+        if at + 4 > len(area):
+            raise bad
+        kind, cls, size = area[at], area[at + 1], struct.unpack_from("<H", area, at + 2)[0]
+        body = area[at + 4:at + 4 + size]
+        if len(body) != size:
+            raise bad
+        if kind == 1 and cls in USB_CLASSES and size:
+            out.append({"what": USB_CLASSES[cls], "descriptor": bytes(body)})
+        elif kind == 2 and cls == 0 and 5 <= size <= 16:
+            out.append({"what": "smart-card", "aid": body.hex().upper()})
+        elif kind == 3 and cls == 0 and size == 0:
+            out.append({"what": "ledger"})
+        else:
+            raise bad
+        at += 4 + size
+    if any(area[at:]):
+        raise bad
+    return out
+
+
+def usb_line(e):
+    """`Title: what it means` for a USB declaration (`!` before one that acts as you would)."""
+    line = USB_HELP[e["what"]] + (f" as applet {e['aid']}" if e.get("aid") else "")
+    return ("! " if e["what"] in SENSITIVE_USB else "") + f"{USB_TITLE[e['what']]}: {line}"
 
 
 def perm_line(name):
@@ -431,9 +499,10 @@ def wallet_line(w):
     return f"! {title}: {line} ({wallet_path_str(w)})"
 
 
-def access_lines(perms, wallets):
-    """What an app can do, a line each: its permissions, then its wallet paths."""
-    return [perm_line(n) for n in perm_names(perms)] + [wallet_line(w) for w in wallets]
+def access_lines(perms, wallets, usb=()):
+    """What an app can do, a line each: its permissions, its USB devices, then its wallet paths."""
+    return ([perm_line(n) for n in perm_names(perms) if n != "usb"] + [usb_line(e) for e in usb]
+            + [wallet_line(w) for w in wallets])
 
 
 SYSTEM_PERMS = 0xFF00
@@ -470,7 +539,7 @@ def parse_wallets(area):
 def parse_manifest(m):
     fmt = struct.unpack_from("<I", m, 0)[0] if len(m) >= 4 else None
     if fmt != MANIFEST_FORMAT:
-        raise ValueError("unsupported manifest (made for an older Tiffin: rebuild the app)" if fmt in (1, 2)
+        raise ValueError("unsupported manifest (made for an older Tiffin: rebuild the app)" if fmt in (1, 2, 3)
                          else "unsupported manifest")
     if len(m) != MANIFEST_LEN:
         raise ValueError(f"manifest is {len(m)} bytes, not {MANIFEST_LEN}")
@@ -483,7 +552,10 @@ def parse_manifest(m):
     app_id = m[16:16 + id_len].decode("ascii")
     d = {"format": fmt, "version": version, "permissions": perms, "ram": ram, "app_id": app_id,
          "dev_pubkey": m[80:112], "code_hash": m[112:176], "signature": m[176:240],
-         "wallets": parse_wallets(m[MANIFEST_FIELDS:])}
+         "wallets": parse_wallets(m[MANIFEST_FIELDS:MANIFEST_FIELDS + WALLET_SLOTS * WALLET_SLOT]),
+         "usb": parse_usb(m[MANIFEST_FIELDS + WALLET_SLOTS * WALLET_SLOT:])}
+    if bool(perms & dict(PERMS)["usb"]) != bool(d["usb"]):
+        raise ValueError("unsupported manifest (its usb permission)")
     d["message"] = (b"tiffin.app.v1\0" + struct.pack("<4I", fmt, version, word, id_len) + m[16:16 + id_len]
                     + d["dev_pubkey"] + d["code_hash"] + m[MANIFEST_FIELDS:])
     d["identity"] = hashlib.sha512(b"tiffin.id.v1\0" + d["dev_pubkey"] + struct.pack("<I", id_len)
@@ -512,7 +584,8 @@ MGR_STATUS = {1: "bad request", 2: "the app is too large for the Dabao", 3: "the
               4: "the Dabao refused the app (signature, or it is already running)",
               5: "not enough memory on the Dabao: stop an app first", 6: "that app can't be stopped",
               8: "nobody touched the Dabao", 9: "the Dabao is already waiting for a touch",
-              10: "refused on the Dabao", 11: "another app on the Dabao already uses this wallet"}
+              10: "refused on the Dabao", 11: "another app on the Dabao already uses this wallet",
+              12: "no room on the Dabao for this app's USB devices"}
 CHUNK = 2043  # frame payload 2048 minus op and offset
 
 
@@ -589,7 +662,7 @@ STORE_STATUS = {1: "this computer isn't paired with the Dabao", 2: "no computer 
                 15: "this backup belongs to another Dabao, or is damaged",
                 16: "that isn't this Dabao's recovery phrase",
                 17: "another app on the Dabao already uses this wallet",
-                18: "another installed app already provides this USB interface"}
+                18: "another installed app already has this USB device"}
 OWNER_PERSIST, OWNER_REMOVE, OWNER_SETUP, OWNER_RESET, OWNER_BACKUP, OWNER_RESTORE, OWNER_UNPAIR = 1, 2, 3, 4, 5, 6, 7
 OWNER_RENAME, OWNER_WIPE_DATA, OWNER_BOOT, OWNER_VERIFY_PHRASE, OWNER_LOG = 8, 9, 10, 11, 12
 MAX_HOST_PART = 8192

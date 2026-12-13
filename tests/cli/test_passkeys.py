@@ -19,7 +19,7 @@ sys.path.insert(0, str(HERE.parent.parent / "tools"))
 sys.path.insert(0, str(HERE))
 
 from sim_fido import SIM, SimDevice  # noqa: E402
-from test_cli import FAKE, TIFFIN, Ed25519PrivateKey, make_package  # noqa: E402
+from test_cli import FAKE, FIDO_HID, TIFFIN, Ed25519PrivateKey, make_package  # noqa: E402
 from tiffin_cli import cli, passkeys  # noqa: E402
 from tiffin_cli.errors import Cancelled, TiffinError  # noqa: E402
 from tiffin_cli.ops import Tiffin  # noqa: E402
@@ -57,7 +57,7 @@ class PasskeyTest(unittest.TestCase):
 
     def install_security_key(self):
         pkg = make_package(self.tmp / "key.tfn", Ed25519PrivateKey.from_private_bytes(b"\x01" * 32),
-                           app_id="com.example.key", perms=3 | 8, title="Security key", adapter="browser")
+                           app_id="com.example.key", perms=3, usb=[(1, 1, FIDO_HID)], title="Security key", adapter="browser")
         subprocess.run([sys.executable, str(TIFFIN), "install", str(pkg), "--ram", "--yes"], check=True,
                        capture_output=True)
 

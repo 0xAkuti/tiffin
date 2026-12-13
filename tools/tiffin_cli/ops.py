@@ -108,14 +108,13 @@ class Snapshot:
     transport: str
     firmware: object = None   # (version, build) of Tiffin's firmware, None if it doesn't say
     boot_wait: object = None  # whether boot1 waits at every start, None if the firmware doesn't say
-    usb: object = None        # active and next masks (FIDO 1, Ledger 2), and whether to reconnect
+    usb: object = None        # the apps' USB devices now, and whether to reconnect (tiffinlib.device_apps)
     bench: bool = False       # a bench build: its serial console can fake touches (docs: Build the firmware)
 
     def usb_text(self):
         if not self.usb:
             return ""
-        active = self.usb["active"]
-        names = ["Tiffin"] + (["security key"] if active & 1 else []) + (["wallet"] if active & 2 else [])
+        names = ["Tiffin"] + [tiffinlib.USB_TITLE.get(i["what"], i["what"]) for i in self.usb["interfaces"]]
         return "Connected as " + ", ".join(names) + "." + (" " + RECONNECT if self.usb["reconnect"] else "")
 
     def to_json(self):
@@ -571,8 +570,8 @@ class Tiffin:
         self.trust_check(p, r.pin, force)
         info = {}
         apps = self.call(tiffinlib.device_apps, None, info)
-        if "usb" in info and not keep and p.permissions & tiffinlib.USB_ROLES:
-            self.ui.warn("Temporary apps cannot use the security key or wallet connection. Install the app to use it.")
+        if not keep and p.usb:
+            self.ui.warn("Temporary apps get no USB devices of their own. Install the app to use them.")
         same = [a for a in apps if a["app_id"] == p.app_id and a["identity"] == p.identity[:8].hex()]
         other = [a for a in apps if a["app_id"] == p.app_id and a["identity"] != p.identity[:8].hex()]
         if any(not a["runtime"] for a in same):
@@ -752,14 +751,12 @@ class Tiffin:
     def security_key(self):
         """The session with the security key (the running app with the `fido` permission)."""
         if self._sk is None or self._sk.lost:
-            fido = dict(tiffinlib.PERMS)["fido"]
             info = {}
             apps = self.call(tiffinlib.device_apps, None, info)
-            if "usb" in info and not info["usb"]["active"] & 1:
-                if info["usb"]["next"] & 1:
-                    raise TiffinError(RECONNECT)
-                raise TiffinError("Install a security key app first")
-            if not any(a["permissions"] & fido for a in apps):
+            usb = info.get("usb") or {"interfaces": [], "reconnect": False}
+            if not any(i["what"] == "security-key" for i in usb["interfaces"]):
+                raise TiffinError(RECONNECT if usb["reconnect"] else "Install a security key app first")
+            if not any("security-key" in a["usb"] for a in apps):
                 raise TiffinError("The Security key app isn't running on the Dabao", "tiffin list")
             dev = self.fido_device() if self.fido_device else passkeys.open_device(self.t.resolve())
             self._sk = passkeys.SecurityKey(dev)

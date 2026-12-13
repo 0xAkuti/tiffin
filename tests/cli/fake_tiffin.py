@@ -70,8 +70,8 @@ def verify(pk, sig, msg):
 def manifest(m):
     fmt, version, word, n = struct.unpack_from("<4I", m, 0)
     app_id, dev, code, sig = m[16:16 + n], m[80:112], m[112:176], m[176:240]
-    # wallet paths after the signature, signed after the code hash
-    msg = b"tiffin.app.v1\0" + struct.pack("<4I", fmt, version, word, n) + app_id + dev + code + m[240:464]
+    # wallet paths, then USB declarations after the signature, signed after the code hash
+    msg = b"tiffin.app.v1\0" + struct.pack("<4I", fmt, version, word, n) + app_id + dev + code + m[240:976]
     ident = hashlib.sha512(b"tiffin.id.v1\0" + dev + struct.pack("<I", n) + app_id).digest()[:32]
     # libs/tiffin-manifest: RAM in 4 KiB pages above 16 bits of permissions
     perms, ram = word & 0xFFFF, (word >> 16) * 4096
@@ -80,9 +80,35 @@ def manifest(m):
         s = m[240 + 28 * i:268 + 28 * i]
         if any(s):
             wallets.append((s[0], struct.unpack_from("<6I", s, 4)[:s[1]]))
+    # libs/tiffin-manifest usb: count, 3 zero bytes, then kind, class, length u16, body
+    usb, at = [], 468
+    for _ in range(m[464] if len(m) > 464 else 0):
+        size = struct.unpack_from("<H", m, at + 2)[0]
+        usb.append((m[at], m[at + 1], m[at + 4:at + 4 + size].hex()))
+        at += 4 + size
     return {"app_id": app_id.decode(), "version": version, "perms": perms, "dev": dev, "code": code,
-            "ok": fmt == 3 and len(m) == 464 and ram > 0 and verify(dev, sig, msg), "identity": ident, "ram": ram,
-            "wallets": wallets}
+            "ok": fmt == 4 and len(m) == 976 and ram > 0 and verify(dev, sig, msg), "identity": ident, "ram": ram,
+            "wallets": wallets, "usb": usb}
+
+
+USB_CLASSES = {1: "security-key", 2: "vendor-hid", 3: "media-keys", 4: "mouse", 5: "keyboard"}
+
+
+def usb_status(st):
+    """As usb-bao1x router.rs: the interfaces the running apps declare (here every running app has
+    its own, as if installed at boot), unless the test set `usb`."""
+    if "usb" in st:
+        return st["usb"]
+    found = [(a["identity"][:16], i, tuple(e)) for a in st["apps"] for i, e in enumerate(a.get("usb", []))]
+    if not found:
+        return None
+    ifs = [{"interface": 0, "what": "ledger", "identity": o, "index": i, "aid": None} for o, i, e in found if e[0] == 3]
+    hid = [(o, i, e) for o, i, e in found if e[0] == 1]
+    ifs += [{"interface": n + 1, "what": USB_CLASSES[e[1]], "identity": o, "index": i, "aid": None}
+            for n, (o, i, e) in enumerate(hid)]
+    ifs += [{"interface": len(hid) + 1, "what": "smart-card", "identity": o, "index": i, "aid": e[2].upper()}
+            for o, i, e in found if e[0] == 2]
+    return {"reconnect": False, "interfaces": ifs, "off": []}
 
 
 def covers(a, b):
@@ -106,11 +132,12 @@ def touch_needed(st, p):
         if not old:
             return 2
         o = max(old, key=lambda x: x["version"])
-        adds = new["perms"] & ~o["perms"] or any(not any(covers(x, w) for x in o["wallets"]) for w in new["wallets"])
+        adds = (new["perms"] & ~o["perms"] or any(not any(covers(x, w) for x in o["wallets"]) for w in new["wallets"])
+                or any(e not in o["usb"] for e in new["usb"]))
         return 2 if adds or (ram and new["version"] < o["version"]) else 0
     op, body = p[0], p[1:]
-    if op == 0x28 and len(body) == 128 + 464 + 8:
-        return install(body[128:592], False)
+    if op == 0x28 and len(body) == 128 + 976 + 8:
+        return install(body[128:1104], False)
     if op == 0x12 and st.get("loaded"):
         return install(body, True)
     if op == 0x16 and len(body) == 96:
@@ -134,7 +161,7 @@ def start(st, image, man):
     pid = next(p for p in range(9, 32) if all(a["pid"] != p for a in st["apps"]))
     st["apps"].append({"pid": pid, "app_id": m["app_id"], "version": m["version"], "perms": m["perms"],
                        "identity": m["identity"].hex(), "dev": m["dev"][:8].hex(), "runtime": True,
-                       "ram_limit": m["ram"], "wallets": m["wallets"]})
+                       "ram_limit": m["ram"], "wallets": m["wallets"], "usb": m["usb"]})
     st.setdefault("stopped", [])[:] = [s for s in st.get("stopped", []) if s["identity"] != m["identity"].hex()[:16]]
     return bytes([0, pid]) + m["identity"]
 
@@ -345,8 +372,12 @@ def router(st, p):
                   f"{s['restart']}\n" for s in st.get("stopped", [])]
         lines += [f"- firmware {st.get('firmware', '2026.12.03')} {'default' if 'usb' in st else 'ledger'}{' bench' if st.get('bench') else ''}\n",
                   f"- bootwait {int(st.get('bootwait', True))}\n"]
-        if "usb" in st:
-            lines.append("- usb " + " ".join(map(str, st["usb"])) + "\n")
+        usb = usb_status(st)
+        if usb is not None:
+            lines.append(f"- usb {int(usb['reconnect'])}\n")
+            lines += [f"- usbif {i['interface']} {i['what']} {i['identity']} {i['index']}"
+                      f"{' ' + i['aid'] if i['aid'] else ''}\n" for i in usb["interfaces"]]
+            lines += [f"- usboff {o['identity']} {o['index']} {o['why']}\n" for o in usb["off"]]
         # as manager.rs ram_room: free RAM less what running apps may still take and the reserve
         promised = sum(max((a.get("ram_limit") or 0) - 100 * 1024, 0) for a in st["apps"])
         lines.append(f"- room {max(600 * 1024 - promised - 64 * 1024, 0)}\n")
@@ -369,7 +400,7 @@ def router(st, p):
         st["upload"], st["upload_image"], st["stream"], st["loaded"] = "00" * total, image_len, None, True
         return b"\x00"
     if op == 0x28:  # as usb-bao1x manager.rs: a kept app streamed into the store
-        n = 464
+        n = 976
         total, image_len = struct.unpack("<II", body[128 + n:136 + n])
         st["stream"] = {"sig": body[:64].hex(), "hash": body[64:128].hex(), "man": body[128:128 + n].hex(),
                         "total": total, "image_len": image_len}

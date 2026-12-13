@@ -19,7 +19,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey 
 from textual.widgets import Button, DataTable, Input, ListView, Static  # noqa: E402
 
 from sim_fido import SIM, SimDevice  # noqa: E402
-from test_cli import FAKE, NOTES_CLI, make_package  # noqa: E402
+from test_cli import FAKE, FIDO_HID, NOTES_CLI, make_package  # noqa: E402
 from tiffin_cli.ops import Tiffin  # noqa: E402
 from tiffin_cli.tui import screens  # noqa: E402
 from tiffin_cli.tui.app import TiffinApp  # noqa: E402
@@ -228,7 +228,7 @@ class TuiTest(unittest.IsolatedAsyncioTestCase):
 
     @unittest.skipUnless(SIM, "set TIFFIN_FIDO_SIM to the FIDO simulator (and have fido2)")
     async def test_passkeys_on_the_security_key_screen(self):
-        key = make_package(self.tmp / "key.tfn", self.dev, app_id="com.example.key", perms=3 | 8,
+        key = make_package(self.tmp / "key.tfn", self.dev, app_id="com.example.key", perms=3, usb=[(1, 1, FIDO_HID)],
                            title="Security key", adapter="browser")
         Tiffin(str(self.tmp / "other"), Quiet(yes=True), f"board:{FAKE}").install(str(key))
         sim = SimDevice()

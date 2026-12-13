@@ -54,12 +54,18 @@ NOTES_CLI = {
     ]}
 
 
+# the security key's report descriptor (tiffin-manifest `usb::preset::SECURITY_KEY`)
+FIDO_HID = bytes.fromhex("06d0f10901a1010920150026ff007508954081020921150026ff00750895409102c0")
+
+
 def make_package(path, dev, app_id="com.example.hello", version="1.0.0", perms=3, code=b"code", tamper=None,
-                 ram=256 * 1024, cli=None, adapter=None, title="Hello", screen=None, fmt=3, developer=None,
-                 wallets=(), area_len=224, page=None, page_url=None):
-    """A package like `cargo tiffin build` writes (format 3; the image is not a real program).
-    `wallets`: [(curve, [indexes])], curve 1 secp256k1, 2 ed25519, 3 nist256p1. `page`: page.html;
-    tamper "page" changes it after signing, "no-page" leaves it out."""
+                 ram=256 * 1024, cli=None, adapter=None, title="Hello", screen=None, fmt=4, developer=None,
+                 wallets=(), area_len=224, page=None, page_url=None, usb=(), usb_perm=None):
+    """A package like `cargo tiffin build` writes (manifest format 4; the image is not a real
+    program). `wallets`: [(curve, [indexes])], curve 1 secp256k1, 2 ed25519, 3 nist256p1. `usb`:
+    [(kind, class, body)], kind 1 HID (class 1 security key ... 5 keyboard), 2 smart card (AID), 3
+    Ledger; the usb permission follows them unless `usb_perm` says. `page`: page.html; tamper
+    "page" changes it after signing, "no-page" leaves it out."""
     major, minor, patch = map(int, version.split("."))
     app_version = major * 1_000_000 + minor * 1000 + patch
     image = b"TFNI" + struct.pack("<II", 0x10000, 0) + code
@@ -67,6 +73,10 @@ def make_package(path, dev, app_id="com.example.hello", version="1.0.0", perms=3
     aid = app_id.encode()
     area = b"".join(bytes([curve, len(ix), 0, 0]) + struct.pack("<6I", *(list(ix) + [0] * 6)[:6]) for curve, ix in wallets)
     area = area.ljust(area_len, b"\0")
+    entries = b"".join(bytes([k, c]) + struct.pack("<H", len(b)) + b for k, c, b in usb)
+    area += (bytes([len(usb), 0, 0, 0]) + entries).ljust(512, b"\0")
+    if usb_perm if usb_perm is not None else usb:
+        perms |= 64
     head = struct.pack("<4I", fmt, app_version, perms | (ram // 4096) << 16, len(aid))
     msg = b"tiffin.app.v1\0" + head + aid + raw(dev) + code_hash + area
     man = head + aid.ljust(64, b"\0") + raw(dev) + code_hash + dev.sign(msg) + area
@@ -189,14 +199,14 @@ class CliTest(unittest.TestCase):
         self.assertIn("Checked    signed by its developer", out)
         self.assertNotIn("doesn't say how much RAM", out)
         self.assertIn("unsupported manifest", self.tiffin("info", str(make_package(self.tmp / "o.tfn", self.dev, ram=0)), ok=False))
-        # format 3 only
-        for fmt in (1, 2, 4):
+        # format 4 only
+        for fmt in (1, 2, 3, 5):
             bad = make_package(self.tmp / f"f{fmt}.tfn", self.dev, fmt=fmt)
             self.assertIn("unsupported manifest", self.tiffin("info", str(bad), ok=False))
         bad = make_package(self.tmp / "f2.tfn", self.dev, fmt=2, area_len=0)
         self.assertIn("made for an older Tiffin: rebuild the app", self.tiffin("info", str(bad), ok=False))
         bad = make_package(self.tmp / "short.tfn", self.dev, area_len=48)
-        self.assertIn("manifest is 288 bytes, not 464", self.tiffin("info", str(bad), ok=False))
+        self.assertIn("manifest is 800 bytes, not 976", self.tiffin("info", str(bad), ok=False))
         self.tiffin("install", str(p), "--ram", "--yes")
         out = self.tiffin("list")
         self.assertRegex(self.tiffin("list", "-v"), r"Hello +com\.example\.hello +1\.0\.0 .* 100 \(150\) / 320 ")
@@ -610,16 +620,41 @@ class CliTest(unittest.TestCase):
     def test_usb_status_and_pending_reconnect(self):
         self.tiffin("pair")
         st = self.device()
-        st.update(firmware="2026.12.13.2", usb=[1, 3, 1])
+        key = {"interface": 1, "what": "security-key", "identity": "ab" * 8, "index": 0, "aid": None}
+        st.update(firmware="2026.12.13.3", usb={"reconnect": True, "interfaces": [key], "off": []})
         (self.tmp / "device.json").write_text(json.dumps(st))
         self.assertIn("Unplug your Dabao", self.tiffin("list"))
         status = json.loads(self.tiffin("firmware", "--json", "--from", str(self.tmp / "none.json")))
-        self.assertEqual(status["usb"], {"active": 1, "next": 3, "reconnect": True})
-        st["usb"] = [3, 3, 0]
+        self.assertEqual(status["usb"], {"reconnect": True, "interfaces": [key], "off": []})
+        card = {"interface": 2, "what": "smart-card", "identity": "cd" * 8, "index": 1, "aid": "A000000308"}
+        ledger = {"interface": 0, "what": "ledger", "identity": "ef" * 8, "index": 0, "aid": None}
+        st["usb"] = {"reconnect": False, "interfaces": [ledger, key, card],
+                     "off": [{"identity": "12" * 8, "index": 0, "why": "no-room"}]}
         (self.tmp / "device.json").write_text(json.dumps(st))
         out = self.tiffin("list")
-        self.assertIn("security key, wallet", out)
+        self.assertIn("Connected as Tiffin, Ledger, Security key, Smart card.", out)
         self.assertNotIn("Unplug your Dabao", out)
+        status = json.loads(self.tiffin("firmware", "--json", "--from", str(self.tmp / "none.json")))
+        self.assertEqual(status["usb"], st["usb"])
+
+    def test_usb_declarations_on_the_install_screen(self):
+        usb = [(1, 5, b"\x05\x01\x09\x06\xa1\x01\xc0"), (2, 0, bytes.fromhex("A000000308")), (3, 0, b"")]
+        pkg = make_package(self.tmp / "usb.tfn", self.dev, usb=usb)
+        out = self.tiffin("info", str(pkg))
+        self.assertIn("! Keyboard: Can type on your computer", out)
+        self.assertIn("Smart card: Programs that use smart cards can reach it as applet A000000308", out)
+        self.assertIn("Ledger: The whole Dabao appears as a Ledger", out)
+        self.assertNotIn("USB devices:", out)
+        info = json.loads(self.tiffin("info", str(pkg), "--json"))
+        self.assertIn("usb", info["permissions"])
+        self.assertEqual(info["usb"], [{"what": "keyboard"}, {"what": "smart-card", "aid": "A000000308"}, {"what": "ledger"}])
+        for bad in (dict(usb=usb, usb_perm=False), dict(usb_perm=True), dict(usb=[(1, 9, b"\x05\x01")]),
+                    dict(usb=[(2, 0, b"\xa0\x00")]), dict(usb=[(3, 0, b"\x01")]), dict(usb=[(4, 0, b"")])):
+            p = make_package(self.tmp / "bad.tfn", self.dev, **bad)
+            self.assertIn("unsupported manifest", self.tiffin("info", str(p), ok=False))
+        # an app loaded until restart gets no USB devices of its own
+        self.tiffin("pair")
+        self.assertIn("Temporary apps get no USB devices", self.tiffin("install", str(pkg), "--ram", "--yes"))
 
     def test_computers_have_names(self):
         self.tiffin("pair", "--name", "Work laptop")
