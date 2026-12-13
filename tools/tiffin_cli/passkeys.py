@@ -12,7 +12,14 @@ import subprocess
 
 from .errors import TiffinError
 
-VENDOR_ID, PRODUCT_ID = 0x1D50, 0x6197
+import tiffinlib
+
+
+def _is_dabao(desc):
+    """The security key is a Dabao's: any ids Xous on a Dabao has (with a reader or a Ledger
+    channel too), and the product name where those ids are another device's."""
+    name = getattr(desc, "product_name", None)
+    return any(desc.vid == v and desc.pid == p and (want is None or name == want) for v, p, want in tiffinlib.DABAO_IDS)
 MIN_PIN, MAX_PIN_BYTES = 4, 63
 
 
@@ -58,8 +65,7 @@ def _error(e):
 
 def _local_device():
     from fido2.hid import CtapHidDevice
-    found = [d for d in CtapHidDevice.list_devices()
-             if d.descriptor.vid == VENDOR_ID and d.descriptor.pid == PRODUCT_ID]
+    found = [d for d in CtapHidDevice.list_devices() if _is_dabao(d.descriptor)]
     if not found:
         raise TiffinError("The Dabao's security key isn't there",
                           "is the Security key app running? (tiffin list; tiffin doctor --udev-rule for access)")

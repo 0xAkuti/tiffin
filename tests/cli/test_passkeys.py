@@ -158,5 +158,19 @@ class PasskeyTest(unittest.TestCase):
         self.assertIn('"stored": 0', out)
 
 
+class DabaoIdsTest(unittest.TestCase):
+    """The security key is found under every id set Xous on a Dabao has, never another device's."""
+
+    def test_ids(self):
+        from types import SimpleNamespace as D
+        from tiffin_cli.passkeys import _is_dabao
+        self.assertTrue(_is_dabao(D(vid=0x1D50, pid=0x6197, product_name="Dabao")))
+        self.assertTrue(_is_dabao(D(vid=0x1209, pid=0x2702, product_name="Dabao")))
+        self.assertTrue(_is_dabao(D(vid=0x2C97, pid=0x5011, product_name="Tiffin Dabao")))
+        # the USB armory Mk II and a real Ledger share those ids
+        self.assertFalse(_is_dabao(D(vid=0x1209, pid=0x2702, product_name="USB armory Mk II")))
+        self.assertFalse(_is_dabao(D(vid=0x2C97, pid=0x5011, product_name="Nano S Plus")))
+
+
 if __name__ == "__main__":
     unittest.main()

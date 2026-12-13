@@ -30,6 +30,8 @@ STORE_PLACES = 3
 MAX_COMPUTERS = 4
 UDEV_RULE = ('# Dabao boards running Tiffin: the logged-in user may use them (tiffin CLI and app host tools)\n'
              'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="6197", TAG+="uaccess"\n'
+             '# with a smart card reader: ids the CCID driver lists, told apart by the product name\n'
+             'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="2702", ATTRS{product}=="Dabao", TAG+="uaccess"\n'
              '# wallet mode (docs/eth.md): Ledger\'s ids; wallets reach it as a Ledger\n'
              'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="2c97", ATTRS{idProduct}=="5011", ATTRS{product}=="Tiffin Dabao*", TAG+="uaccess"\n'
              '# its bootloader (boot1), for installing firmware: the serial port, kept away from ModemManager\n'

@@ -67,6 +67,12 @@ LEDGER_COMPAT_IDS = (0x2C97, 0x5011)
 LEDGER_COMPAT_USAGE_PAGE = 0xFFA0
 LEDGER_COMPAT_PREFIX = bytes.fromhex("06a0ff0901")
 LEDGER_COMPAT_PRODUCT = "Tiffin Dabao"
+# With a smart card reader (and no Ledger channel): ids pcsc-lite's CCID driver lists (pid.codes, the
+# USB armory Mk II's token), told from that device by the product name.
+READER_IDS = (0x1209, 0x2702)
+READER_PRODUCT = "Dabao"
+# every (vendor, product, product name) Xous on a Dabao may have; None: any name
+DABAO_IDS = ((VENDOR_ID, PRODUCT_ID, None), (*READER_IDS, READER_PRODUCT), (*LEDGER_COMPAT_IDS, LEDGER_COMPAT_PRODUCT))
 SYSFS_HIDRAW = "/sys/class/hidraw"
 
 
@@ -92,8 +98,9 @@ def find_devices(sysfs=SYSFS_HIDRAW):
         import hid
     except ImportError:
         raise NoDevice("finding the device on this system needs hidapi: pip install hidapi")
-    found = ["usb:" + d["path"].hex() for d in hid.enumerate(VENDOR_ID, PRODUCT_ID)
-             if d.get("usage_page") == USAGE_PAGE or (not d.get("usage_page") and d.get("interface_number") == 0)]
+    found = ["usb:" + d["path"].hex() for ids in ((VENDOR_ID, PRODUCT_ID), READER_IDS) for d in hid.enumerate(*ids)
+             if (ids != READER_IDS or d.get("product_string") == READER_PRODUCT)
+             and (d.get("usage_page") == USAGE_PAGE or (not d.get("usage_page") and d.get("interface_number") == 0))]
     return found + ["usb:" + d["path"].hex() for d in hid.enumerate(*LEDGER_COMPAT_IDS)
                     if LEDGER_COMPAT_PRODUCT in (d.get("product_string") or "")
                     and (d.get("usage_page") == LEDGER_COMPAT_USAGE_PAGE
