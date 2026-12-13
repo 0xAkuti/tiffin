@@ -13,7 +13,7 @@ from test_boot1 import uf2
 TOOLS = Path(__file__).resolve().parents[2] / "tools"
 sys.path.insert(0, str(TOOLS))
 import tiffinlib  # noqa: E402
-from tiffin_cli.ops import firmware_candidate  # noqa: E402
+from tiffin_cli.ops import Tiffin  # noqa: E402
 
 
 class AppUsb(unittest.TestCase):
@@ -32,15 +32,13 @@ class AppUsb(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "USB interface"):
             tiffinlib._store_reply(bytes([7, 18, 0, 0, 0]))
 
-    def test_migration(self):
-        wallet = {"version": "2026.12.12.4", "build": "ledger"}
-        old = dict(wallet, build="default")
-        current = dict(old, version="2026.12.13.2")
-        for build in ("default", "ledger"):
-            running = ("2026.12.12.3", build)
-            self.assertEqual(firmware_candidate([old, wallet], running)["build"], build)
-            self.assertEqual(firmware_candidate([current, old, wallet], running), current)
-        self.assertEqual(firmware_candidate([current, old, wallet], None), current)
+    def test_one_image(self):
+        newest = {"version": "2026.12.13.2", "build": "default", "file": "fw.uf2", "size": 512, "sha256": "0" * 64}
+        retired = dict(newest, build="ledger", file="other.uf2")
+        with tempfile.TemporaryDirectory() as tmp:
+            index = Path(tmp) / "index.json"
+            index.write_text(json.dumps({"format": 1, "releases": [retired, newest]}))
+            self.assertEqual(Tiffin(tmp).firmware_releases(str(index))[0], [newest])
 
     def test_bundle_only_unified_release(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -51,7 +49,7 @@ class AppUsb(unittest.TestCase):
                 image[32:32 + len(marker)] = marker
                 for i, name in enumerate(("loader", "xous", "apps")):
                     (d / f"{name}.uf2").write_bytes(image[i * 512:(i + 1) * 512])
-                result = subprocess.run([sys.executable, TOOLS / "firmware-release", build, tmp, "--out", tmp],
+                result = subprocess.run([sys.executable, TOOLS / "firmware-release", tmp, "--out", tmp],
                                         capture_output=True, text=True)
                 if (build, profile) != ("default", "release"):
                     self.assertNotEqual(result.returncode, 0)

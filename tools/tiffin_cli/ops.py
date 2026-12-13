@@ -16,6 +16,7 @@ import socket
 import sys
 import time
 import urllib.parse
+from pathlib import Path
 
 import tiffinlib
 
@@ -88,16 +89,6 @@ BENCH_TEXT = "This Dabao runs bench firmware. Don't use it for real keys."
 def firmware_order(version):
     """A firmware version (`2026.12.03`, a later build that day `2026.12.03.2`) as numbers to compare."""
     return tuple(int(x) for x in re.findall(r"\d+", str(version)))
-
-
-def firmware_candidate(releases, running):
-    """The list is newest first. Keep the old build only on pre-unification mirrors."""
-    legacy = running[1] if running else "default"
-    for r in releases:
-        build = "default" if firmware_order(r["version"]) >= firmware_order(USB_FIRMWARE) else legacy
-        if r["build"] == build:
-            return r
-    return None
 
 
 @dataclasses.dataclass
@@ -186,21 +177,21 @@ class Tiffin:
         resolves each release's file."""
         source = source or os.environ.get("TIFFIN_FIRMWARE_INDEX") or FIRMWARE_INDEX
         try:
-            raw = open(source, "rb").read() if os.path.exists(source) else sources.fetch(source)
+            raw = Path(source).read_bytes() if os.path.exists(source) else sources.fetch(source)
             idx = json.loads(raw)
         except (OSError, ValueError, sources.SourceError) as e:
             raise TiffinError(f"No firmware list: {e}")
         if not isinstance(idx, dict) or idx.get("format") != 1 or not isinstance(idx.get("releases"), list):
             raise TiffinError("Not a Tiffin firmware list")
         ok = [r for r in idx["releases"] if isinstance(r, dict) and re.fullmatch(r"\d{4}\.\d{2}\.\d{2}(\.\d+)?", str(r.get("version")))
-              and r.get("build") in ("default", "ledger") and isinstance(r.get("file"), str) and ".." not in r["file"]
+              and r.get("build") == "default" and isinstance(r.get("file"), str) and ".." not in r["file"]
               and isinstance(r.get("size"), int) and re.fullmatch(r"[0-9a-f]{64}", str(r.get("sha256")))]
         return sorted(ok, key=lambda r: firmware_order(r["version"]), reverse=True), source
 
     def firmware_file(self, release, base):
         """The release's UF2 file, checked against its size and SHA-256."""
         if os.path.exists(base):
-            data = open(os.path.join(os.path.dirname(base), release["file"]), "rb").read()
+            data = (Path(base).parent / release["file"]).read_bytes()
         else:
             data = sources.fetch(urllib.parse.urljoin(base, release["file"]), limit=release["size"])
         if len(data) != release["size"] or hashlib.sha256(data).hexdigest() != release["sha256"]:
@@ -212,7 +203,7 @@ class Tiffin:
         file (`source`); asks first. Returns what it installed, or None if it was up to date."""
         notice = ""
         if source and source.endswith(".uf2"):
-            data, what = open(os.path.expanduser(source), "rb").read(), os.path.basename(source)
+            data, what = Path(source).expanduser().read_bytes(), os.path.basename(source)
         else:
             releases, base = self.firmware_releases(source)
             try:
@@ -220,9 +211,9 @@ class Tiffin:
             except TiffinError:
                 s = None  # in its bootloader, or no Tiffin yet
             running = s.firmware if s else None
-            rel = firmware_candidate(releases, running)
-            if not rel:
+            if not releases:
                 raise TiffinError("No firmware in the list")
+            rel = releases[0]
             if running and firmware_order(rel["version"]) <= firmware_order(running[0]) and not force:
                 self.ui.info(f"Tiffin {running[0]} is the newest")
                 return None

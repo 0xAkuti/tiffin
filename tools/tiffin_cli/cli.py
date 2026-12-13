@@ -45,7 +45,7 @@ import tiffinlib
 
 from . import __version__
 from .errors import Cancelled, TiffinError
-from .ops import BENCH_TEXT, RESERVED, UDEV_RULE, Tiffin, firmware_candidate, firmware_order, ram_text
+from .ops import BENCH_TEXT, RESERVED, UDEV_RULE, Tiffin, firmware_order, ram_text
 from .ui import UI
 
 
@@ -446,7 +446,7 @@ def cmd_firmware(tf, a):
         releases, _ = tf.firmware_releases(a.source)
     except TiffinError:
         releases = []
-    newest = firmware_candidate(releases, s.firmware)
+    newest = releases[0] if releases else None
     if a.json:
         return dump({"version": s.firmware[0] if s.firmware else None, "build": s.firmware[1] if s.firmware else None,
                      "bench": s.bench, "usb": s.usb, "boot_wait": s.boot_wait, "newest": newest["version"] if newest else None})
