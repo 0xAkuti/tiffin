@@ -11,6 +11,9 @@
 #   tools/board frames < requests.bin           # several frames, one call (uploads)
 #   tools/board fido < message.bin              # one CTAPHID message (docs/fido.md)
 #   tools/board ledger < apdu.bin               # one APDU, Ledger HID framing (docs/eth.md)
+#   tools/board usb                             # the Dabao's USB interfaces, as the host sees them
+#   tools/board hid vendor|keyboard HEX         # one report to an app's HID, the answer back
+#   tools/board apdu HEX [HEX ...]              # APDUs to the smart card reader (pcscd)
 #   tools/board bio-load FILE.bin [--quantum 350MHz] [--pads PC0,PC2]
 #   tools/board bio-load --clear
 #   tools/board log [N]
@@ -24,7 +27,7 @@ HOST="${DABAO_HOST:-dabao-host}"
 SSH_OPTS=(-T -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15
           -o ServerAliveCountMax=4 -o ForwardAgent=no -o ClearAllForwardings=yes)
 
-usage() { sed -n '3,19p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '3,22p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 gate() { ssh "${SSH_OPTS[@]}" "$HOST" -- "$@"; }
 
 check_uf2() {
@@ -60,6 +63,12 @@ case $verb in
     frame|frames|fido|ledger)
         [[ $# -eq 0 ]] || usage
         gate "$verb" ;;
+    usb)
+        [[ $# -eq 0 ]] || usage
+        gate usb </dev/null ;;
+    hid|apdu)
+        [[ $# -ge 1 ]] || usage
+        gate "$verb" "$@" </dev/null ;;
     flash)
         [[ $# -ge 1 ]] || usage
         for f in "$@"; do check_uf2 "$f"; done
