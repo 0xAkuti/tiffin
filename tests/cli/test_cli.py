@@ -272,7 +272,7 @@ class CliTest(unittest.TestCase):
         self.assertIn("tiffin lock", out)
         hello = [a for a in json.loads(self.tiffin("list", "--json"))["apps"] if a["app_id"] == "com.example.hello"][0]
         self.assertEqual(hello["touch_left"], 250)
-        self.assertIn("Locked: 1 app need a touch again", self.tiffin("lock"))
+        self.assertIn("Locked: 1 app needs a touch again", self.tiffin("lock"))
         self.assertNotIn("unlocked", self.tiffin("list"))
         self.assertIn("Nothing was unlocked", self.tiffin("lock"))
 

@@ -16,7 +16,7 @@ Apps
 Your Dabao
   setup                      set up its keys, once (with a recovery phrase)
   pair                       let this computer install and remove apps (hold the touch pad)
-  lock                       end touch windows: apps need a touch again
+  lock                       end touch windows and keyboard or mouse use
   computers [rename|unpair]  the computers paired with it
   usage                      what uses its memory and storage
   firmware [ACTION]          its firmware: version; update, start straight|wait, boot
@@ -220,7 +220,7 @@ def cmd_lock(tf, a):
     n = tf.lock()
     if a.json:
         return dump({"closed": n})
-    print(f"Locked: {n} app{'s' if n != 1 else ''} need a touch again" if n else "Nothing was unlocked")
+    print(("Locked: 1 app needs a touch again" if n == 1 else f"Locked: {n} apps need a touch again") if n else "Nothing was unlocked")
 
 
 def cmd_search(tf, a):
@@ -785,7 +785,7 @@ def parser():
     s.add_argument("--12", dest="twelve", action="store_true", help="with --new: 12 words instead of 24")
     s = cmd("pair", cmd_pair, "let this computer install and remove apps (hold the touch pad)")
     s.add_argument("--name", help="what the Dabao calls this computer (default: its host name)")
-    cmd("lock", cmd_lock, "end every touch window: apps need a touch again")
+    cmd("lock", cmd_lock, "end every touch window and keyboard or mouse use: apps need a touch again")
     s = cmd("computers", cmd_computers, "the computers paired with the Dabao")
     s.add_argument("action", nargs="?", choices=["list", "rename", "unpair"], default="list")
     s.add_argument("key", nargs="?", help="a computer's name, the start of its key, or: this")
