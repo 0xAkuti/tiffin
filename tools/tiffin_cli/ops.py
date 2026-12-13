@@ -116,7 +116,11 @@ class Snapshot:
     def usb_text(self):
         if not self.usb:
             return ""
-        names = ["Tiffin"] + [tiffinlib.USB_TITLE.get(i["what"], i["what"]) for i in self.usb["interfaces"]]
+        names = ["Tiffin"]
+        for i in self.usb["interfaces"]:
+            n = tiffinlib.USB_TITLE.get(i["what"], i["what"])
+            if n not in names:  # applets share one smart card reader
+                names.append(n)
         return "Connected as " + ", ".join(names) + "." + (" " + RECONNECT if self.usb["reconnect"] else "")
 
     def to_json(self):
