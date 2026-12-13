@@ -20,7 +20,7 @@ die() { echo "install.sh: $*" >&2; exit 1; }
 
 if [ "${1:-}" = "--uninstall" ]; then
     rm -f /etc/ssh/sshd_config.d/dabao-bridge.conf
-    rm -f /etc/udev/rules.d/99-dabao.rules /etc/udev/rules.d/99-dabao-hub.rules
+    rm -f /etc/udev/rules.d/99-dabao.rules /etc/udev/rules.d/99-dabao-hub.rules /etc/polkit-1/rules.d/99-dabao-pcsc.rules
     sshd -t && (systemctl try-reload-or-restart ssh 2>/dev/null || systemctl try-reload-or-restart sshd)
     udevadm control --reload
     userdel "$USER_NAME" 2>/dev/null || true
@@ -83,6 +83,13 @@ if [ ! -e /etc/udev/rules.d/99-dabao-hub.rules ]; then
 fi
 udevadm control --reload
 udevadm trigger --subsystem-match=tty --subsystem-match=hidraw --action=add || true
+
+# --- pcscd, for the `apdu` verb (optional: pcsclite, ccid, python-pyscard) ---
+if [ -d /etc/polkit-1/rules.d ]; then
+    install -o root -g root -m 0644 "$HERE/99-dabao-pcsc.rules" /etc/polkit-1/rules.d/99-dabao-pcsc.rules
+fi
+python3 -I -c "import smartcard" 2>/dev/null \
+    || echo "Note: the apdu verb needs pcscd and pyscard. Arch: pacman -S --needed pcsclite ccid python-pyscard; systemctl enable --now pcscd.socket"
 
 # --- sshd ---
 install -d -m 0755 /etc/ssh/sshd_config.d

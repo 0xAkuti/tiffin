@@ -123,12 +123,15 @@ class Config:
         # Tiffin USB router: the Dabao's vendor HID interface (99-dabao.rules, hidraw, interface 0)
         self.frames_device = s(g, "frames_device", "/dev/dabao-frames")
         self.frame_timeout = f(g, "frame_timeout", 10.0)
-        # FIDO HID interface (99-dabao.rules, hidraw, interface 1), for the Tiffin FIDO app
+        # FIDO HID interface (99-dabao.rules, hidraw, the interface named Security key)
         self.fido_device = s(g, "fido_device", "/dev/dabao-fido")
         # a CTAP request may wait for a press for 30 s
         self.fido_timeout = f(g, "fido_timeout", 40.0)
         # Ledger-compatible HID interface (wallet mode, 99-dabao.rules, interface 0)
         self.ledger_device = s(g, "ledger_device", "/dev/dabao-ledger")
+        # HID interfaces apps declare (99-dabao.rules, by interface name), for the `hid` verb
+        self.vendor_device = s(g, "vendor_device", "/dev/dabao-vendor")
+        self.keyboard_device = s(g, "keyboard_device", "/dev/dabao-keyboard")
         self.state_dir = s(g, "state_dir", "/var/lib/dabao-bridge")
         self.spool_dir = s(g, "spool_dir", "/var/lib/dabao-bridge/spool")
         self.log_file = s(g, "log_file", "/var/log/dabao-bridge/gate.log")
@@ -725,8 +728,26 @@ def split_frames(data):
     return frames
 
 
-def open_hid(cfg, path, prefix, what):
-    """A HID node of the Dabao, checked and locked. Call with the board lock held."""
+def interface_name(cfg, path):
+    """The USB interface string (iInterface) of a hidraw node, '' if it has none."""
+    name = os.path.basename(os.path.realpath(path))
+    subsystem = "hidraw" if name.startswith("hidraw") else "tty"
+    d = os.path.realpath(os.path.join(cfg.sysfs_root, "class", subsystem, name, "device"))
+    root = os.path.realpath(cfg.sysfs_root)
+    while d.startswith(root) and d != root:
+        if os.path.exists(os.path.join(d, "bInterfaceNumber")):
+            try:
+                with open(os.path.join(d, "interface")) as fh:
+                    return fh.read().strip()
+            except OSError:
+                return ""
+        d = os.path.dirname(d)
+    return ""
+
+
+def open_hid(cfg, path, prefix, what, iface=None):
+    """A HID node of the Dabao, checked and locked. Call with the board lock held. `iface`: the
+    USB interface name it must have too."""
     info = require_device(cfg)
     if info["mode"] != "xous":
         raise GateError("DENIED", f"the {what} needs Xous (mode {info['mode']})")
@@ -734,7 +755,7 @@ def open_hid(cfg, path, prefix, what):
         raise GateError("NO_DEVICE", f"{path} not present (firmware without the {what}?)")
     if not same_usb_device(cfg, path, cfg.device):
         raise GateError("NO_DEVICE", f"{path} is not on the same USB device as {cfg.device}")
-    if not hid_descriptor_starts(cfg, path, prefix):
+    if not hid_descriptor_starts(cfg, path, prefix) or (iface is not None and interface_name(cfg, path) != iface):
         raise GateError("NO_DEVICE", f"{path} is not the {what} (firmware without it?)")
     try:
         fd = os.open(path, os.O_RDWR | os.O_NONBLOCK | os.O_NOCTTY)
@@ -1101,6 +1122,130 @@ def verb_reset(cfg, args, ctx):
     return f"mode={got['mode']}"
 
 
+# -- the USB interfaces apps declare (Tiffin docs/usb-router.md) --
+
+# Usage Page (Generic Desktop), Usage (Keyboard): the boot keyboard apps declare
+KEYBOARD_HID_DESCRIPTOR_PREFIX = bytes([0x05, 0x01, 0x09, 0x06])
+# Usage Page (Vendor 0xFFxx): a vendor HID, named "Vendor HID" by the firmware
+VENDOR_HID_DESCRIPTOR_PREFIXES = tuple(bytes([0x06, lo, 0xFF]) for lo in range(256))
+
+
+def read_attr(d, name):
+    try:
+        with open(os.path.join(d, name)) as fh:
+            return fh.read().strip()
+    except OSError:
+        return ""
+
+
+def verb_usb(cfg, args, ctx):
+    """The Dabao's USB interfaces as the computer sees them: read from sysfs, nothing sent."""
+    if args:
+        raise GateError("USAGE", "usb takes no arguments")
+    require_device(cfg)
+    d = usb_device_dir(cfg, cfg.device)
+    if d is None:
+        raise GateError("NO_DEVICE", "no USB device for the Dabao in sysfs")
+    out(f"DEV {read_attr(d, 'idVendor')}:{read_attr(d, 'idProduct')} {read_attr(d, 'manufacturer')} "
+        f"{read_attr(d, 'product')}".rstrip())
+    n = 0
+    for entry in sorted(os.listdir(d)):
+        i = os.path.join(d, entry)
+        if ":" not in entry or not os.path.exists(os.path.join(i, "bInterfaceNumber")):
+            continue
+        desc = "-"
+        for sub in sorted(os.listdir(i)):
+            try:
+                with open(os.path.join(i, sub, "report_descriptor"), "rb") as fh:
+                    desc = fh.read(1024).hex()
+                break
+            except OSError:
+                continue
+        out(f"IF {read_attr(i, 'bInterfaceNumber')} {read_attr(i, 'bInterfaceClass')} {desc} "
+            f"{printable(read_attr(i, 'interface'))}".rstrip())
+        n += 1
+    return f"interfaces={n}"
+
+
+def verb_hid(cfg, args, ctx):
+    """One output report to an app's vendor HID or keyboard, then the next input report. To the
+    keyboard only a 1-byte LED report: what it answers is the app's (the test app: no key)."""
+    usage = "hid vendor|keyboard HEX  (one output report; prints the next input report)"
+    if len(args) != 2 or args[0] not in ("vendor", "keyboard"):
+        raise GateError("USAGE", usage)
+    try:
+        data = bytes.fromhex(args[1])
+    except ValueError:
+        raise GateError("BAD_INPUT", "the report is hex")
+    keyboard = args[0] == "keyboard"
+    if not 1 <= len(data) <= (1 if keyboard else REPORT_LEN):
+        raise GateError("BAD_INPUT", "a keyboard output report is 1 byte (LEDs)" if keyboard
+                        else f"a report is 1 to {REPORT_LEN} bytes")
+    ctx["bytes"] = len(data)
+    with BoardLock(cfg):
+        if keyboard:
+            fd = open_hid(cfg, cfg.keyboard_device, KEYBOARD_HID_DESCRIPTOR_PREFIX, "keyboard interface", "Keyboard")
+        else:
+            fd = open_hid(cfg, cfg.vendor_device, VENDOR_HID_DESCRIPTOR_PREFIXES, "vendor HID interface", "Vendor HID")
+        try:
+            # report number 0 (no report IDs), then the report (the vendor HID's is 64 bytes)
+            os.write(fd, b"\0" + (data if keyboard else data.ljust(REPORT_LEN, b"\0")))
+            deadline, got = time.monotonic() + cfg.frame_timeout, None
+            while got is None and time.monotonic() < deadline:
+                if select.select([fd], [], [], 0.1)[0]:
+                    try:
+                        got = os.read(fd, 4096)
+                    except BlockingIOError:
+                        pass
+        except OSError as e:
+            raise GateError("SERIAL", f"HID error: {e.__class__.__name__}")
+        finally:
+            os.close(fd)
+    if got is None:
+        raise GateError("TIMEOUT", f"no report from the {args[0]} interface")
+    out("HID " + got.hex())
+    return f"bytes={len(got)}"
+
+
+APDU_MAX = 8
+
+
+def verb_apdu(cfg, args, ctx):
+    """Command APDUs to the Dabao's smart card reader through pcscd (pyscard), in one card
+    session; prints the ATR, then each response with its status word."""
+    if not 1 <= len(args) <= APDU_MAX:
+        raise GateError("USAGE", f"apdu HEX [HEX ...]  (1 to {APDU_MAX} command APDUs)")
+    try:
+        apdus = [bytes.fromhex(a) for a in args]
+    except ValueError:
+        raise GateError("BAD_INPUT", "APDUs are hex")
+    if any(not 4 <= len(a) <= 261 for a in apdus):
+        raise GateError("BAD_INPUT", "an APDU is 4 to 261 bytes")
+    ctx["bytes"] = sum(map(len, apdus))
+    try:
+        from smartcard.System import readers
+        from smartcard.Exceptions import SmartcardException
+    except ImportError:
+        raise GateError("NOT_CONFIGURED", "pyscard is not installed (Arch: python-pyscard, with pcsclite and ccid)")
+    with BoardLock(cfg):
+        if require_device(cfg)["mode"] != "xous":
+            raise GateError("DENIED", "the smart card reader needs Xous")
+        try:
+            found = [r for r in readers() if "Dabao" in str(r) or "Tiffin" in str(r)]
+            if not found:
+                raise GateError("NO_DEVICE", "pcscd lists no Dabao reader (no app declares an applet, or pcscd is not running)")
+            conn = found[0].createConnection()
+            conn.connect()
+            out("ATR " + bytes(conn.getATR()).hex())
+            for a in apdus:
+                data, sw1, sw2 = conn.transmit(list(a))
+                out("APDU " + bytes(data + [sw1, sw2]).hex())
+            conn.disconnect()
+        except SmartcardException as e:
+            raise GateError("SERIAL", f"smart card error: {printable(str(e))[:120]}")
+    return f"apdus={len(apdus)}"
+
+
 VERBS = {
     "status": (verb_status, 30),
     "flash": (verb_flash, None),  # computed from config
@@ -1110,6 +1255,9 @@ VERBS = {
     "frames": (verb_frames, None),
     "fido": (verb_fido, None),
     "ledger": (verb_ledger, None),
+    "usb": (verb_usb, 30),
+    "hid": (verb_hid, None),
+    "apdu": (verb_apdu, None),
     "log": (verb_log, 30),
     "reset": (verb_reset, None),
     "watch": (verb_watch, None),
@@ -1129,6 +1277,10 @@ def time_budget(cfg, verb):
         "frames": base + 120 + cfg.frame_timeout,
         "fido": base + cfg.fido_timeout,
         "ledger": base + cfg.fido_timeout,
+        "usb": 30,
+        "hid": base + cfg.frame_timeout,
+        # an app may wait up to 60 s for a touch before it answers
+        "apdu": base + 90,
         "reset": base + cfg.off_seconds + cfg.boot_timeout,
         "watch": WATCH_MAX_SECONDS + 15,
     }[verb]

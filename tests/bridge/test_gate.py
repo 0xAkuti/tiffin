@@ -809,3 +809,117 @@ def test_ledger_refuses_another_interface(env):
         fh.write(bytes([0x06, 0xD0, 0xF1, 0x09, 0x01]))
     rc, last, _ = gate(e, "ledger", ledger_reports(b"\xe0\x06\x00\x00\x00"))
     assert rc == 1 and "NO_DEVICE" in last and lp.received == []
+
+
+# -- the USB interfaces apps declare: usb, hid, apdu --------------------------
+
+
+class FakeAppHidPort(FakeFramesPort):
+    """A pty standing in for an app's HID interface (hidraw), with its interface name in sysfs:
+    the vendor HID echoes each 64-byte output report, the keyboard answers an LED report with an
+    empty 8-byte report."""
+
+    def __init__(self, board, kind, iface="1-1:1.1", name=None, descriptor=None):
+        self.kind = kind
+        super().__init__(board, iface=iface)
+        tty = os.path.basename(os.ttyname(self.slave))
+        hiddir = os.path.realpath(os.path.join(board.sysfs, "class", "tty", tty, "device"))
+        default = (bytes([0x05, 0x01, 0x09, 0x06, 0xA1, 0x01]) if kind == "keyboard"
+                   else bytes([0x06, 0x00, 0xFF, 0x09, 0x01, 0xA1, 0x01]))
+        with open(os.path.join(hiddir, "report_descriptor"), "wb") as fh:
+            fh.write(descriptor or default)
+        ifdir = os.path.dirname(hiddir)
+        for f, v in (("bInterfaceNumber", iface[-1].zfill(2)), ("bInterfaceClass", "03"),
+                     ("interface", name or {"keyboard": "Keyboard", "vendor": "Vendor HID"}[kind])):
+            with open(os.path.join(ifdir, f), "w") as fh:
+                fh.write(v + "\n")
+        os.unlink(self.link)
+        self.link = os.path.join(board.root, f"dabao-{kind}")
+        os.symlink(os.ttyname(self.slave), self.link)
+
+    def run(self):
+        raw = b""
+        size = 2 if self.kind == "keyboard" else 65
+        while True:
+            try:
+                raw += os.read(self.master, 4096)
+            except OSError:
+                return
+            while len(raw) >= size:
+                rep, raw = raw[:size], raw[size:]
+                self.received.append(rep[1:])
+                os.write(self.master, bytes(8) if self.kind == "keyboard" else rep[1:])
+
+
+def app_hid_env(env, kind, mode="xous", **kw):
+    e = env(mode=mode)
+    p = FakeAppHidPort(e.board, kind, **kw)
+    text = e.cfg.read_text().replace("[gate]\n", f"[gate]\n{kind}_device = {p.link}\nframe_timeout = 2\n")
+    e.cfg.write_text(text)
+    return e, p
+
+
+def test_usb_lists_interfaces(env):
+    e, p = app_hid_env(env, "vendor")
+    usbdev = e.board.usbdev
+    with open(os.path.join(usbdev, "1-1:1.0", "bInterfaceNumber"), "w") as fh:
+        fh.write("00\n")
+    for f, v in (("manufacturer", "Baochip"), ("product", "Dabao")):
+        with open(os.path.join(usbdev, f), "w") as fh:
+            fh.write(v + "\n")
+    rc, last, text = gate(e, "usb")
+    assert rc == 0 and last == "OK usb interfaces=2", text
+    lines = text.strip().split("\n")
+    assert lines[0] == "DEV 1d50:6197 Baochip Dabao"
+    assert lines[1].startswith("IF 00 ")
+    assert lines[2] == "IF 01 03 0600ff0901a101 Vendor HID"
+    assert gate(e, "usb now")[1].startswith("ERR USAGE")
+
+
+def test_hid_vendor_echo(env):
+    e, p = app_hid_env(env, "vendor")
+    rc, last, text = gate(e, "hid vendor 0102ff")
+    assert rc == 0 and last == "OK hid bytes=64", text
+    assert "HID " + (b"\x01\x02\xff" + bytes(61)).hex() in text
+    assert p.received == [b"\x01\x02\xff" + bytes(61)]
+
+
+def test_hid_keyboard_takes_only_an_led_report(env):
+    e, p = app_hid_env(env, "keyboard")
+    rc, last, text = gate(e, "hid keyboard 02")
+    assert rc == 0 and "HID " + bytes(8).hex() in text, text
+    assert p.received == [b"\x02"]
+    for cmd in ("hid keyboard 0000", "hid keyboard zz", "hid mouse 00", "hid keyboard"):
+        rc, last, _ = gate(e, cmd)
+        assert rc == 1 and ("BAD_INPUT" in last or "USAGE" in last), cmd
+    assert p.received == [b"\x02"]
+
+
+def test_hid_refuses_an_interface_named_otherwise(env):
+    e, p = app_hid_env(env, "keyboard", name="Mouse")
+    assert "NO_DEVICE" in gate(e, "hid keyboard 00")[1] and p.received == []
+
+
+def test_hid_vendor_refuses_the_router(env):
+    # a vendor usage page, but the router's interface
+    e, p = app_hid_env(env, "vendor", name="Tiffin frames", descriptor=bytes([0x06, 0x42, 0xFF, 0x09, 0x01]))
+    assert "NO_DEVICE" in gate(e, "hid vendor 00")[1] and p.received == []
+
+
+def test_hid_needs_xous(env):
+    e, p = app_hid_env(env, "vendor", mode="bootloader")
+    rc, last, _ = gate(e, "hid vendor 00")
+    assert rc == 1 and "DENIED" in last and p.received == []
+
+
+def test_apdu_checks_input(env):
+    e = env(mode="xous")
+    for cmd in ("apdu", "apdu 00a4", "apdu zz00a40400", "apdu " + " ".join(["00a40400"] * 9)):
+        rc, last, _ = gate(e, cmd)
+        assert rc == 1 and ("USAGE" in last or "BAD_INPUT" in last), cmd
+    # without pyscard (python -I: system packages only) it says what to install
+    rc, last, _ = gate(e, "apdu 00a4040005a000000308")
+    try:
+        import smartcard  # noqa: F401
+    except ImportError:
+        assert rc == 1 and "NOT_CONFIGURED" in last and "pyscard" in last

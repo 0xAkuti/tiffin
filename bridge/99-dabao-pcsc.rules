@@ -1,0 +1,10 @@
+// dabao-bridge: let the bridge user reach the Dabao's smart card reader through pcscd (the
+// gate's `apdu` verb). pcsc-lite built with polkit allows only active local sessions, and the
+// bridge user logs in over ssh. Installed as /etc/polkit-1/rules.d/99-dabao-pcsc.rules when
+// polkit is there. It grants every reader on this host to that one user.
+polkit.addRule(function(action, subject) {
+    if ((action.id == "org.debian.pcsc-lite.access_pcsc" || action.id == "org.debian.pcsc-lite.access_card")
+            && subject.user == "dabao-bridge") {
+        return polkit.Result.YES;
+    }
+});
