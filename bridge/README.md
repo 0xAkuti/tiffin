@@ -25,6 +25,7 @@ one hub port's power-control file. It never hands input to a shell.
 | `sshd_dabao.conf` | `/etc/ssh/sshd_config.d/dabao-bridge.conf` | `Match User dabao-bridge` lockdown. |
 | `dabao-tunnel.service` | `/etc/systemd/system/` | Optional reverse tunnel to the dev machine (see Network). |
 | `install.sh` | — | **HUMAN** runs it with sudo after review. `--uninstall` reverses it. |
+| `ccid-add-dabao.sh` | edits the CCID driver's `Info.plist` | **HUMAN**, with sudo, for the `apdu` verb: pcscd only drives readers its CCID driver lists, and that list lacks the Dabao's ids. Keeps a backup; `--undo` restores it. Run it again after a `ccid` update. |
 | `../tools/board` | dev machine | The client. The only way the agent talks to the board. |
 
 On firmware 2026.12.13.2, install the current `99-dabao.rules` before testing. The bench console
