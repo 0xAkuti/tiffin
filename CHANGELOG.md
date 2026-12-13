@@ -3,6 +3,15 @@
 Tiffin spans four repositories: this one (CLI, bridge, docs), `tiffin-sdk`, `tiffin-apps`, and
 xous-core branch `tiffin` (firmware). Dates are when the work landed; versions are the apps'.
 
+## Unreleased
+
+- **One firmware image** from 2026.12.13.2. The installed Security key and Ethereum apps select
+  FIDO and Ledger support at startup. Existing signed packages work. With Ethereum installed,
+  upgrading can change the USB identity of the entire Dabao. Select Tiffin Dabao again in the browser.
+- The CLI and web manager show when to reconnect. Use `tiffin firmware update` for either old
+  build. The separate wallet build and the CLI's `--build` option are retired.
+- Bridge hosts need the updated `99-dabao.rules` for bench boards without a security key.
+
 ## 2026-12-12
 
 - **Wallet keys stay in the key service** (firmware 2026.12.12.4, SDK, Ethereum 2.3.0, Nostr 1.1.0): apps get

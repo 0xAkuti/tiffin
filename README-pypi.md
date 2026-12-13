@@ -72,8 +72,8 @@ From [tiffin-apps](https://github.com/0xAkuti/tiffin-apps):
   that forwards each signature request to the device.
 - **Ethereum.** Accounts derived from the device's recovery phrase (BIP-44, `m/44'/60'`), the
   same as in other wallets. Signs transactions (legacy, EIP-2930, EIP-1559), personal messages
-  and hashed EIP-712 data after a touch. Implements Ledger's Ethereum app protocol over HID
-  (firmware built with `ledger-compat`).
+  and hashed EIP-712 data after a touch. Implements Ledger's Ethereum app protocol over HID.
+  Install Ethereum and reconnect the Dabao to enable wallet support on firmware 2026.12.13.2 or newer.
 
 Other developers' apps are built with the [Tiffin SDK](https://github.com/0xAkuti/tiffin-sdk) and
 installed the same way.

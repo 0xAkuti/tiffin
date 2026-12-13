@@ -45,7 +45,7 @@ import tiffinlib
 
 from . import __version__
 from .errors import Cancelled, TiffinError
-from .ops import BENCH_TEXT, RESERVED, UDEV_RULE, Tiffin, firmware_order, ram_text
+from .ops import BENCH_TEXT, RESERVED, UDEV_RULE, Tiffin, firmware_candidate, firmware_order, ram_text
 from .ui import UI
 
 
@@ -97,7 +97,7 @@ class TermUI(UI):
             print(msg)
 
     def warn(self, msg):
-        print(OUT.yellow(msg))
+        print(OUT.yellow(msg), file=sys.stderr if self.quiet else sys.stdout)
 
     def ok(self, msg):
         print(f"{OUT.green('✓')} {msg}")
@@ -206,6 +206,8 @@ def cmd_list(tf, a):
         print(OUT.dim("Unlocked apps answer without a touch until then. tiffin lock (or a touch of PC1) ends it now."))
     if s.ram_room is not None:
         print(OUT.dim(f"Room for more apps: {s.ram_room // 1024} KiB of RAM"))
+    if s.usb:
+        print(s.usb_text())
     if s.bench:
         print(OUT.yellow(BENCH_TEXT))
     if not s.origin:
@@ -433,7 +435,7 @@ def cmd_firmware(tf, a):
         tf.ui.ok("The Dabao waits in its bootloader at every start" if waits else "Tiffin starts straight away")
         return
     if a.action == "update":
-        what = tf.update_firmware(a.source, a.build, a.wait, a.force)
+        what = tf.update_firmware(a.source, a.wait, a.force)
         if what:
             tf.ui.ok(f"{what} installed; the Dabao is starting" + (" (it waits in its bootloader: press PROG)" if a.wait else ""))
         else:
@@ -444,14 +446,16 @@ def cmd_firmware(tf, a):
         releases, _ = tf.firmware_releases(a.source)
     except TiffinError:
         releases = []
-    newest = next((r for r in releases if s.firmware and r["build"] == s.firmware[1]), None)
+    newest = firmware_candidate(releases, s.firmware)
     if a.json:
         return dump({"version": s.firmware[0] if s.firmware else None, "build": s.firmware[1] if s.firmware else None,
-                     "bench": s.bench, "boot_wait": s.boot_wait, "newest": newest["version"] if newest else None})
+                     "bench": s.bench, "usb": s.usb, "boot_wait": s.boot_wait, "newest": newest["version"] if newest else None})
     if not s.firmware:
         print("Tiffin firmware from before 2026-12-03 (it doesn't say its version): tiffin firmware update")
         return
     print(f"Tiffin {s.firmware[0]}" + (" (wallet build)" if s.firmware[1] == "ledger" else ""))
+    if s.usb:
+        print(s.usb_text())
     if s.bench:
         print(OUT.yellow(BENCH_TEXT))
     if newest and firmware_order(newest["version"]) > firmware_order(s.firmware[0]):
@@ -789,7 +793,6 @@ def parser():
     s.add_argument("action", nargs="?", choices=["status", "update", "start", "boot"], default="status")
     s.add_argument("how", nargs="?", help="start: straight (the default) or wait (in the bootloader, for developers)")
     s.add_argument("--from", dest="source", help="update: a firmware list (index.json, path or https URL) or a .uf2 file")
-    s.add_argument("--build", choices=["default", "ledger"], help="update: which build (default: the one it runs)")
     s.add_argument("--wait", action="store_true", help="update: keep waiting in the bootloader at every start")
     s.add_argument("--force", action="store_true", help="update: install even if it isn't newer")
     s = cmd("passkeys", cmd_passkeys, "the passkeys on the Dabao, and the security key's PIN")

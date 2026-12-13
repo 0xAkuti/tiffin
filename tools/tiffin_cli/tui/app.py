@@ -270,6 +270,7 @@ class Main(Screen):
             fw.update(f"Tiffin {s.firmware[0]}" + (" (wallet build)" if s.firmware[1] == "ledger" else "") + ". "
                       + ("It waits in its bootloader at every start until PROG is pressed." if s.boot_wait else
                          "Installing firmware needs a hold of PB1, or PROG held while plugging in.")
+                      + (f" {s.usb_text()}" if s.usb else "")
                       + (f" {BENCH_TEXT}" if s.bench else ""))
         else:
             fw.update("Firmware from before 2026-12-03: update it to see more.")

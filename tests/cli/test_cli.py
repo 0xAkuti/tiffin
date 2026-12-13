@@ -596,16 +596,30 @@ class CliTest(unittest.TestCase):
         sys.path.insert(0, str(Path(__file__).parent))
         from test_boot1 import uf2
         (self.tmp / "fw.uf2").write_bytes(uf2(4))
-        idx = {"format": 1, "releases": [{"version": "2027.01.01", "build": "ledger", "file": "fw.uf2",
+        idx = {"format": 1, "releases": [{"version": "2027.01.01", "build": "default", "file": "fw.uf2",
                                           "size": 2048, "sha256": "00" * 32}]}
         (self.tmp / "index.json").write_text(json.dumps(idx))
         self.assertIn("2027.01.01 is out", self.tiffin("firmware", "--from", str(self.tmp / "index.json")))
         # later builds of the same day count, as numbers (.10 after .9)
-        idx["releases"] = [dict(idx["releases"][0], version=v) for v in ("2026.12.03.9", "2026.12.03.10", "2026.12.03.x")]
+        idx["releases"] = [dict(idx["releases"][0], version=v, build="ledger") for v in ("2026.12.03.9", "2026.12.03.10", "2026.12.03.x")]
         (self.tmp / "index.json").write_text(json.dumps(idx))
         self.assertIn("2026.12.03.10 is out", self.tiffin("firmware", "--from", str(self.tmp / "index.json")))
         self.assertIn("doesn't match its release", self.tiffin("firmware", "update", "--from", str(self.tmp / "index.json"),
                                                                "--yes", ok=False))
+
+    def test_usb_status_and_pending_reconnect(self):
+        self.tiffin("pair")
+        st = self.device()
+        st.update(firmware="2026.12.13.2", usb=[1, 3, 1])
+        (self.tmp / "device.json").write_text(json.dumps(st))
+        self.assertIn("Unplug your Dabao", self.tiffin("list"))
+        status = json.loads(self.tiffin("firmware", "--json", "--from", str(self.tmp / "none.json")))
+        self.assertEqual(status["usb"], {"active": 1, "next": 3, "reconnect": True})
+        st["usb"] = [3, 3, 0]
+        (self.tmp / "device.json").write_text(json.dumps(st))
+        out = self.tiffin("list")
+        self.assertIn("security key, wallet", out)
+        self.assertNotIn("Unplug your Dabao", out)
 
     def test_computers_have_names(self):
         self.tiffin("pair", "--name", "Work laptop")

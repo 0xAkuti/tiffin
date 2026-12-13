@@ -61,7 +61,7 @@ def frame_find(buf, seq):
 VENDOR_ID, PRODUCT_ID = 0x1D50, 0x6197  # Xous on a Dabao (bootloader: 0x6196)
 USAGE_PAGE = 0xFF42  # the Tiffin frames interface (vendor-defined HID)
 DESCRIPTOR_PREFIX = bytes.fromhex("0642ff0901")  # Usage Page 0xFF42, Usage 1
-# Xous built with ledger-compat (docs/eth.md): Ledger's ids, and the frames interface (0) has a
+# Xous in wallet mode (docs/eth.md): Ledger's ids, and the frames interface (0) has a
 # Ledger's descriptor and carries Ledger's framing too. Told from a real Ledger by the product name.
 LEDGER_COMPAT_IDS = (0x2C97, 0x5011)
 LEDGER_COMPAT_USAGE_PAGE = 0xFFA0
@@ -101,7 +101,7 @@ def find_devices(sysfs=SYSFS_HIDRAW):
 
 
 def _ledger_compat_hidraw(sysfs, n):
-    """The hidraw node is a Dabao's ledger-compat frames interface, not a real Ledger's."""
+    """The hidraw node is a Dabao's wallet mode frames interface, not a real Ledger's."""
     try:
         with open(os.path.join(sysfs, n, "device", "uevent")) as fh:
             ev = fh.read()
@@ -292,7 +292,8 @@ def device_apps(transport, stopped=None, info=None):
     app_id, version, why, ram, code, identity, restart_in: seconds or None). `info`, if given, gets
     "room": the RAM a new app could be given now (bytes), "firmware": (version, build), "bench":
     whether it is a bench build (the serial console's touches approve anything), and "bootwait":
-    whether boot1 waits at every start, when the device says."""
+    whether boot1 waits at every start. "usb" gives active and next masks (1 FIDO, 2 Ledger)
+    plus a reconnect flag when the device reports them."""
     text = transport.request(ROUTER, b"apps").decode("ascii", "replace")
     apps = []
     for line in text.splitlines():
@@ -301,6 +302,10 @@ def device_apps(transport, stopped=None, info=None):
             if info is not None:
                 info["firmware"] = (f[2], f[3])
                 info["bench"] = f[4:] == ["bench"]
+            continue
+        if f[:2] == ["-", "usb"] and len(f) == 5:
+            if info is not None and f[2] in ("0", "1", "2", "3") and f[3] in ("0", "1", "2", "3") and f[4] in ("0", "1"):
+                info["usb"] = {"active": int(f[2]), "next": int(f[3]), "reconnect": f[4] == "1"}
             continue
         if f[:2] == ["-", "bootwait"] and len(f) == 3:
             if info is not None:
@@ -350,6 +355,7 @@ MANIFEST_FORMAT = 3
 CURVES = {1: "secp256k1", 2: "ed25519", 3: "nist256p1"}
 PERMS = [("keys", 1), ("usb-frames", 2), ("user-presence", 4), ("fido", 8), ("storage", 16), ("ledger-hid", 32),
          ("host-console", 1 << 8), ("reset", 1 << 9), ("keystore-admin", 1 << 10), ("io", 1 << 11)]
+USB_ROLES = dict(PERMS)["fido"] | dict(PERMS)["ledger-hid"]
 # what each permission lets an app do, for people deciding whether to install it (the web app's
 # manifest.ts has the same words): a short title and a line under it
 PERM_TITLE = {
@@ -363,7 +369,7 @@ PERM_HELP = {
     "user-presence": "Can ask you to touch the Dabao to approve something",
     "fido": "Signs you in to websites with passkeys",
     "storage": "Keeps data on the Dabao, sealed so only it can read it",
-    "ledger-hid": "Wallet apps and websites can use it as a hardware wallet",
+    "ledger-hid": "The whole Dabao appears as a Ledger to your computer after you plug it back in",
     "host-console": "Uses the Dabao's console (built-in apps only)",
     "reset": "Can restart the Dabao (built-in apps only)",
     "keystore-admin": "Raw access to the Dabao's keys (built-in apps only)",
@@ -582,7 +588,8 @@ STORE_STATUS = {1: "this computer isn't paired with the Dabao", 2: "no computer 
                 13: "the words didn't match; nothing was changed", 14: "the Dabao isn't set up yet",
                 15: "this backup belongs to another Dabao, or is damaged",
                 16: "that isn't this Dabao's recovery phrase",
-                17: "another app on the Dabao already uses this wallet"}
+                17: "another app on the Dabao already uses this wallet",
+                18: "another installed app already provides this USB interface"}
 OWNER_PERSIST, OWNER_REMOVE, OWNER_SETUP, OWNER_RESET, OWNER_BACKUP, OWNER_RESTORE, OWNER_UNPAIR = 1, 2, 3, 4, 5, 6, 7
 OWNER_RENAME, OWNER_WIPE_DATA, OWNER_BOOT, OWNER_VERIFY_PHRASE, OWNER_LOG = 8, 9, 10, 11, 12
 MAX_HOST_PART = 8192

@@ -29,8 +29,8 @@ STORE_PLACES = 3
 MAX_COMPUTERS = 4
 UDEV_RULE = ('# Dabao boards running Tiffin: the logged-in user may use them (tiffin CLI and app host tools)\n'
              'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="6197", TAG+="uaccess"\n'
-             '# firmware built with ledger-compat (docs/eth.md): Ledger\'s ids; wallets reach it as a Ledger\n'
-             'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="2c97", ATTRS{idProduct}=="5011", TAG+="uaccess"\n'
+             '# wallet mode (docs/eth.md): Ledger\'s ids; wallets reach it as a Ledger\n'
+             'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="2c97", ATTRS{idProduct}=="5011", ATTRS{product}=="Tiffin Dabao*", TAG+="uaccess"\n'
              '# its bootloader (boot1), for installing firmware: the serial port, kept away from ModemManager\n'
              'SUBSYSTEM=="tty", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="6196", TAG+="uaccess", '
              'ENV{ID_MM_DEVICE_IGNORE}="1"\n')
@@ -80,12 +80,24 @@ VERIFY_FIRMWARE = "2026.12.10.1"
 LOG_FIRMWARE = "2026.12.12.3"
 
 
+USB_FIRMWARE = "2026.12.13.2"
+RECONNECT = "Unplug your Dabao and plug it back in to apply USB changes."
 BENCH_TEXT = "This Dabao runs bench firmware. Don't use it for real keys."
 
 
 def firmware_order(version):
     """A firmware version (`2026.12.03`, a later build that day `2026.12.03.2`) as numbers to compare."""
     return tuple(int(x) for x in re.findall(r"\d+", str(version)))
+
+
+def firmware_candidate(releases, running):
+    """The list is newest first. Keep the old build only on pre-unification mirrors."""
+    legacy = running[1] if running else "default"
+    for r in releases:
+        build = "default" if firmware_order(r["version"]) >= firmware_order(USB_FIRMWARE) else legacy
+        if r["build"] == build:
+            return r
+    return None
 
 
 @dataclasses.dataclass
@@ -105,7 +117,15 @@ class Snapshot:
     transport: str
     firmware: object = None   # (version, build) of Tiffin's firmware, None if it doesn't say
     boot_wait: object = None  # whether boot1 waits at every start, None if the firmware doesn't say
+    usb: object = None        # active and next masks (FIDO 1, Ledger 2), and whether to reconnect
     bench: bool = False       # a bench build: its serial console can fake touches (docs: Build the firmware)
+
+    def usb_text(self):
+        if not self.usb:
+            return ""
+        active = self.usb["active"]
+        names = ["Tiffin"] + (["security key"] if active & 1 else []) + (["wallet"] if active & 2 else [])
+        return "Connected as " + ", ".join(names) + "." + (" " + RECONNECT if self.usb["reconnect"] else "")
 
     def to_json(self):
         return dataclasses.asdict(self)
@@ -187,9 +207,10 @@ class Tiffin:
             raise TiffinError("The firmware download doesn't match its release: not installing it")
         return data
 
-    def update_firmware(self, source=None, build=None, wait=False, force=False):
-        """Installs the newest firmware of the build it runs (or `build`) from a list, or a .uf2
+    def update_firmware(self, source=None, wait=False, force=False):
+        """Installs the newest compatible firmware from a list, or a .uf2
         file (`source`); asks first. Returns what it installed, or None if it was up to date."""
+        notice = ""
         if source and source.endswith(".uf2"):
             data, what = open(os.path.expanduser(source), "rb").read(), os.path.basename(source)
         else:
@@ -199,15 +220,16 @@ class Tiffin:
             except TiffinError:
                 s = None  # in its bootloader, or no Tiffin yet
             running = s.firmware if s else None
-            pick = [r for r in releases if r["build"] == (build or (running[1] if running else "default"))] or releases
-            if not pick:
+            rel = firmware_candidate(releases, running)
+            if not rel:
                 raise TiffinError("No firmware in the list")
-            rel = pick[0]
             if running and firmware_order(rel["version"]) <= firmware_order(running[0]) and not force:
                 self.ui.info(f"Tiffin {running[0]} is the newest")
                 return None
             data, what = self.firmware_file(rel, base), f"Tiffin {rel['version']}"
-        if not self.ui.confirm(f"Install {what}? Apps, their data, keys and paired computers stay."):
+            if firmware_order(rel["version"]) >= firmware_order(USB_FIRMWARE):
+                notice = " With Ethereum installed, your computer will see the Dabao as a Ledger."
+        if not self.ui.confirm(f"Install {what}? Apps, their data, keys and paired computers stay.{notice}"):
             raise Cancelled()
         self.install_firmware(data, wait=wait, progress=lambda d, t: self.ui.progress(d, t, "firmware"))
         return what
@@ -341,7 +363,8 @@ class Tiffin:
                         stored_count=len(stored), ram_room=info.get("room"), computers=owners,
                         computer_names=dict(named), this_computer=mine, paired=mine in owners,
                         origin=origin, keys_text=KEYS_TEXT.get(origin, str(origin)), transport=self.t.resolve(),
-                        firmware=info.get("firmware"), boot_wait=info.get("bootwait"), bench=info.get("bench", False))
+                        firmware=info.get("firmware"), usb=info.get("usb"), boot_wait=info.get("bootwait"),
+                        bench=info.get("bench", False))
 
     @staticmethod
     def _host_for(rec, identity_prefix, version):
@@ -555,7 +578,10 @@ class Tiffin:
             self.ui.info(f"{p.title} {p.version} is up to date")
             return None
         self.trust_check(p, r.pin, force)
-        apps = self.call(tiffinlib.device_apps)
+        info = {}
+        apps = self.call(tiffinlib.device_apps, None, info)
+        if "usb" in info and not keep and p.permissions & tiffinlib.USB_ROLES:
+            self.ui.warn("Temporary apps cannot use the security key or wallet connection. Install the app to use it.")
         same = [a for a in apps if a["app_id"] == p.app_id and a["identity"] == p.identity[:8].hex()]
         other = [a for a in apps if a["app_id"] == p.app_id and a["identity"] != p.identity[:8].hex()]
         if any(not a["runtime"] for a in same):
@@ -597,9 +623,20 @@ class Tiffin:
         if ident != p.identity:
             raise TiffinError(f"The Dabao started another app than {p.title}")
         self.remember(p, source, "kept" if keep else "ram", website)
+        notes = self.host_notes(p)
+        if keep and "usb" in info and self.usb_pending():
+            notes.append(RECONNECT)
         return {"app_id": p.app_id, "title": p.title, "version": p.version, "pid": pid,
                 "seconds": round(time.monotonic() - t0), "place": "kept" if keep else "ram",
-                "notes": self.host_notes(p)}
+                "notes": notes}
+
+    def usb_pending(self):
+        info = {}
+        try:
+            self.call(tiffinlib.device_apps, None, info)
+        except TiffinError:
+            return False  # a status refresh must not turn a successful install into a failure
+        return info.get("usb", {}).get("reconnect", False)
 
     def updatable(self):
         """Installed apps with a source to check for updates: {app_id: record}."""
@@ -655,6 +692,8 @@ class Tiffin:
         self.home.forget(app_id)
         for i in to_wipe:
             self.wipe_data(i, key)
+        if stored and self.usb_pending():
+            self.ui.warn(RECONNECT)
         return bool(to_wipe)
 
     def wipe_data(self, identity_hex, key=None):
@@ -723,7 +762,13 @@ class Tiffin:
         """The session with the security key (the running app with the `fido` permission)."""
         if self._sk is None or self._sk.lost:
             fido = dict(tiffinlib.PERMS)["fido"]
-            if not any(a["permissions"] & fido for a in self.call(tiffinlib.device_apps)):
+            info = {}
+            apps = self.call(tiffinlib.device_apps, None, info)
+            if "usb" in info and not info["usb"]["active"] & 1:
+                if info["usb"]["next"] & 1:
+                    raise TiffinError(RECONNECT)
+                raise TiffinError("Install a security key app first")
+            if not any(a["permissions"] & fido for a in apps):
                 raise TiffinError("The Security key app isn't running on the Dabao", "tiffin list")
             dev = self.fido_device() if self.fido_device else passkeys.open_device(self.t.resolve())
             self._sk = passkeys.SecurityKey(dev)

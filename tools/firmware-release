@@ -2,16 +2,16 @@
 # SPDX-License-Identifier: Apache-2.0
 """Bundles a firmware build for installing from the web app or `tiffin firmware` (docs/firmware.md).
 
-  tools/firmware-release default|ledger [XOUS_TARGET_DIR] [--out DIR] [--replace]
+  tools/firmware-release default [XOUS_TARGET_DIR] [--out DIR] [--replace]
 
 Concatenates loader.uf2, xous.uf2 and apps.uf2 of a `tools/xous-build` run (UF2 allows it) into
-DIR/tiffin-dabao-VERSION[-ledger].uf2, checks every block as the bridge does, and adds the release
+DIR/tiffin-dabao-VERSION.uf2, checks every block as the bridge does, and adds the release
 (version, build, file, size, SHA-256) to DIR/index.json. Version, build and profile are read from
 the image itself (usb-bao1x `FIRMWARE_ID`: `tiffin-firmware VERSION BUILD PROFILE`); the build
 must be the one named here, and a bench build (with the console; docs: Build the firmware) is refused.
 A version already listed with other bytes is refused: bump N (`--replace` overwrites it, for a
-build nobody has yet). Build the firmware with `tools/xous-build dabao` (no dabao-console), adding
-`--feature usb-bao1x/ledger-compat` for `ledger`; DIR defaults to dist/firmware.
+build nobody has yet). Build the firmware with `tools/xous-build dabao` (no dabao-console).
+DIR defaults to dist/firmware.
 """
 import hashlib
 import json
@@ -43,7 +43,7 @@ def firmware_id(data):
         addr, size = struct.unpack_from("<2I", data, i + 12)
         blocks[addr] = data[i + 32:i + 32 + size]
     payload = b"".join(blocks[a] for a in sorted(blocks))
-    found = set(re.findall(rb"tiffin-firmware (\d{4}\.\d{2}\.\d{2}\.[1-9]\d*) (default|ledger) (release|bench)\0", payload))
+    found = set(re.findall(rb"tiffin-firmware (\d{4}\.\d{2}\.\d{2}\.[1-9]\d*) (default) (release|bench)\0", payload))
     if len(found) != 1:
         sys.exit(f"{'no' if not found else 'more than one'} firmware version in the image")
     return tuple(x.decode() for x in found.pop())
@@ -64,7 +64,7 @@ def main():
         i = args.index("--out")
         out = args[i + 1]
         del args[i:i + 2]
-    if not args or args[0] not in ("default", "ledger"):
+    if len(args) not in (1, 2) or args[0] != "default":
         sys.exit(__doc__)
     build = args[0]
     target = args[1] if len(args) > 1 else os.path.join(XOUS, "target", "riscv32imac-unknown-xous-elf", "release")
@@ -83,7 +83,7 @@ def main():
         sys.exit(f"{version} ({build}) is already released with other bytes: bump the build number in "
                  "FIRMWARE_VERSION (usb-bao1x manager.rs)")
     os.makedirs(out, exist_ok=True)
-    name = f"tiffin-dabao-{version}{'-ledger' if build == 'ledger' else ''}.uf2"
+    name = f"tiffin-dabao-{version}.uf2"
     with open(os.path.join(out, name), "wb") as fh:
         fh.write(data)
     index["releases"] = [r for r in index["releases"] if (r["version"], r["build"]) != (version, build)]
