@@ -7,6 +7,10 @@
 #   tools/xous-build <any cargo xtask arguments>
 #
 # XOUS_CORE defaults to ../xous-core next to this repo. JOBS defaults to 4.
+#
+# TIFFIN_SDK=../tiffin-sdk builds against that checkout's tiffin-manifest instead of the
+# crates.io release (an SDK change not yet published). Cargo.lock then names the local crate:
+# don't commit it that way.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 XOUS_CORE=$(cd "${XOUS_CORE:-$ROOT/../xous-core}" && pwd)
@@ -26,9 +30,19 @@ if [ -f "$TIFFIN_DEV_KEY_FILE" ]; then
     KEY_ARGS=(-v "$(dirname "$TIFFIN_DEV_KEY_FILE"):/keys:ro" -e "TIFFIN_DEV_KEY=/keys/$(basename "$TIFFIN_DEV_KEY_FILE")")
 fi
 
-exec docker run --rm --init \
+SDK_ARGS=()
+if [ -n "${TIFFIN_SDK:-}" ]; then
+    TIFFIN_SDK=$(cd "$TIFFIN_SDK" && pwd)
+    PATCH=$(mktemp)
+    trap 'rm -f "$PATCH"' EXIT
+    printf '[patch.crates-io]\ntiffin-manifest = { path = "/tiffin-sdk/crates/tiffin-manifest" }\n' >"$PATCH"
+    SDK_ARGS=(-v "$TIFFIN_SDK:/tiffin-sdk:ro" -v "$PATCH:/.cargo/config.toml:ro")
+fi
+
+docker run --rm --init \
     -v "$XOUS_CORE:/work" \
     "${KEY_ARGS[@]}" \
+    "${SDK_ARGS[@]}" \
     -v tiffin-xous-cargo-home:/home/builder/.cargo \
     -e CARGO_BUILD_JOBS="$JOBS" \
     "$IMAGE" cargo xtask "$@"
