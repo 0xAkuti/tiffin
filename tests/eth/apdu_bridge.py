@@ -5,7 +5,7 @@ stdout.
     apdu_bridge.py frames|ledger BOARD [yes|no]
 
 `frames`: as USB router frames to io.github.0xakuti.tiffin.eth (any firmware). `ledger`: in Ledger's HID
-framing through the gate's `ledger` verb (firmware built with ledger-compat). Before each APDU
+framing through the gate's `ledger` verb (wallet mode). Before each APDU
 that waits for a touch, the dev console simulates one (`press`, or `press no` with `no`).
 """
 import os

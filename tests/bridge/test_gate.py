@@ -483,7 +483,7 @@ def test_frame_round_trip(env):
 
 
 def test_frame_over_the_ledger_compat_interface(env):
-    # Xous built with ledger-compat: the frames interface has a Ledger's descriptor (0xFFA0)
+    # Xous in wallet mode: the frames interface has a Ledger's descriptor (0xFFA0)
     e, fp = frames_env(env, "xous")
     name = os.path.basename(os.ttyname(fp.slave))
     desc = os.path.join(os.path.realpath(os.path.join(e.board.sysfs, "class", "tty", name, "device")), "report_descriptor")

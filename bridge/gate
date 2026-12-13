@@ -36,7 +36,7 @@ DEFAULT_CONFIG = "/etc/dabao-bridge/gate.conf"
 
 # USB identity. boot1: bao1x-boot/boot1/src/platform/bao1x/usb/mod.rs
 # Xous (board-dabao): services/usb-bao1x/src/hw.rs
-# (vendor, product) -> mode. 2c97:5011 is Xous built with usb-bao1x `ledger-compat` (Ledger's
+# (vendor, product) -> mode. 2c97:5011 is Xous in wallet mode (Ledger's
 # ids, Tiffin docs/eth.md); the udev rules match it by its product string too.
 USB_MODES = {("1d50", "6196"): "bootloader", ("1d50", "6197"): "xous", ("2c97", "5011"): "xous"}
 
@@ -127,7 +127,7 @@ class Config:
         self.fido_device = s(g, "fido_device", "/dev/dabao-fido")
         # a CTAP request may wait for a press for 30 s
         self.fido_timeout = f(g, "fido_timeout", 40.0)
-        # Ledger-compatible HID interface (`ledger-compat` firmware, 99-dabao.rules, interface 0)
+        # Ledger-compatible HID interface (wallet mode, 99-dabao.rules, interface 0)
         self.ledger_device = s(g, "ledger_device", "/dev/dabao-ledger")
         self.state_dir = s(g, "state_dir", "/var/lib/dabao-bridge")
         self.spool_dir = s(g, "spool_dir", "/var/lib/dabao-bridge/spool")
@@ -675,7 +675,7 @@ TIFFIN_HID_DESCRIPTOR_PREFIX = bytes([0x06, 0x42, 0xFF, 0x09, 0x01])
 FIDO_HID_DESCRIPTOR_PREFIX = bytes([0x06, 0xD0, 0xF1, 0x09, 0x01])
 
 # The Ledger-compatible interface's starts with Usage Page (Vendor 0xFFA0), Usage (1): in Xous
-# built with ledger-compat it is the frames interface, carrying both framings (docs/eth.md).
+# in wallet mode it is the frames interface, carrying both framings (docs/eth.md).
 LEDGER_HID_DESCRIPTOR_PREFIX = bytes([0x06, 0xA0, 0xFF, 0x09, 0x01])
 FRAMES_HID_DESCRIPTOR_PREFIXES = (TIFFIN_HID_DESCRIPTOR_PREFIX, LEDGER_HID_DESCRIPTOR_PREFIX)
 

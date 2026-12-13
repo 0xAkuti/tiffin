@@ -19,25 +19,30 @@ one hub port's power-control file. It never hands input to a shell.
 | `gate` | `/opt/dabao-bridge/gate` | The forced command (Python 3 stdlib + pyserial). **Review line by line.** |
 | `vendor/uf2send.py`, `vendor/bio_loader.py` | `/opt/dabao-bridge/vendor/` | Unmodified official upload tools, pinned (see `vendor/README.md`). |
 | `gate.conf` | `/etc/dabao-bridge/gate.conf` | Limits and paths. Root-owned; only the human edits it. |
-| `99-dabao.rules` | `/etc/udev/rules.d/` | `/dev/dabao`, group `dabao`, mode 0660, for `1d50:6196` (boot1) and `1d50:6197` (Xous). |
+| `99-dabao.rules` | `/etc/udev/rules.d/` | `/dev/dabao`, group `dabao`, mode 0660, for `1d50:6196` (boot1) and Xous in either USB mode. |
 | `99-dabao-hub.rules` | `/etc/udev/rules.d/` | Optional, off by default: write access to one hub port's `disable` file. |
 | `sshd_dabao.conf` | `/etc/ssh/sshd_config.d/dabao-bridge.conf` | `Match User dabao-bridge` lockdown. |
 | `dabao-tunnel.service` | `/etc/systemd/system/` | Optional reverse tunnel to the dev machine (see Network). |
 | `install.sh` | — | **HUMAN** runs it with sudo after review. `--uninstall` reverses it. |
 | `../tools/board` | dev machine | The client. The only way the agent talks to the board. |
 
+On firmware 2026.12.13.2, install the current `99-dabao.rules` before testing. The bench console
+starts on interface 1 without a security key and 2 with one. The router stays on interface 0.
+A kept Ethereum app enables wallet mode after a power cycle. A release has no console, so the
+gate cannot identify it through `/dev/dabao`. Keep bootwait enabled on bridge boards.
+
 ## Verbs
 
 | Verb | Input | Behavior |
 | --- | --- | --- |
-| `status` | — | Device present? Mode (`bootloader` = boot1, `xous`, from the USB ids; `2c97:5011` is Xous built with `ledger-compat`). Flash counters, last error. |
+| `status` | — | Device present? Mode (`bootloader` = boot1, `xous`, from the USB ids; `2c97:5011` is Xous in wallet mode). Flash counters, last error. |
 | `flash <name>.uf2` | UF2 on stdin | Validates **every** block (magics, Baochip-1x family `0xa7d76373`, payload size, address inside the RRAM range boot1 accepts) and the size cap before touching the board. Gets the board into boot1, uploads with `uf2send.py`, sends `boot`, waits for Xous to enumerate. Several UF2 files may be concatenated into one upload. |
 | `console <line>` | — | Sends one line (printable ASCII, max 256 bytes), returns output until 1.5 s idle or 10 s. In boot1, only an allowlist of read-only commands plus `boot`/`reset` is accepted (see below). |
 | `bio-load [--clear] [--quantum F] [--pads PX0,PX1]` | BIO `.bin` on stdin | Runs `bio_loader.py` (needs Xous with dabao-console running). Max 3840 bytes. |
 | `frame` | one Tiffin USB router request frame on stdin | Xous only. Writes it to `/dev/dabao-frames` (the Tiffin vendor HID interface, as 64-byte reports; it must be on the same USB device as `/dev/dabao`), prints the reply with the same seq as `FRAME <hex>`. Max 4096 bytes; checks the frame header and length, the device checks the rest (`docs/usb-router.md`). |
 | `frames` | request frames back to back on stdin (max 1 MiB, 1024 frames) | Like `frame`, for uploads: sends each after the previous reply, prints one `FRAME <hex>` per reply, stops at the first timeout. One SSH call instead of one per frame. |
 | `fido` | one CTAPHID request message on stdin (64-byte reports, max 32) | Xous only. Writes it to `/dev/dabao-fido` (the FIDO HID interface; same USB device, and its descriptor must be the FIDO usage page), prints the reply message on the same channel as `FIDO <hex>` (keepalives counted, not printed). Waits up to `fido_timeout` (40 s) for a press. For testing the Tiffin FIDO app (`docs/fido.md`). |
-| `ledger` | one APDU on stdin in Ledger's HID framing (64-byte reports on channel 0x0101, tag 5, max 8) | Xous built with `ledger-compat` only. Writes it to `/dev/dabao-ledger` (descriptor must be usage page 0xFFA0; same USB device: in that build the frames interface, which carries both framings), prints the reply as `LEDGER <hex>`. Waits up to `fido_timeout` for a touch. For testing the Tiffin `eth` app (`docs/eth.md`). |
+| `ledger` | one APDU on stdin in Ledger's HID framing (64-byte reports on channel 0x0101, tag 5, max 8) | Xous in wallet mode only. Writes it to `/dev/dabao-ledger` (descriptor must be usage page 0xFFA0; same USB device: the frames interface, which carries both framings), prints the reply as `LEDGER <hex>`. Waits up to `fido_timeout` for a touch. For testing the Tiffin `eth` app (`docs/eth.md`). |
 | `watch [seconds]` | — | Xous only. Prints what the console outputs for up to 300 s (default 30), read-only. Doesn't take the board lock, so `frame`, `frames` and `console` run meanwhile; takes the serial lock, which `flash` and `bio-load` also take, so it never shares the port with them (`BUSY`). Ends early when the board disconnects. |
 | `log [n]` | — | Last n (max 500) lines of the gate's JSON log. |
 | `reset` | — | Power-cycles the configured hub port; `ERR NOT_CONFIGURED` otherwise. |
