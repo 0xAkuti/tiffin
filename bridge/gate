@@ -38,7 +38,7 @@ DEFAULT_CONFIG = "/etc/dabao-bridge/gate.conf"
 # Xous (board-dabao): services/usb-bao1x/src/hw.rs
 # (vendor, product) -> mode. 2c97:5011 is Xous in wallet mode (Ledger's
 # ids, Tiffin docs/eth.md); the udev rules match it by its product string too.
-USB_MODES = {("1d50", "6196"): "bootloader", ("1d50", "6197"): "xous", ("2c97", "5011"): "xous"}
+USB_MODES = {("1d50", "6196"): "bootloader", ("1d50", "6197"): "xous", ("1209", "2702"): "xous", ("2c97", "5011"): "xous"}
 
 # UF2 format, as accepted by boot1 (bao1x-boot/boot1/src/repl.rs, "uf2").
 UF2_BLOCK = 512
