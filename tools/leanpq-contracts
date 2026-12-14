@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Writes the contracts the PQ Account demo and the web app deploy, with their addresses.
+
+  tools/leanpq-contracts OUT.json
+
+From contracts/leanpq after `forge build`: lean-sphincs' verifier and the TiffinPqAccount factory, with the
+EntryPoint v0.9 that tools/ethpq-contracts.json has (the same contract at the same address). Each is made
+through the usual CREATE2 deployer with salt zero, so it has the same address on every chain. Needs cast.
+"""
+import json
+import os
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.join(HERE, "..", "contracts", "leanpq")
+DEPLOYER = "0x4e59b44847b379578588920cA78FbF26c0B4956C"
+SALT = "0x" + "00" * 32
+
+
+def cast(*args):
+    return subprocess.run(["cast", *args], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit(__doc__.strip())
+    out = sys.argv[1]
+    with open(os.path.join(HERE, "ethpq-contracts.json")) as f:
+        ethpq = json.load(f)
+    entry = next(c for c in ethpq["contracts"] if c["name"] == "EntryPoint")
+    contracts = [entry]
+
+    def add(file, name, args=""):
+        with open(os.path.join(ROOT, "out", file, f"{name}.json")) as f:
+            code = json.load(f)["bytecode"]["object"]
+        init = code + args.removeprefix("0x")
+        address = cast("compute-address", DEPLOYER, "--salt", SALT, "--init-code", init).split()[-1]
+        contracts.append({"name": name, "address": address, "initCode": init})
+        return address
+
+    verifier = add("LeanSphincs.sol", "LeanSphincs")
+    factory = add("TiffinPqAccountFactory.sol", "TiffinPqAccountFactory",
+                  cast("abi-encode", "f(address,address)", entry["address"], verifier))
+    with open(out, "w") as f:
+        json.dump({
+            "source": "https://github.com/0xAkuti/tiffin/tree/main/contracts/leanpq (Apache-2.0; LeanSphincs.sol: "
+                      "ethereum/lean-sphincs b8baf1b, MIT or Apache-2.0; EntryPoint: " + ethpq["source"] + ")",
+            "deployer": DEPLOYER,
+            "salt": SALT,
+            "entryPoint": entry["address"],
+            "verifier": verifier,
+            "factory": factory,
+            "contracts": contracts,
+        }, f, indent=1)
+        f.write("\n")
+    for c in contracts:
+        print(f"{c['address']}  {c['name']}")
+
+
+if __name__ == "__main__":
+    main()
