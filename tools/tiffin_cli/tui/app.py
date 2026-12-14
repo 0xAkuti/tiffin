@@ -21,7 +21,7 @@ from textual.widgets import (Button, Collapsible, DataTable, Footer, Input, List
 
 from .. import __version__
 from ..errors import Cancelled, TiffinError
-from ..ops import BENCH_TEXT, Tiffin
+from ..ops import BENCH_TEXT, RECONNECT, Tiffin
 from . import screens
 from .appview import AppScreen
 from .bridge import TuiUI
@@ -158,6 +158,9 @@ class Main(Screen):
                         yield Button(compact=True, label="Pair", id="pair", variant="primary")
                         yield Button(compact=True, label="Rename…", id="rename")
                         yield Button(compact=True, label="Unpair", id="unpair")
+                    yield Static("USB devices", classes="usb-part section")
+                    yield Static("", id="usb-state", classes="usb-part hint")
+                    yield DataTable(id="usb-devices", classes="usb-part", cursor_type="none", show_header=False)
                     yield Static("Memory and storage", classes="section")
                     yield Static("What the firmware and each app take.", id="usage", classes="hint")
                     with Horizontal(classes="bar"):
@@ -190,6 +193,12 @@ class Main(Screen):
         t = self.query_one("#computers", DataTable)
         if not t.columns:
             t.add_columns("Computer", "Key", "")
+        return t
+
+    def usb_table(self):
+        t = self.query_one("#usb-devices", DataTable)
+        if not t.columns:
+            t.add_columns("Device", "App")
         return t
 
     def on_mount(self):
@@ -265,12 +274,22 @@ class Main(Screen):
         t.display = bool(s.computers)
         self.query_one("#unpair").display = bool(s.computers)
         self.query_one("#rename").display = bool(s.computers) and s.paired
+        rows, off = s.usb_devices()
+        for w in self.query(".usb-part"):
+            w.display = bool(rows)
+        t = self.usb_table()
+        t.clear()
+        for r in rows:
+            t.add_row(r["title"], ", ".join(r["apps"]) or "Built in")
+        self.query_one("#usb-state", Static).update(
+            " ".join([f"{o['app']}: not connected, {o['why']}." for o in off]
+                     + ([RECONNECT] if s.usb and s.usb["reconnect"] else []))
+            or "What your computer sees, and the app behind each.")
         fw = self.query_one("#firmware", Static)
         if s.firmware:
             fw.update(f"Tiffin {s.firmware[0]}" + (" (wallet build)" if s.firmware[1] == "ledger" else "") + ". "
                       + ("It waits in its bootloader at every start until PROG is pressed." if s.boot_wait else
                          "Installing firmware needs a hold of PB1, or PROG held while plugging in.")
-                      + (f" {s.usb_text()}" if s.usb else "")
                       + (f" {BENCH_TEXT}" if s.bench else ""))
         else:
             fw.update("Firmware from before 2026-12-03: update it to see more.")

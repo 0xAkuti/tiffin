@@ -196,6 +196,25 @@ class TuiTest(unittest.IsolatedAsyncioTestCase):
                 await self.settle(pilot)
                 self.assertIn(said, [n.message for n in self.app._notifications][-1])
 
+    async def test_usb_devices_and_their_apps(self):
+        Tiffin(str(self.tmp / "other"), Quiet(yes=True), f"board:{FAKE}").snapshot()  # the fake device's first state
+        st = json.loads((self.tmp / "device.json").read_text())
+        card = {"interface": 1, "what": "smart-card", "identity": "cd" * 8, "index": 0, "aid": "A000000308"}
+        st["usb"] = {"reconnect": True, "interfaces": [card, dict(card, interface=1, identity="ce" * 8)],
+                     "off": [{"identity": "12" * 8, "index": 0, "why": "no-room"}]}
+        app = {"version": 1, "perms": 0, "dev": "00" * 8, "runtime": True}
+        st["apps"] += [dict(app, pid=20 + n, app_id=f"com.example.{name}", identity=ident * 32)
+                       for n, (name, ident) in enumerate([("piv", "cd"), ("openpgp", "ce"), ("media", "12")])]
+        (self.tmp / "device.json").write_text(json.dumps(st))
+        async with self.app.run_test(size=(120, 45)) as pilot:
+            await self.settle(pilot)
+            t = self.app.main.query_one("#usb-devices", DataTable)
+            self.assertEqual([[str(c) for c in t.get_row_at(i)] for i in range(t.row_count)],
+                             [["Tiffin", "Built in"], ["Smart card", "Piv, Openpgp"]])
+            state = self.text(self.app.main, "#usb-state")
+            self.assertIn("Media: not connected, no room left.", state)
+            self.assertIn("Unplug your Dabao", state)
+
     async def test_check_everything(self):
         async with self.app.run_test(size=(120, 45)) as pilot:
             await self.settle(pilot)

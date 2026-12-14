@@ -632,15 +632,24 @@ class CliTest(unittest.TestCase):
         st.update(firmware="2026.12.13.3", usb={"reconnect": True, "interfaces": [key], "off": []})
         (self.tmp / "device.json").write_text(json.dumps(st))
         self.assertIn("Unplug your Dabao", self.tiffin("list"))
+        self.assertIn("Unplug your Dabao", self.tiffin("firmware", "--from", "https://localhost:1/none.json"))
         status = json.loads(self.tiffin("firmware", "--json", "--from", str(self.tmp / "none.json")))
         self.assertEqual(status["usb"], {"reconnect": True, "interfaces": [key], "off": []})
         card = {"interface": 2, "what": "smart-card", "identity": "cd" * 8, "index": 1, "aid": "A000000308"}
+        card2 = dict(card, identity="ce" * 8, index=0, aid="D27600012401")
         ledger = {"interface": 0, "what": "ledger", "identity": "ef" * 8, "index": 0, "aid": None}
-        st["usb"] = {"reconnect": False, "interfaces": [ledger, key, card],
+        st["usb"] = {"reconnect": False, "interfaces": [ledger, key, card, card2],
                      "off": [{"identity": "12" * 8, "index": 0, "why": "no-room"}]}
+        app = {"pid": 20, "version": 1, "perms": 0, "dev": "00" * 8, "runtime": True}
+        st["apps"] += [dict(app, pid=20 + n, app_id=f"com.example.{name}", identity=ident * 32)
+                       for n, (name, ident) in enumerate([("piv", "cd"), ("openpgp", "ce"), ("media", "12")])]
         (self.tmp / "device.json").write_text(json.dumps(st))
         out = self.tiffin("list")
-        self.assertIn("Connected as Tiffin, Ledger, Security key, Smart card.", out)
+        # one row per device, the smart card's applets on one, then what is left off
+        self.assertRegex(out, r"Tiffin +Built in")
+        self.assertRegex(out, r"Security key +Unknown app")
+        self.assertRegex(out, r"Smart card +Piv, Openpgp")
+        self.assertIn("Media: not connected, no room left", out)
         self.assertNotIn("Unplug your Dabao", out)
         status = json.loads(self.tiffin("firmware", "--json", "--from", str(self.tmp / "none.json")))
         self.assertEqual(status["usb"], st["usb"])

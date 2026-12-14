@@ -86,6 +86,8 @@ LOG_FIRMWARE = "2026.12.12.3"
 USB_FIRMWARE = "2026.12.13.2"
 RECONNECT = "Unplug your Dabao and plug it back in to apply USB changes."
 BENCH_TEXT = "This Dabao runs bench firmware. Don't use it for real keys."
+# why an app's USB device is off (the firmware's `usboff`)
+USB_OFF_TEXT = {"no-room": "no room left", "conflict": "another app has the same one"}
 
 
 def firmware_order(version):
@@ -113,15 +115,24 @@ class Snapshot:
     usb: object = None        # the apps' USB devices now, and whether to reconnect (tiffinlib.device_apps)
     bench: bool = False       # a bench build: its serial console can fake touches (docs: Build the firmware)
 
-    def usb_text(self):
+    def usb_devices(self):
+        """What the Dabao shows the computer: ([dict what: a USB_TITLE key or "tiffin", title, apps: the
+        titles of the apps behind it], [dict app, why: an app's device the Dabao left off]). Empty when
+        the firmware doesn't say. Smart card applets share one reader, so one row."""
         if not self.usb:
-            return ""
-        names = ["Tiffin"]
-        for i in self.usb["interfaces"]:
-            n = tiffinlib.USB_TITLE.get(i["what"], i["what"])
-            if n not in names:  # applets share one smart card reader
-                names.append(n)
-        return "Connected as " + ", ".join(names) + "." + (" " + RECONNECT if self.usb["reconnect"] else "")
+            return [], []
+        names = {x["identity"]: x["title"] for x in self.stored_idle + self.stopped + self.apps}
+        rows = [{"what": "tiffin", "title": "Tiffin", "apps": []}]
+        for i in sorted(self.usb["interfaces"], key=lambda i: i["interface"]):
+            app = names.get(i["identity"], "Unknown app")
+            row = next((r for r in rows if r["what"] == i["what"] == "smart-card"), None)
+            if row is None:
+                rows.append({"what": i["what"], "title": tiffinlib.USB_TITLE.get(i["what"], i["what"]), "apps": [app]})
+            elif app not in row["apps"]:
+                row["apps"].append(app)
+        off = [{"app": names.get(o["identity"], "Unknown app"), "why": USB_OFF_TEXT.get(o["why"], o["why"])}
+               for o in self.usb["off"]]
+        return rows, off
 
     def to_json(self):
         return dataclasses.asdict(self)

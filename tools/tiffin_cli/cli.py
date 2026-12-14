@@ -188,6 +188,19 @@ def status_text(x, status):
     return f"{status} ({OUT.yellow(u)})" if u else status
 
 
+def print_usb(s):
+    """The Dabao's USB devices and the apps behind them, as `tiffin list` shows them."""
+    rows, off = s.usb_devices()
+    if not rows:
+        return
+    print()
+    print(table([[r["title"], ", ".join(r["apps"]) or "Built in"] for r in rows], ["USB DEVICE", "APP"]))
+    for o in off:
+        print(OUT.yellow(f"{o['app']}: not connected, {o['why']}"))
+    if s.usb["reconnect"]:
+        print(OUT.yellow(RECONNECT))
+
+
 def cmd_list(tf, a):
     s = tf.snapshot()
     if a.json:
@@ -211,8 +224,7 @@ def cmd_list(tf, a):
         print(OUT.dim("Unlocked apps answer without a touch until then. tiffin lock (or a touch of PC1) ends it now."))
     if s.ram_room is not None:
         print(OUT.dim(f"Room for more apps: {s.ram_room // 1024} KiB of RAM"))
-    if s.usb:
-        print(s.usb_text())
+    print_usb(s)
     if s.bench:
         print(OUT.yellow(BENCH_TEXT))
     if not s.origin:
@@ -773,7 +785,7 @@ def parser():
         s.set_defaults(fn=fn)
         return s
 
-    s = cmd("list", cmd_list, "your apps and what they're doing")
+    s = cmd("list", cmd_list, "your apps, what they're doing, and the Dabao's USB devices")
     s.add_argument("-v", "--verbose", action="store_true", help="ids, memory and permissions too")
     s = cmd("search", cmd_search, "find apps in your app indexes")
     s.add_argument("words", nargs="*")
