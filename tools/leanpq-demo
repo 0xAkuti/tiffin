@@ -139,7 +139,7 @@ def main():
     p.add_argument("--amount", type=float, help="ETH a send sends (0.01 on anvil, 0.0001 otherwise)")
     p.add_argument("--to", help="who gets it (the submitting account on a real chain)")
     p.add_argument("--press", action="store_true", help="simulate the touch (test bridge only)")
-    p.add_argument("--software", metavar="PQAI_DIR", help="sign with this checkout's reference signer, without a Dabao")
+    p.add_argument("--software", metavar="LEAN_SPHINCS_DIR", help="sign with this checkout's reference signer, without a Dabao")
     a = p.parse_args()
     dev = Software(os.path.abspath(a.software)) if a.software else leanpq.Device(tiffinlib.Transport(os.environ.get("TIFFIN_TRANSPORT")))
     who = "reference signer" if a.software else "Dabao"
