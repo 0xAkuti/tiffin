@@ -1,0 +1,255 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""A post-quantum Ethereum transaction signed by the Dabao's PQ Account app, on any EVM chain.
+
+  tools/leanpq-demo [--rpc-url URL] [--sends N] [--amount ETH] [--to ADDRESS] [--press] [--software LEAN_SPHINCS_DIR]
+
+Makes a TiffinPqAccount (contracts/leanpq) owned by the Dabao's leanSPHINCS key (ethereum/lean-sphincs)
+and sends ETH from it. Each send is an ERC-4337 operation that lean-sphincs' verifier contract checks on
+chain; this script submits it to the EntryPoint itself and the account pays it back. Then it changes
+one bit of a good signature, which the verifier must refuse.
+
+Without --rpc-url it runs on a local anvil chain. With one, the account that submits and pays for gas is
+the private key in LEANPQ_DEMO_KEY; it also funds the Dabao's account when that has too little. Contracts
+missing on the chain are deployed first, at the same addresses as on every chain (tools/leanpq-contracts.json).
+
+Needs cast (Foundry), anvil for the local chain, and the PQ Account app on the Dabao. --press simulates the
+touch over the test bridge (a development firmware); --software signs with lean-sphincs' reference signer
+(evm/sphincs.py of a checkout) instead of a Dabao: minutes a signature.
+"""
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import tiffinlib  # noqa: E402
+from tiffin_cli import leanpq  # noqa: E402
+
+PORT = 8549
+# anvil's first well-known test key
+ANVIL_KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
+NONE = "0x0000000000000000000000000000000000000000"
+OP = "(address,uint256,bytes,bytes,bytes32,uint256,bytes32,bytes,bytes)"
+# UserOperationEvent(bytes32 indexed userOpHash, address indexed sender, address indexed paymaster,
+# uint256 nonce, bool success, uint256 actualGasCost, uint256 actualGasUsed)
+OP_EVENT = "0x49628fd1471006c1482da88028e9ce4dbb080b815c9b0344d39e5a8e6ec1419f"
+VERIFICATION_GAS, CALL_GAS = 400_000, 100_000
+SIG_LEN = leanpq.SIG_LEN
+EXPLORERS = {1: "https://etherscan.io", 11155111: "https://sepolia.etherscan.io", 560048: "https://hoodi.etherscan.io",
+             17000: "https://holesky.etherscan.io", 10: "https://optimistic.etherscan.io", 8453: "https://basescan.org",
+             84532: "https://sepolia.basescan.org", 42161: "https://arbiscan.io"}
+
+with open(os.path.join(HERE, "leanpq-contracts.json")) as f:
+    CONTRACTS = json.load(f)
+
+
+class Chain:
+    def __init__(self, rpc, key):
+        self.rpc, self.key = rpc, key
+        self.me = self.cast("wallet", "address", "--private-key", key)
+        self.id = int(self.cast("chain-id", "--rpc-url", rpc))
+
+    def cast(self, *args, check=True):
+        p = subprocess.run(["cast", *args], capture_output=True, text=True)
+        if check and p.returncode:
+            sys.exit(f"cast {args[0]} failed: {(p.stderr.strip() or p.stdout.strip())[-600:]}")
+        return p.stdout.strip() if check else p
+
+    def call(self, to, sig, *args):
+        return self.cast("call", "--rpc-url", self.rpc, to, sig, *map(str, args)).split("\n")[0].split(" ")[0]
+
+    def send(self, *args):
+        r = json.loads(self.cast("send", "--json", "--rpc-url", self.rpc, "--private-key", self.key, *args))
+        if int(r["status"], 16) != 1:
+            sys.exit(f"a transaction failed: {r['transactionHash']}")
+        return r
+
+    def balance(self, who):
+        return int(self.cast("balance", "--rpc-url", self.rpc, who))
+
+    def has_code(self, who):
+        return self.cast("code", "--rpc-url", self.rpc, who) not in ("", "0x")
+
+    def link(self, tx):
+        base = EXPLORERS.get(self.id)
+        return f"{base}/tx/{tx}" if base else tx
+
+    def fees(self):
+        """(max priority fee, max fee) for an operation, in wei."""
+        tip = int(self.cast("rpc", "--rpc-url", self.rpc, "eth_maxPriorityFeePerGas").strip('"'), 16)
+        base = int(self.cast("base-fee", "--rpc-url", self.rpc))
+        return tip, 2 * base + tip
+
+
+def deploy(chain):
+    """Deploys the contracts the chain lacks, through the CREATE2 deployer."""
+    if not chain.has_code(CONTRACTS["deployer"]):
+        sys.exit(f"this chain has no CREATE2 deployer at {CONTRACTS['deployer']}")
+    for c in CONTRACTS["contracts"]:
+        if not chain.has_code(c["address"]):
+            print(f"    deploying {c['name']} …", flush=True)
+            chain.send(CONTRACTS["deployer"], CONTRACTS["salt"] + c["initCode"].removeprefix("0x"))
+            # a node behind the one with the receipt may not have the code yet
+            for _ in range(10):
+                if chain.has_code(c["address"]):
+                    break
+                time.sleep(1.5)
+            else:
+                sys.exit(f"{c['name']} isn't at {c['address']}")
+
+
+class Software:
+    """lean-sphincs' reference signer, in place of a Dabao."""
+
+    def __init__(self, root):
+        sys.path.insert(0, os.path.join(root, "evm"))
+        import sphincs
+        self.s = sphincs
+        self.pk, self.sk = sphincs.keygen(b"\x07" * 32, sphincs.STANDARD)
+
+    def key(self, progress=None):
+        return self.pk
+
+    def sign(self, digest, progress=None):
+        t = time.monotonic()
+        sig = self.s.sign(self.sk, leanpq.message(digest))
+        self.ms = int((time.monotonic() - t) * 1000)
+        return sig
+
+
+def show(part):
+    if sys.stdout.isatty():
+        print(f"\r    working {part:4.0%}", end="", flush=True)
+
+
+def clear():
+    if sys.stdout.isatty():
+        print("\r\033[K", end="", flush=True)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p.add_argument("--rpc-url", help="a chain's RPC; without it, a local anvil chain")
+    p.add_argument("--sends", type=int, default=2)
+    p.add_argument("--amount", type=float, help="ETH a send sends (0.01 on anvil, 0.0001 otherwise)")
+    p.add_argument("--to", help="who gets it (the submitting account on a real chain)")
+    p.add_argument("--press", action="store_true", help="simulate the touch (test bridge only)")
+    p.add_argument("--software", metavar="PQAI_DIR", help="sign with this checkout's reference signer, without a Dabao")
+    a = p.parse_args()
+    dev = Software(os.path.abspath(a.software)) if a.software else leanpq.Device(tiffinlib.Transport(os.environ.get("TIFFIN_TRANSPORT")))
+    who = "reference signer" if a.software else "Dabao"
+
+    print(f"1. The {who}'s post-quantum key")
+    key = "0x" + dev.key(show).hex()
+    clear()
+    print(f"    {key}")
+
+    if a.rpc_url:
+        if not os.environ.get("LEANPQ_DEMO_KEY"):
+            sys.exit("set LEANPQ_DEMO_KEY to the private key of an account with some ETH on that chain")
+        run(Chain(a.rpc_url, os.environ["LEANPQ_DEMO_KEY"]), dev, key, a, local=False)
+        return
+    anvil = subprocess.Popen(["anvil", "--port", str(PORT), "--silent"])
+    try:
+        rpc = f"http://127.0.0.1:{PORT}"
+        for _ in range(50):
+            if subprocess.run(["cast", "chain-id", "--rpc-url", rpc], capture_output=True).returncode == 0:
+                break
+            time.sleep(0.1)
+        else:
+            sys.exit("anvil doesn't start")
+        run(Chain(rpc, ANVIL_KEY), dev, key, a, local=True)
+    finally:
+        anvil.terminate()
+        anvil.wait()
+
+
+def run(chain, dev, key, a, local):
+    amount = int((a.amount if a.amount is not None else 0.01 if local else 0.0001) * 10**18)
+    to = a.to or ("0x000000000000000000000000000000000000bEEF" if local else chain.me)
+    ep, factory = CONTRACTS["entryPoint"], CONTRACTS["factory"]
+
+    print(f"2. A smart account that only this key can spend from (chain {chain.id})")
+    deploy(chain)
+    account = chain.call(factory, "getAddress(bytes,uint256)(address)", key, 0)
+    tip, max_fee = chain.fees()
+    need = a.sends * (amount + (VERIFICATION_GAS + CALL_GAS + 600_000) * max_fee)
+    have = chain.balance(account)
+    if have < need:
+        chain.send(account, "--value", str(need - have))
+    print(f"    {account}, with {chain.balance(account) / 10**18:.6f} ETH and no elliptic-curve key")
+
+    pay = chain.cast("calldata", "execute(address,uint256,bytes)", to, str(amount), "0x")
+    limits = "0x" + VERIFICATION_GAS.to_bytes(16, "big").hex() + CALL_GAS.to_bytes(16, "big").hex()
+
+    def state(after=None):
+        """The account's nonce and whether it exists, read once for each operation: the RPC may be several nodes,
+        some a block behind, so this waits until the nonce is past `after`, the last operation's."""
+        for _ in range(20):
+            nonce = int(chain.call(ep, "getNonce(address,uint192)(uint256)", account, 0))
+            if after is None or nonce > after:
+                return nonce, nonce > 0 or chain.has_code(account)
+            time.sleep(1.5)
+        sys.exit("    the chain doesn't show the last operation")
+
+    def op(nonce, deployed, sig="0x", pre_gas=0):
+        fees = "0x" + tip.to_bytes(16, "big").hex() + max_fee.to_bytes(16, "big").hex()
+        init = "0x" if deployed else factory + chain.cast("calldata", "createAccount(bytes,uint256)", key, "0")[2:]
+        return f"({account},{nonce},{init},{pay},{limits},{pre_gas},{fees},0x,{sig})"
+
+    def pre_gas(nonce, deployed):
+        """What the operation's calldata costs the submitter, which the EntryPoint doesn't measure: what this chain
+        charges for it (with a floor price, as on Sepolia, that also covers some of what is measured)."""
+        o = op(nonce, deployed, "0x00" + "ff" * SIG_LEN)
+        data = chain.cast("calldata", f"handleOps({OP}[],address)", f"[{o}]", chain.me)
+        tx = json.dumps({"from": chain.me, "to": chain.me, "data": data})
+        charged = int(chain.cast("rpc", "--rpc-url", chain.rpc, "eth_estimateGas", tx).strip('"'), 16)
+        raw = bytes.fromhex(data[2:])
+        plain = 21_000 + sum(16 if b else 4 for b in raw)
+        measured = 120_000 + (0 if deployed else 120_000) + CALL_GAS
+        return max(charged - measured, plain) + 25_000
+
+    nonce = None
+    for i in range(a.sends):
+        nonce, deployed = state(nonce)
+        tip, max_fee = chain.fees()
+        print(f"{3 + i}. Send {amount / 10**18:g} ETH{'' if deployed else ' (this also creates the account)'}")
+        pre = pre_gas(nonce, deployed)
+        digest = chain.call(ep, f"getUserOpHash({OP})(bytes32)", op(nonce, deployed, pre_gas=pre))
+        if not a.software:
+            print("    touch the Dabao …", flush=True)
+        if a.press:
+            subprocess.run([os.path.join(HERE, "board"), "console", "press"], capture_output=True)
+        sig = dev.sign(bytes.fromhex(digest[2:]), show)
+        clear()
+        print(f"    signed in {dev.ms / 1000:.1f} s: {len(sig)} bytes")
+        # at the operation's price, which the account pays back
+        r = chain.send(ep, f"handleOps({OP}[],address)", f"[{op(nonce, deployed, '0x00' + sig.hex(), pre)}]", chain.me,
+                       "--priority-gas-price", str(tip), "--gas-price", str(max_fee))
+        event = next((log for log in r["logs"] if log["topics"][0] == OP_EVENT), None)
+        if not event or int(event["data"][2 + 64:2 + 128], 16) != 1:
+            sys.exit(f"    the chain didn't accept it: {chain.link(r['transactionHash'])}")
+        print(f"    accepted on chain ({int(r['gasUsed'], 16):,} gas): {chain.link(r['transactionHash'])}")
+
+    print(f"{3 + a.sends}. The last signature with one bit changed")
+    # the next operation needs a signature of its own; here the old hash and signature go to the verifier
+    verifier, k = CONTRACTS["verifier"], key[2:]
+    words = ["0x" + k[:40] + "00" * 12, "0x" + k[40:] + "00" * 12, digest, "0x" + "00" * 32]
+
+    def verified(s):
+        return chain.call(verifier, "verify(bytes32,bytes32,bytes32,bytes32,bytes)(bool)", *words, "0x" + s.hex()) == "true"
+
+    bad = bytearray(sig)
+    bad[100] ^= 1
+    if not (verified(sig) and not verified(bytes(bad))):
+        sys.exit("    the verifier contract got it wrong")
+    print("    refused")
+
+
+if __name__ == "__main__":
+    main()
