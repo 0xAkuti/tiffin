@@ -143,6 +143,8 @@ def validate(cli):
                 raise SchemaError(f"{what}.request: a number goes in u8, u16, u32, u64 or i64")
             if isinstance(val, str) and val != NOW and val not in names:
                 raise SchemaError(f"{what}.request: {val!r} is not an argument")
+            if isinstance(val, str) and any(a["name"] == val and a.get("many") for a in args):
+                raise SchemaError(f"{what}.request: {val!r} takes many values, which only filter the reply")
             if val == NOW and enc not in ("u64", "i64"):
                 raise SchemaError(f"{what}.request: @now (the time) goes in u64 or i64")
             if enc == "bytes" and j != len(req) - 1:

@@ -320,6 +320,13 @@ class CliTest(unittest.TestCase):
             with self.assertRaises(CommandError):
                 parse_arg(a, "")
 
+    def test_many_values_only_filter(self):
+        from tiffin_cli.appcli import SchemaError, validate
+        cmd = {"name": "type", "request": [{"u8": 1}, {"bytes": "text"}],
+               "args": [{"name": "text", "type": "text", "many": True}]}
+        with self.assertRaisesRegex(SchemaError, "only filter the reply"):
+            validate({"name": "typer", "commands": [cmd]})
+
     def test_malformed_commands_are_refused(self):
         bad = dict(NOTES_CLI, commands=[{"name": "add", "request": [{"u8": "missing"}]}])
         out = self.tiffin("info", str(self.notes_pkg(cli=bad)), ok=False)
