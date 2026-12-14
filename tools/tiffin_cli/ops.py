@@ -42,7 +42,7 @@ FIRMWARE_INDEX = "https://tiffin.akuti.xyz/firmware/index.json"
 # names an app's commands can't take: tiffin's own commands (cli.py keeps this in step)
 RESERVED = {"list", "lock", "search", "info", "install", "update", "remove", "stop", "start", "sync", "setup", "reset", "backup",
             "restore", "doctor", "pair", "computers", "index", "run", "tui", "dev", "help", "version", "passkeys",
-            "ssh-agent", "usage", "firmware", "nostr", "ethpq"}
+            "ssh-agent", "usage", "firmware", "nostr", "ethpq", "leanpq"}
 # how the device's keys were made (`tiffinlib.ORIGINS`), for people
 KEYS_TEXT = {0: "Not set up", 2: "Recovery phrase", 3: "Recovery phrase"}
 PLACE_TEXT = {"kept": "Installed", "ram": "Until restart", "firmware": "Built in"}
