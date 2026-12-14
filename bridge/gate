@@ -315,9 +315,11 @@ class SerialLock(BoardLock):
 
 
 def device_info(cfg):
-    """Return None if absent, else dict(path, mode, pid)."""
+    """Return None if absent, else dict(path, mode, pid, serial). `path` is the node the board is
+    known by: the serial port, or without one (release builds have no console) the Tiffin frames
+    interface; `serial` says which."""
     if not os.path.exists(cfg.device):
-        return None
+        return frames_only_info(cfg)
     real = os.path.realpath(cfg.device)
     name = os.path.basename(real)
     mode, pid = "unknown", ""
@@ -331,13 +333,35 @@ def device_info(cfg):
         mode = USB_MODES.get((vid, pid), "unknown")
     except OSError:
         pass
-    return {"path": real, "mode": mode, "pid": pid}
+    return {"path": real, "mode": mode, "pid": pid, "serial": True}
+
+
+def frames_only_info(cfg):
+    """A Dabao with no serial port: its Tiffin frames interface, on a USB device with Xous's
+    ids and the frames report descriptor. None if there is none."""
+    if not os.path.exists(cfg.frames_device):
+        return None
+    d = usb_device_dir(cfg, cfg.frames_device)
+    if d is None:
+        return None
+    vid, pid = read_attr(d, "idVendor").lower(), read_attr(d, "idProduct").lower()
+    if USB_MODES.get((vid, pid)) != "xous" or not is_tiffin_frames_hid(cfg, cfg.frames_device):
+        return None
+    return {"path": os.path.realpath(cfg.frames_device), "mode": "xous", "pid": pid, "serial": False}
 
 
 def require_device(cfg):
     info = device_info(cfg)
     if info is None:
         raise GateError("NO_DEVICE", f"{cfg.device} not present")
+    return info
+
+
+def require_serial(cfg):
+    """The board, for verbs that use its serial port (console, flash, bio-load, watch)."""
+    info = require_device(cfg)
+    if not info["serial"]:
+        raise GateError("NO_DEVICE", f"{cfg.device} not present: the firmware has no serial console (a release build)")
     return info
 
 
@@ -431,7 +455,7 @@ def power_cycle(cfg):
 
 
 def ensure_bootloader(cfg):
-    info = require_device(cfg)
+    info = require_serial(cfg)
     if info["mode"] == "bootloader":
         return info
     if info["mode"] == "xous" and cfg.xous_reboot_cmd:
@@ -548,7 +572,7 @@ def verb_flash(cfg, args, ctx):
                 out("# " + l)
             raise GateError("UPLOAD_FAILED", f"uf2send exit {rc}")
 
-        info = require_device(cfg)
+        info = require_serial(cfg)
         send_line(cfg, info, "boot")
         got = wait_for_mode(cfg, "xous", cfg.boot_timeout)
         if got is None:
@@ -569,7 +593,7 @@ def verb_console(cfg, args, ctx, raw):
     if any(ord(c) < 0x20 or ord(c) > 0x7E for c in line):
         raise GateError("BAD_INPUT", "control or non-ASCII characters are not allowed")
     with BoardLock(cfg):
-        info = require_device(cfg)
+        info = require_serial(cfg)
         if info["mode"] != "xous":
             words = line.split()
             rule = BOOT1_ALLOW.get(words[0]) if words else ((),)
@@ -614,7 +638,7 @@ def verb_bio_load(cfg, args, ctx):
         ctx["sha256"] = hashlib.sha256(data).hexdigest()
 
     with BoardLock(cfg), SerialLock(cfg):
-        info = require_device(cfg)
+        info = require_serial(cfg)
         if info["mode"] != "xous":
             raise GateError("WRONG_MODE", f"bio-load needs Xous running, board is '{info['mode']}'")
         argv = [cfg.python, "-I", cfg.bio_loader, "--port", info["path"]]
@@ -753,8 +777,8 @@ def open_hid(cfg, path, prefix, what, iface=None):
         raise GateError("DENIED", f"the {what} needs Xous (mode {info['mode']})")
     if not os.path.exists(path):
         raise GateError("NO_DEVICE", f"{path} not present (firmware without the {what}?)")
-    if not same_usb_device(cfg, path, cfg.device):
-        raise GateError("NO_DEVICE", f"{path} is not on the same USB device as {cfg.device}")
+    if not same_usb_device(cfg, path, info["path"]):
+        raise GateError("NO_DEVICE", f"{path} is not on the same USB device as {info['path']}")
     if not hid_descriptor_starts(cfg, path, prefix) or (iface is not None and interface_name(cfg, path) != iface):
         raise GateError("NO_DEVICE", f"{path} is not the {what} (firmware without it?)")
     try:
@@ -1046,7 +1070,7 @@ def verb_watch(cfg, args, ctx):
     if not 1 <= seconds <= WATCH_MAX_SECONDS:
         raise GateError("USAGE", f"watch [seconds]  (1..{WATCH_MAX_SECONDS}, default 30)")
     with SerialLock(cfg, wait=False):
-        info = require_device(cfg)
+        info = require_serial(cfg)
         if info["mode"] != "xous":
             raise GateError("WRONG_MODE", f"watch needs Xous running, board is '{info['mode']}'")
         ser = open_serial(cfg, info, exclusive=False)
@@ -1142,8 +1166,7 @@ def verb_usb(cfg, args, ctx):
     """The Dabao's USB interfaces as the computer sees them: read from sysfs, nothing sent."""
     if args:
         raise GateError("USAGE", "usb takes no arguments")
-    require_device(cfg)
-    d = usb_device_dir(cfg, cfg.device)
+    d = usb_device_dir(cfg, require_device(cfg)["path"])
     if d is None:
         raise GateError("NO_DEVICE", "no USB device for the Dabao in sysfs")
     out(f"DEV {read_attr(d, 'idVendor')}:{read_attr(d, 'idProduct')} {read_attr(d, 'manufacturer')} "

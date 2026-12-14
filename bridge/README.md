@@ -29,8 +29,11 @@ one hub port's power-control file. It never hands input to a shell.
 
 On firmware 2026.12.13.2, install the current `99-dabao.rules` before testing. The bench console
 starts on interface 1 without a security key and 2 with one. The router stays on interface 0.
-A kept Ethereum app enables wallet mode after a power cycle. A release has no console, so the
-gate cannot identify it through `/dev/dabao`. Keep bootwait enabled on bridge boards.
+A kept Ethereum app enables wallet mode after a power cycle. A release build has no console:
+the gate then knows the board by `/dev/dabao-frames` alone (Xous's USB ids and the frames report
+descriptor). The HID verbs and `apdu` work. `console`, `flash`, `bio-load` and `watch` give
+`NO_DEVICE`, and so do simulated presses, so each touch is a real one. Going back to a bench build
+needs PROG held while plugging in. Keep bootwait enabled on bridge boards.
 
 ## Verbs
 
@@ -40,7 +43,7 @@ gate cannot identify it through `/dev/dabao`. Keep bootwait enabled on bridge bo
 | `flash <name>.uf2` | UF2 on stdin | Validates **every** block (magics, Baochip-1x family `0xa7d76373`, payload size, address inside the RRAM range boot1 accepts) and the size cap before touching the board. Gets the board into boot1, uploads with `uf2send.py`, sends `boot`, waits for Xous to enumerate. Several UF2 files may be concatenated into one upload. |
 | `console <line>` | — | Sends one line (printable ASCII, max 256 bytes), returns output until 1.5 s idle or 10 s. In boot1, only an allowlist of read-only commands plus `boot`/`reset` is accepted (see below). |
 | `bio-load [--clear] [--quantum F] [--pads PX0,PX1]` | BIO `.bin` on stdin | Runs `bio_loader.py` (needs Xous with dabao-console running). Max 3840 bytes. |
-| `frame` | one Tiffin USB router request frame on stdin | Xous only. Writes it to `/dev/dabao-frames` (the Tiffin vendor HID interface, as 64-byte reports; it must be on the same USB device as `/dev/dabao`), prints the reply with the same seq as `FRAME <hex>`. Max 4096 bytes; checks the frame header and length, the device checks the rest (`docs/usb-router.md`). |
+| `frame` | one Tiffin USB router request frame on stdin | Xous only. Writes it to `/dev/dabao-frames` (the Tiffin vendor HID interface, as 64-byte reports; it must be on the same USB device as `/dev/dabao`, when there is one), prints the reply with the same seq as `FRAME <hex>`. Max 4096 bytes; checks the frame header and length, the device checks the rest (`docs/usb-router.md`). |
 | `frames` | request frames back to back on stdin (max 1 MiB, 1024 frames) | Like `frame`, for uploads: sends each after the previous reply, prints one `FRAME <hex>` per reply, stops at the first timeout. One SSH call instead of one per frame. |
 | `fido` | one CTAPHID request message on stdin (64-byte reports, max 32) | Xous only. Writes it to `/dev/dabao-fido` (the HID interface named Security key; same USB device, and its descriptor must be the FIDO usage page), prints the reply message on the same channel as `FIDO <hex>` (keepalives counted, not printed). Waits up to `fido_timeout` (40 s) for a press. For testing the Tiffin FIDO app (`docs/fido.md`). |
 | `ledger` | one APDU on stdin in Ledger's HID framing (64-byte reports on channel 0x0101, tag 5, max 8) | Xous in wallet mode only. Writes it to `/dev/dabao-ledger` (descriptor must be usage page 0xFFA0; same USB device: the frames interface, which carries both framings), prints the reply as `LEDGER <hex>`. Waits up to `fido_timeout` for a touch. For testing the Tiffin `eth` app (`docs/eth.md`). |

@@ -529,6 +529,39 @@ def test_frame_refuses_other_hid_interface(env):
     assert rc == 1 and "NO_DEVICE" in last and fp.received == []
 
 
+def test_release_build_without_a_serial_port(env):
+    # release builds have no console: the board is known by its frames interface alone
+    e, fp = frames_env(env, "xous")
+    e.board.unplug()
+    rc, last, text = gate(e, "status")
+    assert rc == 0 and "device=present" in text and "mode=xous" in text and "usb_pid=6197" in text, text
+    req = make_frame(1, 9, "-", b"ping")
+    rc, last, text = gate(e, "frame", req)
+    assert rc == 0, text
+    assert fp.received == [req]
+    rc, last, text = gate(e, "usb")
+    assert rc == 0 and "DEV 1d50:6197" in text, text
+    for command in ("console ver", "watch 1", "bio-load --clear"):
+        rc, last, _ = gate(e, command)
+        assert rc == 1 and "NO_DEVICE" in last and "serial console" in last, (command, last)
+    rc, last, _ = gate(e, "flash x.uf2", make_uf2())
+    assert rc == 1 and "NO_DEVICE" in last
+
+
+def test_release_build_needs_the_frames_interface(env):
+    # without the serial port, a hidraw node that isn't Tiffin's frames interface is no board
+    e, fp = frames_env(env, "xous")
+    e.board.unplug()
+    name = os.path.basename(os.ttyname(fp.slave))
+    desc = os.path.join(os.path.realpath(os.path.join(e.board.sysfs, "class", "tty", name, "device")), "report_descriptor")
+    with open(desc, "wb") as fh:
+        fh.write(bytes([0x06, 0xD0, 0xF1, 0x09, 0x01]))
+    rc, last, text = gate(e, "status")
+    assert rc == 0 and "device=absent" in text
+    rc, last, _ = gate(e, "frame", make_frame(1, 1, "a", b"x"))
+    assert rc == 1 and "NO_DEVICE" in last and fp.received == []
+
+
 def test_frames_batch(env):
     e, fp = frames_env(env, "xous")
     reqs = [make_frame(1, 100 + i, "io.github.0xakuti.tiffin.age", bytes([i]) * (50 + 40 * i)) for i in range(5)]
