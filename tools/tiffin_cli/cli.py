@@ -40,13 +40,18 @@ import getpass
 import json
 import os
 import sys
+import threading
+import time
 
 import tiffinlib
 
 from . import __version__
 from .errors import Cancelled, TiffinError
-from .ops import BENCH_TEXT, RESERVED, UDEV_RULE, Tiffin, firmware_order, ram_text
+from .ops import BENCH_TEXT, RECONNECT, RESERVED, UDEV_RULE, Tiffin, firmware_order, ram_text
 from .ui import UI
+
+# seconds `tiffin firmware` waits for the list of releases (it shows the Dabao's state first)
+UPDATE_CHECK_S = 5
 
 
 # --- terminal output ---
@@ -443,30 +448,47 @@ def cmd_firmware(tf, a):
         else:
             print(OUT.dim("--force installs it again"))
         return
+    # the update check runs while the Dabao answers, and gets UPDATE_CHECK_S in all
+    found = {}
+
+    def check():
+        try:
+            found["releases"] = tf.firmware_releases(a.source, timeout=UPDATE_CHECK_S)[0]
+        except TiffinError:
+            found["releases"] = []
+
+    checker = threading.Thread(target=check, daemon=True)
+    started = time.monotonic()
+    checker.start()
     s = tf.snapshot()
-    try:
-        releases, _ = tf.firmware_releases(a.source)
-    except TiffinError:
-        releases = []
-    newest = releases[0] if releases else None
+
+    def newest():
+        checker.join(max(0, started + UPDATE_CHECK_S - time.monotonic()))
+        releases = found.get("releases") or []
+        return releases[0] if releases else None
+
     if a.json:
+        n = newest()
         return dump({"version": s.firmware[0] if s.firmware else None, "build": s.firmware[1] if s.firmware else None,
-                     "bench": s.bench, "usb": s.usb, "boot_wait": s.boot_wait, "newest": newest["version"] if newest else None})
+                     "bench": s.bench, "usb": s.usb, "boot_wait": s.boot_wait, "newest": n["version"] if n else None})
     if not s.firmware:
         print("Tiffin firmware from before 2026-12-03 (it doesn't say its version): tiffin firmware update")
         return
     print(f"Tiffin {s.firmware[0]}" + (" (wallet build)" if s.firmware[1] == "ledger" else ""))
-    if s.usb:
-        print(s.usb_text())
+    if s.usb and s.usb["reconnect"]:
+        print(OUT.yellow(RECONNECT))
     if s.bench:
         print(OUT.yellow(BENCH_TEXT))
-    if newest and firmware_order(newest["version"]) > firmware_order(s.firmware[0]):
-        print(OUT.yellow(f"{newest['version']} is out: tiffin firmware update"))
-    elif newest:
-        print(OUT.dim("Up to date"))
     if s.boot_wait is not None:
         print("Starts Tiffin straight away" if not s.boot_wait else
               "Waits in its bootloader at every start until PROG is pressed (tiffin firmware start straight)")
+    n = newest()
+    if n and firmware_order(n["version"]) > firmware_order(s.firmware[0]):
+        print(OUT.yellow(f"{n['version']} is out: tiffin firmware update"))
+    elif n:
+        print(OUT.dim("Up to date"))
+    else:
+        print(OUT.dim("Couldn't check for updates"))
 
 
 def kib(n):

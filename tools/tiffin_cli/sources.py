@@ -46,7 +46,7 @@ def _allowed_url(url):
     return u.scheme == "https" or (u.scheme == "http" and u.hostname in ("localhost", "127.0.0.1", "::1"))
 
 
-def fetch(url, limit=MAX_DOWNLOAD, accept=None):
+def fetch(url, limit=MAX_DOWNLOAD, accept=None, timeout=30):
     if not _allowed_url(url):
         raise SourceError(f"{url}: only https downloads")
     headers = {"User-Agent": f"tiffin/{__version__}"}
@@ -56,7 +56,7 @@ def fetch(url, limit=MAX_DOWNLOAD, accept=None):
     if token and urllib.parse.urlparse(url).hostname == "api.github.com":
         headers["Authorization"] = f"Bearer {token}"
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as r:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as r:
             if not _allowed_url(r.geturl()):
                 raise SourceError(f"{url} redirected to {r.geturl()}")
             data = r.read(limit + 1)

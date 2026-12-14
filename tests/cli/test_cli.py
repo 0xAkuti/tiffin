@@ -603,6 +603,7 @@ class CliTest(unittest.TestCase):
         self.tiffin("pair")
         out = self.tiffin("firmware", "--from", str(self.tmp / "none.json"))
         self.assertIn("Tiffin 2026.12.03 (wallet build)", out)
+        self.assertIn("Couldn't check for updates", out)
         self.assertIn("Waits in its bootloader", out)
         self.tiffin("firmware", "start", "straight")
         self.assertFalse(self.device()["bootwait"])

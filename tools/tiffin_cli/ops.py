@@ -177,12 +177,12 @@ class Tiffin:
 
     # --- firmware (docs/firmware.md) ---
 
-    def firmware_releases(self, source=None):
+    def firmware_releases(self, source=None, timeout=30):
         """(releases, base) from a firmware list (index.json: a path or an https URL); `base`
-        resolves each release's file."""
+        resolves each release's file. `timeout`: seconds for each network step."""
         source = source or os.environ.get("TIFFIN_FIRMWARE_INDEX") or FIRMWARE_INDEX
         try:
-            raw = Path(source).read_bytes() if os.path.exists(source) else sources.fetch(source)
+            raw = Path(source).read_bytes() if os.path.exists(source) else sources.fetch(source, timeout=timeout)
             idx = json.loads(raw)
         except (OSError, ValueError, sources.SourceError) as e:
             raise TiffinError(f"No firmware list: {e}")
