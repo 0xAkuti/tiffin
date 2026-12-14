@@ -3,8 +3,19 @@
 Tiffin spans four repositories: this one (CLI, bridge, docs), `tiffin-sdk`, `tiffin-apps`, and
 xous-core branch `tiffin` (firmware). Dates are when the work landed; versions are the apps'.
 
-## Unreleased
+## 2026-12-14
 
+- **Apps can bring their own USB devices** (firmware 2026.12.13.6, SDK 0.3.0, CLI 0.6.0, manifest format 4):
+  a keyboard, mouse, media keys, a smart card applet or a vendor HID interface, declared in the signed
+  manifest and shown on the install screen. Apps built with SDK 0.2 need a rebuild. Unplug and plug in the
+  Dabao after installing or removing such an app.
+- **Touch for keyboard and mouse** (firmware 2026.12.13.6): a key press, click or pointer move goes out only
+  within 10 s of a touch the app asked for, or while its 5-minute unlock is open. `tiffin lock` stops it.
+- **New apps**: OpenPGP card and PIV card (GnuPG, OpenSC, SSH), Typer (types text or a new password after a
+  touch, US layout), Mouse (draws shapes, keeps the computer awake) and Media keys.
+- **USB devices** in `tiffin list`, the TUI and the web app's Dabao page: each device and the apps behind it.
+- **App icons** (SDK 0.3.0, web app): an app can carry a small SVG icon and a tin colour.
+- `tiffin firmware` shows the Dabao's state before checking for updates, and gives up the check after 5 s.
 - **One firmware image** from 2026.12.13.2. The installed Security key and Ethereum apps select
   FIDO and Ledger support at startup. Existing signed packages work. With Ethereum installed,
   upgrading can change the USB identity of the entire Dabao. Select Tiffin Dabao again in the browser.
