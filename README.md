@@ -1,13 +1,41 @@
 # Tiffin
 
-An open platform for isolated security apps on the [Dabao](https://baochip.com/dabao-intro/)
-(Baochip-1x). Apps (age decryption, TOTP, yours) run as separate Xous processes; the MMU
-isolates their memory, and a key service gives each app its own keys, derived from who
-signed it and its app id. Anyone can write an app in their own repository with the
-[Tiffin SDK](https://github.com/0xAkuti/tiffin-sdk) and publish it; people install it with one command,
-without reflashing.
+[![Tiffin: a security device you can install apps on](docs/images/tiffin-cover.jpg)](https://vimeo.com/1255535094/87e7d73bed)
 
-Built for the Dabao Open Hardware Hackathon (deadline 2026-12-15).
+**[Watch the demo](https://vimeo.com/1255535094/87e7d73bed)** · **[Try it in the browser](https://tiffin.akuti.xyz/manage/)** ·
+[Docs](https://tiffin.akuti.xyz/docs/) · [The 42 attacks](https://tiffin.akuti.xyz/docs/concepts/malicious-app/)
+
+- Tiffin turns the [Dabao](https://baochip.com/dabao-intro/) (Baochip-1x) into a security device you install
+  apps on. Each app runs as its own Xous process, isolated by the MMU, with its own keys. No secret is used until
+  you touch the board.
+- A malicious app with a valid signature tried 42 ways to get at the other apps. All 42 were stopped on the board.
+- It uses the MMU, all four BIO cores (touch pads, Keccak), the SHA-3 engine, RRAM (apps run from it in place),
+  the TRNG, key slots and USB.
+
+Built for the Dabao Open Hardware Hackathon 2026. Anyone can write an app with the
+[Tiffin SDK](https://github.com/0xAkuti/tiffin-sdk) and publish it; people install it without reflashing.
+
+## Repositories
+
+| Repository | What |
+| --- | --- |
+| [tiffin](https://github.com/0xAkuti/tiffin) (this one) | CLI and TUI, age plugin, SSH agent, the malicious-app demo, the board bridge, the pinned firmware build |
+| [xous-core, branch `tiffin`](https://github.com/0xAkuti/xous-core/tree/tiffin) | The firmware, about 200 commits on Xous: the DMA lockdown, caller checks, key service, runtime installs, apps running from RRAM, touch and Keccak on the BIO, a USB device built from the apps |
+| [tiffin-sdk](https://github.com/0xAkuti/tiffin-sdk) | `cargo tiffin`, the manifest format and the app API |
+| [tiffin-apps](https://github.com/0xAkuti/tiffin-apps) | The 17 apps and the catalog |
+| [tiffin-web](https://github.com/0xAkuti/tiffin-web) | The web manager, the landing page and the docs at [tiffin.akuti.xyz](https://tiffin.akuti.xyz) |
+
+## For judges
+
+| Criterion | Where to look |
+| --- | --- |
+| Works | [The demo video](https://vimeo.com/1255535094/87e7d73bed): everything live on the board, with real touches |
+| New | Isolated apps installed at runtime on a microcontroller, each with its own keys and USB interfaces ([isolation](https://tiffin.akuti.xyz/docs/concepts/isolation/)) |
+| Secure | [42 attacks by a malicious app](https://tiffin.akuti.xyz/docs/concepts/malicious-app/), and what Tiffin doesn't protect against ([security model](https://tiffin.akuti.xyz/docs/concepts/security-model/)) |
+| Open | Five public repos, a [pinned firmware build](https://tiffin.akuti.xyz/docs/contribute/build-firmware/), the SDK on [crates.io](https://crates.io/crates/cargo-tiffin), the CLI on [PyPI](https://pypi.org/project/tiffin/) |
+| Uses the silicon | MMU, all four BIO cores, SHA-3 engine, RRAM execute-in-place, TRNG, key slots, USB ([architecture](https://tiffin.akuti.xyz/docs/concepts/architecture/)) |
+
+## Apps
 
 What runs on a Dabao today, each app isolated from the others:
 
@@ -62,7 +90,7 @@ build pins and Tiffin's patches to xous-core.
 | `tools/tiffin_cli/`, `tools/tiffinlib.py` | the CLI and TUI (one core), the age plugin, and the host library (`pyproject.toml`) |
 | `tools/tiffin`, `tools/age-plugin-tiffin` | the same, run from this checkout |
 | `tools/tiffin-evil-demo` | the malicious-app demo |
-| `bridge/`, `tools/board` | a least-privilege SSH bridge for flashing and testing a Dabao on a remote host |
+| [`bridge/`](bridge/README.md), `tools/board` | a least-privilege SSH bridge for flashing and testing a Dabao on a remote host: how the build machine ran every test on a real board |
 | `tools/xous-build`, `docker/` | reproducible firmware builds in a pinned container |
 | `tests/` | CLI and TUI (fake device), age plugin, bridge, FIDO |
 
