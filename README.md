@@ -15,13 +15,18 @@ What runs on a Dabao today, each app isolated from the others:
   signing (`ecdsa-sk`).
 - **age**: decrypts files, also post-quantum ones (ML-KEM-768 + X25519, age 1.3's `age1pq1`).
 - **Authenticator**: TOTP codes; accounts stay on the device.
-- **SSH key**: an `ssh-ed25519` key behind `tiffin ssh-agent`.
-- **Yours**: the SDK builds, signs and packages an app in its own repository.
+- **SSH key**: an `ssh-ed25519` key, and a post-quantum `ssh-mldsa44-ed25519` one, behind `tiffin ssh-agent`.
+- **OpenPGP card** and **PIV card**: smart cards for GnuPG and OpenSC.
+- **PQ Account**: leanSPHINCS signatures (ethereum/lean-sphincs) for a post-quantum Ethereum smart account.
+- **Ethereum** (speaks Ledger's protocol), **Nostr**, **Passwords**, **Typer** (a keyboard), **Mouse**,
+  **Media keys**, **Dice**, **Blackjack**: 17 apps in all, in the [catalog](https://tiffin.akuti.xyz/apps/).
+- **Yours**: the SDK builds, signs and packages an app in its own repository. An app can declare its
+  own USB interfaces: a security key, a smart card, a keyboard or mouse, Ledger's channel.
 
 Every secret is used only after a touch of the Dabao's touch pad (a BIO core runs the sensor): a
 tap of PB1 approves, a touch of PC1 refuses, and a 2-second hold unlocks age or SSH signing for 5 minutes
 (`tiffin lock` ends it; [touches](https://tiffin.akuti.xyz/docs/use/touch/)). Kept apps run their code in place from the on-chip RRAM, so
-five or six run at once in the chip's 2 MiB of RAM. A malicious app with a valid manifest tries 40
+five or six run at once in the chip's 2 MiB of RAM. A malicious app with a valid manifest tries 42
 ways to get at the others: all stopped ([malicious app](https://tiffin.akuti.xyz/docs/concepts/malicious-app/)). What this protects against,
 and what it doesn't: [security model](https://tiffin.akuti.xyz/docs/concepts/security-model/).
 
