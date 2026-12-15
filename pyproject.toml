@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tiffin"
-version = "0.6.0"
+version = "0.7.0"
 description = "Install and use Tiffin apps on a Dabao: the tiffin command and TUI, and age-plugin-tiffin"
 readme = "README-pypi.md"
 license = { text = "Apache-2.0" }

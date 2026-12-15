@@ -3,6 +3,17 @@
 Tiffin spans four repositories: this one (CLI, bridge, docs), `tiffin-sdk`, `tiffin-apps`, and
 xous-core branch `tiffin` (firmware). Dates are when the work landed; versions are the apps'.
 
+## 2026-12-15
+
+- **PQ Account** (`leanpq` 1.0.0, CLI 0.7.0): a post-quantum Ethereum smart account. The Dabao holds a
+  leanSPHINCS key as ethereum/lean-sphincs specifies it and signs after a touch; `TiffinPqAccount` (ERC-4337,
+  ERC-1271) checks it with lean-sphincs' verifier. `tiffin leanpq`, a PQ Account page in the web app and
+  `tools/leanpq-demo`. The Dabao counts every signing request against the key's limit of 130,687. For test
+  networks: the scheme is under audit.
+- **Keccak chains of 20-byte nodes** (firmware 2026.12.15.1, tiffin-app `Keccak::run20`): a PQ Account
+  signature in about 1.9 s, the key in about 11 s. On older firmware the app hashes those chains itself,
+  more slowly.
+
 ## 2026-12-14
 
 - **Apps can bring their own USB devices** (firmware 2026.12.13.6, SDK 0.3.0, CLI 0.6.0, manifest format 4):
